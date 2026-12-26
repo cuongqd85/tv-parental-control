@@ -1,0 +1,53 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="140dp"
+    android:height="140dp"
+    android:viewportWidth="140"
+    android:viewportHeight="140">
+
+    <!-- Outer Circular D-Pad Ring -->
+    <path
+        android:fillColor="#16223D"
+        android:pathData="M70,6 A64,64 0 1,0 70,134 A64,64 0 1,0 70,6 Z"
+        android:strokeWidth="3"
+        android:strokeColor="#3B4F7A" />
+
+    <!-- Subtle inner divider ring -->
+    <path
+        android:fillColor="#00000000"
+        android:pathData="M70,40 A30,30 0 1,0 70,100 A30,30 0 1,0 70,40 Z"
+        android:strokeWidth="1.5"
+        android:strokeColor="#2A3A5E" />
+
+    <!-- Center OK Circle -->
+    <path
+        android:fillColor="#1E3A5F"
+        android:pathData="M70,46 A24,24 0 1,0 70,94 A24,24 0 1,0 70,46 Z"
+        android:strokeWidth="2.5"
+        android:strokeColor="#38BDF8" />
+
+    <!-- Center Dot -->
+    <path
+        android:fillColor="#38BDF8"
+        android:pathData="M70,64 A6,6 0 1,0 70,76 A6,6 0 1,0 70,64 Z" />
+
+    <!-- Up Triangle -->
+    <path
+        android:fillColor="#E2E8F0"
+        android:pathData="M70,16 L79,30 L61,30 Z" />
+
+    <!-- Down Triangle -->
+    <path
+        android:fillColor="#E2E8F0"
+        android:pathData="M70,124 L79,110 L61,110 Z" />
+
+    <!-- Left Triangle -->
+    <path
+        android:fillColor="#38BDF8"
+        android:pathData="M16,70 L30,61 L30,79 Z" />
+
+    <!-- Right Triangle -->
+    <path
+        android:fillColor="#38BDF8"
+        android:pathData="M124,70 L110,61 L110,79 Z" />
+</vector>

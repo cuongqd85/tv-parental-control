@@ -1,0 +1,61 @@
+{
+  "schema": "tvguard_locales_v1",
+  "updatedAt": "2026-12-26",
+  "baseUrl": "./",
+  "languages": [
+    {
+      "code": "vi",
+      "name": "Tiếng Việt",
+      "englishName": "Vietnamese",
+      "flag": "🇻🇳",
+      "builtin": true,
+      "file": "vi.json",
+      "coverage": 100
+    },
+    {
+      "code": "en",
+      "name": "English",
+      "englishName": "English",
+      "flag": "🇬🇧",
+      "builtin": true,
+      "file": "en.json",
+      "coverage": 100
+    },
+    {
+      "code": "ja",
+      "name": "日本語",
+      "englishName": "Japanese",
+      "flag": "🇯🇵",
+      "builtin": false,
+      "file": "ja.json",
+      "coverage": 100
+    },
+    {
+      "code": "ko",
+      "name": "한국어",
+      "englishName": "Korean",
+      "flag": "🇰🇷",
+      "builtin": false,
+      "file": "ko.json",
+      "coverage": 100
+    },
+    {
+      "code": "th",
+      "name": "ไทย",
+      "englishName": "Thai",
+      "flag": "🇹🇭",
+      "builtin": false,
+      "file": "th.json",
+      "coverage": 100
+    },
+    {
+      "code": "es",
+      "name": "Español",
+      "englishName": "Spanish",
+      "flag": "🇪🇸",
+      "builtin": false,
+      "file": "es.json",
+      "coverage": 100
+    }
+  ]
+}

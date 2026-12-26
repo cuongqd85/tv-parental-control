@@ -1,0 +1,33 @@
+# Secrets, Personal Config & Signing
+*.keystore
+*.jks
+.firebaserc
+hosting.*.cache
+tv-agent/keystore.properties
+tv-agent/local.properties
+parent-web/.env
+parent-web/.env.local
+tv-agent/app/src/main/assets/firebase_config.json
+
+# Personal Family Portraits & Local Static QR (never publish personal photos)
+parent-web/public/default-dad.jpg
+parent-web/public/default-mom.jpg
+parent-web/public/donate-qr.png
+tv-agent/app/src/main/assets/default_dad_portrait.jpg
+tv-agent/app/src/main/assets/default_mom_portrait.jpg
+
+# Build outputs, Release Archives & Dependencies
+node_modules/
+parent-web/dist/
+tv-agent/build/
+tv-agent/app/build/
+tv-agent/.gradle/
+tv-agent/.kotlin/
+.firebase/
+release/
+setup-tool/adb/*.exe
+setup-tool/adb/*.dll
+setup-tool/apk/*.apk
+*.log
+*.apk
+*.zip

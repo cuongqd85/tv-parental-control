@@ -1,0 +1,80 @@
+{
+  "rules": {
+    "app_release": {
+      "adminUid": {
+        ".read": "auth != null",
+        ".write": "auth != null && auth.token.firebase.sign_in_provider === 'password' && (!data.exists() || data.val() === auth.uid)",
+        ".validate": "newData.isString() && newData.val() === auth.uid"
+      },
+      "latest": {
+        ".read": "auth != null",
+        ".write": "auth != null && auth.token.firebase.sign_in_provider === 'password' && root.child('app_release/adminUid').exists() && root.child('app_release/adminUid').val() === auth.uid",
+        ".validate": "newData.hasChildren(['versionCode', 'apkUrl']) && newData.child('versionCode').isNumber() && newData.child('apkUrl').isString() && newData.child('apkUrl').val().beginsWith('https://')"
+      }
+    },
+    "family_quotas": {
+      "$ownerUid": {
+        ".read": "auth != null && (auth.uid === $ownerUid || data.child('members/' + auth.uid).val() === true)",
+        ".write": "auth != null && auth.uid === $ownerUid",
+        "usage": {
+          "$date": {
+            "$deviceId": {
+              ".write": "auth != null && (auth.uid === $ownerUid || (root.child('devices/' + $deviceId + '/meta/ownerUid').val() === $ownerUid && root.child('devices/' + $deviceId + '/meta/tvAuthUid').val() === auth.uid))",
+              ".validate": "newData.hasChild('seconds') && newData.child('seconds').isNumber() && newData.child('seconds').val() >= 0 && newData.child('seconds').val() <= 86400"
+            }
+          }
+        }
+      }
+    },
+    "pairing": {
+      "$code": {
+        ".read": "auth != null && (auth.token.firebase.sign_in_provider === 'password' || data.child('tvAuthUid').val() === auth.uid)",
+        ".write": "auth != null && (!data.exists() || data.child('tvAuthUid').val() === auth.uid || data.child('expiresAt').val() < now || (auth.token.firebase.sign_in_provider === 'password' && !newData.exists()))",
+        ".validate": "!newData.exists() || (newData.hasChildren(['deviceId', 'tvAuthUid', 'expiresAt']) && newData.child('tvAuthUid').val() === auth.uid && newData.child('expiresAt').isNumber())"
+      }
+    },
+    "devices": {
+      "$deviceId": {
+        ".read": "auth != null && (data.child('meta/ownerUid').val() === auth.uid || data.child('meta/tvAuthUid').val() === auth.uid)",
+        "meta": {
+          ".write": "auth != null && (!data.exists() || data.child('ownerUid').val() === auth.uid || (data.child('tvAuthUid').val() === auth.uid && (!data.child('ownerUid').exists() || newData.child('ownerUid').val() === data.child('ownerUid').val())) || (auth.token.firebase.sign_in_provider === 'password' && !data.child('ownerUid').exists() && newData.child('ownerUid').val() === auth.uid && newData.child('tvAuthUid').val() === data.child('tvAuthUid').val()))"
+        },
+        "presence": {
+          ".write": "auth != null && (root.child('devices/' + $deviceId + '/meta/tvAuthUid').val() === auth.uid || root.child('devices/' + $deviceId + '/meta/ownerUid').val() === auth.uid)"
+        },
+        "state": {
+          ".write": "auth != null && (root.child('devices/' + $deviceId + '/meta/tvAuthUid').val() === auth.uid || root.child('devices/' + $deviceId + '/meta/ownerUid').val() === auth.uid)"
+        },
+        "watchHistory": {
+          ".write": "auth != null && (root.child('devices/' + $deviceId + '/meta/tvAuthUid').val() === auth.uid || root.child('devices/' + $deviceId + '/meta/ownerUid').val() === auth.uid)"
+        },
+        "events": {
+          ".write": "auth != null && (root.child('devices/' + $deviceId + '/meta/tvAuthUid').val() === auth.uid || root.child('devices/' + $deviceId + '/meta/ownerUid').val() === auth.uid)"
+        },
+        "lastCommandAck": {
+          ".write": "auth != null && (root.child('devices/' + $deviceId + '/meta/tvAuthUid').val() === auth.uid || root.child('devices/' + $deviceId + '/meta/ownerUid').val() === auth.uid)"
+        },
+        "config": {
+          ".write": "auth != null && root.child('devices/' + $deviceId + '/meta/ownerUid').val() === auth.uid",
+          "alerts": {
+            "telegramBotToken": {
+              ".write": "auth != null && (root.child('devices/' + $deviceId + '/meta/ownerUid').val() === auth.uid || (root.child('devices/' + $deviceId + '/meta/tvAuthUid').val() === auth.uid && !newData.exists()))"
+            }
+          }
+        },
+        "commands": {
+          ".write": "auth != null && root.child('devices/' + $deviceId + '/meta/ownerUid').val() === auth.uid",
+          "$cmdId": {
+            ".write": "auth != null && (root.child('devices/' + $deviceId + '/meta/ownerUid').val() === auth.uid || (root.child('devices/' + $deviceId + '/meta/tvAuthUid').val() === auth.uid && !newData.exists()))"
+          }
+        }
+      }
+    },
+    "users": {
+      "$uid": {
+        ".read": "auth != null && auth.uid === $uid",
+        ".write": "auth != null && auth.uid === $uid"
+      }
+    }
+  }
+}

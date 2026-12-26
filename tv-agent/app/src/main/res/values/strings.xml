@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">TV Guard</string>
+    <string name="accessibility_service_label">TV Guard - Kiểm soát ứng dụng</string>
+    <string name="accessibility_service_desc">Theo dõi ứng dụng đang mở và giới hạn thời gian xem trên TV và Máy tính bảng.</string>
+    <string name="device_admin_label">TV Guard — Chống gỡ cài đặt</string>
+    <string name="device_admin_desc">Bảo vệ TV Guard không bị trẻ tự ý gỡ cài đặt trên máy tính bảng.</string>
+</resources>

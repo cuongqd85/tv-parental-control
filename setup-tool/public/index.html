@@ -1,0 +1,356 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>TV Guard — Công Cụ Cài Đặt 1-Click (TV &amp; Tablet)</title>
+  <link rel="stylesheet" href="/styles.css" />
+</head>
+<body>
+  <div class="wrap">
+    <!-- Top Bar -->
+    <header class="topbar">
+      <div class="brand">
+        <div class="logo">🛡️</div>
+        <div>
+          <h1>TV Guard — 1-Click Setup Wizard</h1>
+          <small>Cài đặt tự động cho Android TV &amp; Tablet • Hỗ trợ đủ 4 hướng kết nối</small>
+        </div>
+      </div>
+      <div class="row">
+        <span id="envBadge" class="badge">Đang kiểm tra môi trường...</span>
+        <button id="btnOpenCoffee" class="sm coffee-btn" type="button">☕ Mời cà phê</button>
+      </div>
+    </header>
+
+    <!-- Environment Status Strip -->
+    <section class="card env-card">
+      <div class="env-grid">
+        <div class="stat-box">
+          <div class="stat-label">ADB Platform Tools</div>
+          <div id="statAdb" class="stat-val">Đang kiểm tra...</div>
+        </div>
+        <div class="stat-box">
+          <div class="stat-label">File TV Guard APK</div>
+          <div id="statApk" class="stat-val">Đang tìm...</div>
+        </div>
+        <div class="stat-box">
+          <div class="stat-label">Mạng LAN hiện tại</div>
+          <div id="statSubnet" class="stat-val">-</div>
+        </div>
+      </div>
+    </section>
+
+    <!-- STEP 1: INSTALL APK & AUTO-GRANT PERMISSIONS -->
+    <section class="card">
+      <div class="section-head">
+        <div>
+          <span class="step-pill">BƯỚC 1</span>
+          <h2>Cài đặt &amp; Tự động cấp quyền cho TV / Tablet (1-Click ADB)</h2>
+          <p class="muted">
+            Tự động cài APK, bật <b>Accessibility</b>, <b>Usage Stats</b>, <b>Overlay</b>, miễn tối ưu pin và khởi chạy TV Guard mà không cần mò remote.
+          </p>
+        </div>
+        <div class="row">
+          <button id="btnRefreshAdb" class="sm ghost" type="button">🔄 Quét ADB USB</button>
+          <button id="btnScanLan" class="sm cyan" type="button">📡 Quét mạng LAN</button>
+        </div>
+      </div>
+
+      <!-- Discovered devices chips -->
+      <div id="discoveredBox" class="discovered-box" style="display:none"></div>
+
+      <div class="form-grid">
+        <div class="field">
+          <label>Loại thiết bị</label>
+          <div class="segmented" id="deviceTypeSeg">
+            <button type="button" class="active" data-type="tv">📺 Android TV</button>
+            <button type="button" data-type="tablet">📱 Android Tablet</button>
+          </div>
+        </div>
+
+        <div class="field">
+          <label>Địa chỉ IP Wi-Fi (hoặc Serial USB)</label>
+          <input id="inpTarget" placeholder="Ví dụ: 192.168.1.8 hoặc chọn từ danh sách quét" />
+        </div>
+
+        <div class="field">
+          <label>File APK để cài đặt</label>
+          <select id="selApk"></select>
+        </div>
+      </div>
+
+      <div class="row" style="justify-content:space-between; margin-top:10px">
+        <span class="hint">💡 Mẹo: Bật <b>Gỡ lỗi USB / ADB qua mạng</b> trong Cài đặt nhà phát triển của TV/Tablet (hoặc cắm cáp USB với Tablet).</span>
+        <button id="btnInstallAdb" class="primary" type="button">🚀 Cài APK &amp; Cấp Toàn Bộ Quyền (1-Click)</button>
+      </div>
+
+      <div id="installLogs" class="log-box" style="display:none"></div>
+    </section>
+
+    <!-- STEP 2: CHOOSE ONE OF 4 CONNECTION MODES -->
+    <section class="card">
+      <div class="section-head">
+        <div>
+          <span class="step-pill">BƯỚC 2</span>
+          <h2>Chọn 1 trong 4 hướng kết nối (Ai thích cách nào dùng cách đó)</h2>
+          <p class="muted">Toàn bộ chế độ đều hỗ trợ quản lý chung cả TV + Tablet, dữ liệu thuộc quyền kiểm soát của gia đình bạn.</p>
+        </div>
+      </div>
+
+      <div class="mode-grid" id="modeCards">
+        <button type="button" class="mode-card active" data-mode="lan">
+          <div class="mode-top">
+            <span class="mode-icon">🏠</span>
+            <span class="badge green">MIỄN PHÍ 100%</span>
+          </div>
+          <b>1. Wi-Fi LAN Tại Nhà</b>
+          <span>Không cần tài khoản, không cần Cloud. Mở trình duyệt điện thoại tại nhà là dùng ngay.</span>
+        </button>
+
+        <button type="button" class="mode-card" data-mode="byoc">
+          <div class="mode-top">
+            <span class="mode-icon">☁️</span>
+            <span class="badge live">0Đ • BYOC 4G</span>
+          </div>
+          <b>2. Cloud 4G Riêng (BYOC)</b>
+          <span>Firebase Spark / Cloudflare riêng miễn phí. Tự động đẩy config xuống TV &amp; sinh QR 1-Click.</span>
+        </button>
+
+        <button type="button" class="mode-card" data-mode="tailscale">
+          <div class="mode-top">
+            <span class="mode-icon">🔐</span>
+            <span class="badge purple">DỄ NHẤT CHO 4G</span>
+          </div>
+          <b>3. Tailscale VPN 4G</b>
+          <span>Không cần tạo Cloud, không cần Telegram. Chỉ cài Tailscale &amp; đăng nhập chung 1 Gmail.</span>
+        </button>
+
+        <button type="button" class="mode-card" data-mode="managed">
+          <div class="mode-top">
+            <span class="mode-icon">🚀</span>
+            <span class="badge amber">MỞ LÀ DÙNG NGAY</span>
+          </div>
+          <b>4. Cloud 4G Sẵn (+ PWA/Tele)</b>
+          <span>Dùng Web PWA sẵn có (nhận thông báo đẩy PWA mặc định, Telegram chỉ là tùy chọn phụ).</span>
+        </button>
+      </div>
+
+      <!-- MODE 1: LAN -->
+      <div id="panel-lan" class="mode-panel">
+        <div class="panel-split">
+          <div class="panel-left">
+            <h3>🏠 Kết nối Wi-Fi LAN tại nhà (0đ • Không cần tài khoản)</h3>
+            <p class="muted">Chỉ cần điện thoại và TV/Tablet chung mạng Wi-Fi nhà, quét mã QR bên phải để mở bảng điều khiển ngay lập tức.</p>
+            <div class="field">
+              <label>Địa chỉ IP LAN của TV / Tablet</label>
+              <div class="row">
+                <input id="inpLanIp" placeholder="192.168.1.8" style="flex:1" />
+                <button id="btnGenLanQr" class="cyan" type="button">🔄 Cập nhật QR</button>
+                <button id="btnOpenLan" class="ghost" type="button">🌐 Mở trên PC</button>
+              </div>
+            </div>
+            <div id="lanUrlBox" class="url-preview">Chưa có IP thiết bị — hãy nhập IP hoặc chạy Bước 1.</div>
+          </div>
+          <div class="qr-panel">
+            <div id="qrLan" class="qr-box">Nhập IP để tạo mã QR</div>
+            <small class="muted">Quét bằng camera điện thoại (cùng Wi-Fi)</small>
+          </div>
+        </div>
+      </div>
+
+      <!-- MODE 2: BYOC 4G -->
+      <div id="panel-byoc" class="mode-panel" style="display:none">
+        <h3>☁️ Dựng Cloud 4G Riêng (BYOC — 0đ mãi mãi cho cả bạn &amp; tác giả)</h3>
+        <p class="muted">
+          Web quản lý dùng chung bản tĩnh miễn phí (Cloudflare Pages / Firebase Hosting) — bạn <b>không cần tạo Git hay deploy web</b>. Chỉ cần cấu hình Firebase riêng của gia đình ở dưới rồi bơm thẳng xuống TV/Tablet!
+        </p>
+
+        <div class="sub-box">
+          <div class="row" style="justify-content:space-between; margin-bottom:10px">
+            <b>Bước 2A — Tự động tạo/lấy Firebase Config bằng Firebase CLI (hoặc dán thủ công)</b>
+            <div class="row">
+              <button id="btnFbStatus" class="sm ghost" type="button">🔄 Kiểm tra tài khoản</button>
+              <button id="btnFbLogin" class="sm primary" type="button">🔑 Đăng nhập Google (Firebase)</button>
+            </div>
+          </div>
+          <div id="fbAccountLine" class="hint" style="margin-bottom:10px">Bấm "Kiểm tra tài khoản" hoặc "Đăng nhập Google" để tự tạo project Firebase miễn phí (Spark Plan).</div>
+
+          <div class="form-grid" style="margin-bottom:10px">
+            <div class="field">
+              <label>Chọn Project có sẵn</label>
+              <select id="selFbProject">
+                <option value="">-- Hoặc tạo project mới bên cạnh --</option>
+              </select>
+            </div>
+            <div class="field">
+              <label>Hoặc nhập ID Project mới (chữ thường, gạch ngang)</label>
+              <input id="inpNewFbProject" placeholder="vd: tv-guard-nha-minh" />
+            </div>
+            <div class="field" style="display:flex; align-items:flex-end">
+              <button id="btnFbAutoSetup" class="cyan" style="width:100%" type="button">⚡ Tự động dựng RTDB + Rules + Lấy Config</button>
+            </div>
+          </div>
+          <div id="fbLogs" class="log-box" style="display:none; margin-bottom:10px"></div>
+          <div id="fbConsoleLinks" class="row" style="display:none; margin-bottom:10px"></div>
+        </div>
+
+        <div class="sub-box">
+          <b style="display:block; margin-bottom:8px">Bước 2B — Dán nhanh snippet <code>firebaseConfig</code> (hoặc tự điền từ Bước 2A)</b>
+          <textarea id="txtFbSnippet" rows="3" placeholder="Dán nguyên đoạn const firebaseConfig = { apiKey: '...', projectId: '...', databaseURL: '...', appId: '...' } vào đây để tự trích xuất"></textarea>
+          <div class="form-grid-4" style="margin-top:8px">
+            <input id="fbApiKey" placeholder="apiKey" />
+            <input id="fbProjectId" placeholder="projectId" />
+            <input id="fbDatabaseUrl" placeholder="databaseURL (asia-southeast1)" />
+            <input id="fbAppId" placeholder="appId" />
+          </div>
+        </div>
+
+        <div class="panel-split" style="margin-top:12px">
+          <div class="panel-left">
+            <b>Bước 2C — Bơm trực tiếp xuống TV/Tablet &amp; Tạo Mã QR 1-Click cho Điện thoại</b>
+            <div class="form-grid" style="margin-top:8px">
+              <div class="field">
+                <label>IP LAN của TV/Tablet</label>
+                <input id="inpPushIp" placeholder="192.168.1.8" />
+              </div>
+              <div class="field">
+                <label>Mã PIN Master trên TV/Tablet</label>
+                <input id="inpMasterPin" type="password" placeholder="Mặc định: 1234 (hoặc PIN bạn đặt)" />
+              </div>
+              <div class="field">
+                <label>Chuỗi D-pad (nếu bật chế độ Kết hợp)</label>
+                <input id="inpMasterDpad" placeholder="VD: UUDD (để trống nếu chỉ PIN)" />
+              </div>
+            </div>
+
+            <div class="form-grid" style="margin-top:4px">
+              <div class="field" style="grid-column: span 2">
+                <label>URL Trang Web PWA dùng chung (Cloudflare Pages / Firebase Hosting)</label>
+                <input id="inpSharedWebUrl" placeholder="https://tv-control-e1d8e.web.app" />
+              </div>
+              <div class="field">
+                <label>Mã ghép nối 6 ký tự (tự điền hoặc nhập)</label>
+                <input id="inpPairCode" placeholder="HW7FEV" maxlength="6" style="text-transform:uppercase; letter-spacing:2px; font-weight:700" />
+              </div>
+            </div>
+
+            <div class="row" style="margin-top:8px">
+              <button id="btnPushCloud" class="primary" type="button">📡 Bơm Config xuống TV/Tablet</button>
+              <button id="btnGenByocQr" class="ok" type="button">✨ Tạo Mã QR 1-Click cho Điện thoại</button>
+            </div>
+            <div id="pushStatus" class="hint" style="margin-top:8px"></div>
+            <div id="byocUrlBox" class="url-preview" style="margin-top:8px; display:none"></div>
+          </div>
+
+          <div class="qr-panel">
+            <div id="qrByoc" class="qr-box">Điền Config &amp; bấm "Tạo Mã QR 1-Click"</div>
+            <small class="muted">Quét trên điện thoại → tự nạp Cloud riêng + điền sẵn mã ghép nối!</small>
+          </div>
+        </div>
+      </div>
+
+      <!-- MODE 3: TAILSCALE VPN 4G -->
+      <div id="panel-tailscale" class="mode-panel" style="display:none">
+        <div class="panel-split">
+          <div class="panel-left">
+            <h3>🔐 Tailscale VPN 4G (Dễ nhất cho 4G • 0đ • Không cần tạo Cloud)</h3>
+            <ol class="steps-ol">
+              <li>Cài ứng dụng <b>Tailscale</b> miễn phí trên điện thoại phụ huynh và trên Android TV / Tablet.</li>
+              <li>Đăng nhập <b>chung 1 tài khoản Gmail</b> trên cả 2 máy và gạt nút <b>Connect (Bật VPN)</b>.</li>
+              <li>Bấm nút kiểm tra bên dưới để lấy IP Tailscale (dạng <code>100.x.y.z</code>) và tạo mã QR truy cập 4G!</li>
+            </ol>
+
+            <div class="row" style="margin-bottom:10px">
+              <button id="btnCheckTailscale" class="primary" type="button">🔍 Kiểm tra Tailscale &amp; Lấy IP 100.x qua ADB</button>
+              <button id="btnOpenTailscaleWeb" class="ghost" type="button">🌐 Tải Tailscale chính chủ</button>
+            </div>
+
+            <div class="field">
+              <label>IP Tailscale của TV / Tablet (100.x.y.z)</label>
+              <div class="row">
+                <input id="inpTailscaleIp" placeholder="100.64.x.x" style="flex:1" />
+                <button id="btnGenTailscaleQr" class="cyan" type="button">🔄 Tạo QR 4G</button>
+              </div>
+            </div>
+            <div id="tailscaleStatus" class="url-preview">Chưa có IP Tailscale — hãy bấm kiểm tra hoặc nhập tay IP 100.x.y.z từ app Tailscale.</div>
+          </div>
+
+          <div class="qr-panel">
+            <div id="qrTailscale" class="qr-box">Chưa có IP Tailscale</div>
+            <small class="muted">Mở trên điện thoại qua 4G/5G khi đã bật Tailscale</small>
+          </div>
+        </div>
+      </div>
+
+      <!-- MODE 4: MANAGED CLOUD + PWA/TELEGRAM -->
+      <div id="panel-managed" class="mode-panel" style="display:none">
+        <div class="panel-split">
+          <div class="panel-left">
+            <h3>🚀 Cloud 4G Quản lý sẵn (Mở là dùng ngay + Thông báo đẩy PWA)</h3>
+            <p class="muted">
+              Phù hợp cho phụ huynh không muốn tạo tài khoản Cloud kỹ thuật. Thông báo xin thêm giờ &amp; cảnh báo hoạt động qua <b>Web Push PWA ngay trên trình duyệt điện thoại</b> (không cần cài Telegram; Telegram chỉ là tùy chọn cộng thêm trong tab Cảnh báo).
+            </p>
+            <div class="form-grid">
+              <div class="field" style="grid-column: span 2">
+                <label>Link Web quản lý 4G cộng đồng</label>
+                <input id="inpManagedUrl" placeholder="https://tv-control-e1d8e.web.app" />
+              </div>
+              <div class="field">
+                <label>Mã ghép nối 6 ký tự trên TV/Tablet</label>
+                <input id="inpManagedPair" placeholder="HW7FEV" maxlength="6" style="text-transform:uppercase; letter-spacing:2px; font-weight:700" />
+              </div>
+            </div>
+            <div class="row" style="margin-top:8px">
+              <button id="btnGenManagedQr" class="primary" type="button">✨ Tạo Mã QR Mở Nhanh</button>
+              <button id="btnOpenManaged" class="ghost" type="button">🌐 Mở Web PWA</button>
+            </div>
+            <div id="managedUrlBox" class="url-preview" style="margin-top:8px">Nhập link Web PWA (và mã ghép nối nếu có) để tạo mã QR.</div>
+          </div>
+
+          <div class="qr-panel">
+            <div id="qrManaged" class="qr-box">Bấm "Tạo Mã QR Mở Nhanh"</div>
+            <small class="muted">Quét trên điện thoại → Thêm vào màn hình chính (PWA)</small>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- STEP 3: TASTEFUL BUY ME A COFFEE BANNER -->
+    <section class="card coffee-banner">
+      <div class="row" style="justify-content:space-between; align-items:center">
+        <div style="flex:1; min-width:240px">
+          <b style="font-size:16px; color:#fde68a">☕ Mời tác giả một ly cà phê (Send me a cup of coffee)</b>
+          <div class="muted" style="margin-top:4px">
+            TV Guard &amp; Công cụ cài đặt 1-Click hoàn toàn miễn phí, không quảng cáo. Nếu thấy hữu ích cho gia đình bạn, mời mình một ly cà phê qua VietQR (0% phí) hoặc Ko-fi nhé!
+          </div>
+        </div>
+        <button id="btnBannerCoffee" class="coffee-btn" type="button">☕ Mời cà phê</button>
+      </div>
+    </section>
+  </div>
+
+  <!-- Coffee Modal -->
+  <div id="coffeeModal" class="modal-backdrop" style="display:none">
+    <div class="modal">
+      <div class="row" style="justify-content:space-between; margin-bottom:10px">
+        <div class="row">
+          <span style="font-size:28px">☕</span>
+          <div>
+            <h3 style="margin:0">Mời tác giả một ly cà phê</h3>
+            <small class="muted">Miễn phí 100% • Không quảng cáo • Cảm ơn sự ủng hộ của bạn!</small>
+          </div>
+        </div>
+        <button id="btnCloseCoffee" class="sm ghost" type="button">✕ Đóng</button>
+      </div>
+
+      <div id="coffeeBody"></div>
+    </div>
+  </div>
+
+  <div id="toast" class="toast" style="display:none"></div>
+
+  <script src="/qr.js"></script>
+  <script src="/app.js"></script>
+</body>
+</html>

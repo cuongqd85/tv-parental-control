@@ -1,0 +1,253 @@
+package com.tvguard.parental.data
+
+import java.util.Calendar
+
+enum class AuthMode(val displayName: String) {
+    COMBINED("Kết hợp cả 2 (D-pad + PIN)"),
+    EITHER("1 trong 2 (D-pad hoặc PIN)"),
+    DPAD_ONLY("Chỉ phím mũi tên D-pad"),
+    PIN_ONLY("Chỉ mã số PIN");
+
+    companion object {
+        fun fromName(name: String?): AuthMode =
+            entries.firstOrNull { it.name == name } ?: COMBINED
+    }
+}
+
+enum class LockReason(val label: String) {
+    APP_PASSWORD("Ứng dụng được bảo vệ bằng mật khẩu"),
+    TIME_LIMIT("Đã hết thời gian xem hôm nay"),
+    BEDTIME("Đang trong khung giờ cấm xem"),
+    FORCE_LOCKED("Phụ huynh đã khóa ứng dụng từ xa"),
+    PARENT_SETTINGS("Xác thực phụ huynh để vào TV Guard"),
+    ANTI_TAMPER("Bảo vệ chống tắt Trợ năng / gỡ ứng dụng"),
+    STUDY_MODE("📚 Đang trong Giờ học — chỉ cho phép ứng dụng học tập"),
+    FAMILY_QUOTA("⏱️ Đã hết tổng thời gian xem chung hôm nay (TV + Tablet)"),
+    DEVICE_TIME_LIMIT("⏱️ Đã hết tổng thời gian dùng máy hôm nay"),
+    WARNING_AUTO_LOCK("🔒 Máy đã tự động khóa sau 1 phút cảnh báo của Bố/Mẹ"),
+    CONTENT_BLOCKED("🛡️ Nội dung (Shorts / Video / Game MXH / Kênh) đã bị phụ huynh chặn")
+}
+
+data class CredentialConfig(
+    val mode: AuthMode = AuthMode.COMBINED,
+    val pinHash: String,
+    val dpadHash: String
+)
+
+data class BlockedSlot(
+    val startMinutes: Int,
+    val endMinutes: Int,
+    val label: String = ""
+) {
+    fun formatRange(): String = "${BedtimeConfig.formatHm(startMinutes)} → ${BedtimeConfig.formatHm(endMinutes)}"
+
+    fun contains(nowMinutesOfDay: Int): Boolean {
+        return if (startMinutes <= endMinutes) {
+            nowMinutesOfDay in startMinutes until endMinutes
+        } else {
+            nowMinutesOfDay >= startMinutes || nowMinutesOfDay < endMinutes
+        }
+    }
+}
+
+data class BedtimeConfig(
+    val enabled: Boolean = false,
+    val startMinutes: Int = 21 * 60 + 30,        // 21:30 (T2-T6 hoặc mọi ngày)
+    val endMinutes: Int = 6 * 60 + 30,           // 06:30
+    val weekendEnabled: Boolean = false,
+    val weekendStartMinutes: Int = 22 * 60 + 30, // 22:30 (T7-CN)
+    val weekendEndMinutes: Int = 7 * 60 + 30,    // 07:30
+    val extraSlots: List<BlockedSlot> = emptyList()
+) {
+    fun formatRange(): String = "${formatHm(startMinutes)} → ${formatHm(endMinutes)}"
+
+    fun formatWeekendRange(): String = "${formatHm(weekendStartMinutes)} → ${formatHm(weekendEndMinutes)}"
+
+    fun formatSummary(): String {
+        val base = if (weekendEnabled) {
+            "T2–T6: ${formatRange()} | T7–CN: ${formatWeekendRange()}"
+        } else {
+            formatRange()
+        }
+        return if (extraSlots.isEmpty()) base else "$base (+${extraSlots.size} khung)"
+    }
+
+    fun isInBedtime(nowMinutesOfDay: Int, isWeekendDay: Boolean = isTodayWeekend()): Boolean {
+        if (!enabled) return false
+        val start = if (weekendEnabled && isWeekendDay) weekendStartMinutes else startMinutes
+        val end = if (weekendEnabled && isWeekendDay) weekendEndMinutes else endMinutes
+        val inPrimary = if (start <= end) {
+            nowMinutesOfDay in start until end
+        } else {
+            nowMinutesOfDay >= start || nowMinutesOfDay < end
+        }
+        if (inPrimary) return true
+        return extraSlots.any { it.contains(nowMinutesOfDay) }
+    }
+
+    companion object {
+        fun isTodayWeekend(cal: Calendar = Calendar.getInstance()): Boolean {
+            val dow = cal.get(Calendar.DAY_OF_WEEK)
+            return dow == Calendar.SATURDAY || dow == Calendar.SUNDAY
+        }
+
+        fun formatHm(totalMin: Int): String {
+            val h = ((totalMin / 60) % 24 + 24) % 24
+            val m = (totalMin % 60 + 60) % 60
+            return "%02d:%02d".format(h, m)
+        }
+    }
+}
+
+data class AppPolicy(
+    val packageName: String,
+    val appName: String = "",
+    val lockOnLaunch: Boolean = false,
+    val dailyLimitMinutes: Int = 0, // 0 = unlimited (T2-T6 hoặc mọi ngày)
+    val weekendScheduleEnabled: Boolean = false,
+    val weekendLimitMinutes: Int = 0, // 0 = unlimited vào T7-CN khi bật lịch cuối tuần
+    val isLearningApp: Boolean = false, // Whitelist học tập: được dùng trong Giờ học & không tính vào Family Quota
+    val safeChatCallOnly: Boolean = false, // Chế độ riêng Zalo/Messenger: cho phép Nhắn tin & Gọi điện, chỉ chặn Video/Game/Khám phá
+    val forceLocked: Boolean = false,
+    val customAuthEnabled: Boolean = false,
+    val customAuthMode: AuthMode = AuthMode.COMBINED,
+    val customPinHash: String = "",
+    val customDpadHash: String = "",
+    val bonusMinutesToday: Int = 0,
+    val bonusDate: String = ""
+) {
+    fun effectiveDailyLimitMinutes(isWeekendDay: Boolean = BedtimeConfig.isTodayWeekend()): Int =
+        if (weekendScheduleEnabled && isWeekendDay) weekendLimitMinutes else dailyLimitMinutes
+
+    fun hasAnyRestriction(): Boolean =
+        lockOnLaunch || dailyLimitMinutes > 0 || (weekendScheduleEnabled && weekendLimitMinutes > 0) || forceLocked || safeChatCallOnly
+
+    fun effectiveBonusMinutes(today: String): Int =
+        if (bonusDate == today) bonusMinutesToday else 0
+
+    fun effectiveCredential(master: CredentialConfig): CredentialConfig {
+        if (!customAuthEnabled) return master
+        return CredentialConfig(
+            mode = customAuthMode,
+            pinHash = customPinHash.ifBlank { master.pinHash },
+            dpadHash = customDpadHash.ifBlank { master.dpadHash }
+        )
+    }
+}
+
+data class FamilyQuotaConfig(
+    val enabled: Boolean = false,
+    val dailyLimitMinutes: Int = 60,        // Tổng hạn mức T2-T6 (phút)
+    val weekendEnabled: Boolean = false,
+    val weekendLimitMinutes: Int = 120,     // Tổng hạn mức T7-CN (phút)
+    val bonusMinutesToday: Int = 0,
+    val bonusDate: String = ""
+) {
+    fun effectiveLimitMinutes(isWeekendDay: Boolean = BedtimeConfig.isTodayWeekend()): Int =
+        if (weekendEnabled && isWeekendDay) weekendLimitMinutes else dailyLimitMinutes
+
+    fun effectiveBonusMinutes(today: String): Int =
+        if (bonusDate == today) bonusMinutesToday else 0
+}
+
+data class GlobalConfig(
+    val masterAuth: CredentialConfig,
+    val bedtime: BedtimeConfig,
+    val deviceDailyLimitMinutes: Int = 0, // 0 = không giới hạn tổng ngày cho máy này
+    val deviceBonusMinutesToday: Int = 0,
+    val deviceBonusDate: String = "",
+    val unlockSessionMinutes: Int = 15,
+    val stealthPinEnabled: Boolean = true,
+    val shuffledPinEnabled: Boolean = true,
+    val studyModeEnabled: Boolean = false,
+    val studyModeUntilMs: Long = 0L, // 0 = vô thời hạn cho đến khi phụ huynh tắt
+    val activeProfileName: String = "",
+    val localServerEnabled: Boolean = true,
+    val localServerPort: Int = 8787,
+    val deviceId: String = "",
+    val pairingCode: String = ""
+) {
+    fun isStudyModeActive(nowMs: Long = System.currentTimeMillis()): Boolean {
+        if (!studyModeEnabled) return false
+        return studyModeUntilMs <= 0L || nowMs < studyModeUntilMs
+    }
+}
+
+data class InstalledTvApp(
+    val packageName: String,
+    val appName: String,
+    val isSystemApp: Boolean,
+    val category: String = "other" // video, game, browser, learning, system_key, other
+)
+
+data class VideoWarningConfig(
+    val enabled: Boolean = true,
+    val scope: String = "ALL_DEVICE", // "ALL_DEVICE" (Toàn TV/Tablet), "ENTERTAINMENT" (Video+Game+Web), "VIDEO_ONLY"
+    val exemptLearning: Boolean = true, // Miễn trừ app Học tập trong chế độ Toàn thiết bị
+    val intervalMinutes: Int = 15,
+    val speakerMode: String = "ALTERNATE", // "DAD", "MOM", "ALTERNATE"
+    val themeMode: String = "AUTO_ESCALATE", // "AUTO_ESCALATE", "WARM_DARK", "DAYLIGHT_IVORY", "CRIMSON_STRICT"
+    val title: String = "Con dừng xem nhé, Bố nhắc đấy!",
+    val message: String = "Xem 15 phút rồi — đứng dậy nghỉ mắt ngay con nhé. Tắt TV vào bàn học bài xong rồi Bố thưởng thêm giờ xem cuối tuần sau!",
+    val dadTitle: String = "Con dừng xem nhé, Bố nhắc đấy!",
+    val dadMessage: String = "Xem 15 phút rồi — đứng dậy nghỉ mắt ngay con nhé. Tắt TV vào bàn học bài xong rồi Bố thưởng thêm giờ xem cuối tuần sau!",
+    val momTitle: String = "Mẹ thấy con xem hơi lâu rồi đấy!",
+    val momMessage: String = "Dán mắt vào màn hình nãy giờ rồi con ơi. Tắt máy đi uống ngụm nước, nghỉ mắt rồi làm nốt bài tập trước khi Mẹ vào kiểm tra nhé!",
+    val countdownSeconds: Int = 5,
+    val autoLockAfterSeconds: Int = 0, // 0 = chỉ nhắc nhở (không tự khóa app); >0 = tự khóa sau X giây nếu phụ huynh bật riêng
+    val pauseVideo: Boolean = true,
+    val playSound: Boolean = true,
+    val includeBrowsers: Boolean = true,
+    val avatarMode: String = "PHOTO", // "PHOTO" or "PRESET"
+    val presetIcon: String = "parent_strict", // parent_strict, clock, study, eyes
+    val photoUpdatedAt: Long = 0L,
+    val dadPhotoUpdatedAt: Long = 0L,
+    val momPhotoUpdatedAt: Long = 0L
+)
+
+data class AppUsageEntry(
+    val packageName: String,
+    val appName: String,
+    val usedSeconds: Long
+)
+
+data class DailyUsageSummary(
+    val date: String,
+    val totalSeconds: Long,
+    val topApps: List<AppUsageEntry>
+)
+
+data class ContentFilterConfig(
+    val enabled: Boolean = false,
+    val blockShorts: Boolean = true,
+    val safeSocialEnabled: Boolean = true,  // Cho phép nhắn tin & gọi Zalo/Messenger/FB nhưng chặn Video/Reels/Game tích hợp
+    val shortMaxSeconds: Int = 65,          // 0 = không chặn theo thời lượng trên TV (chỉ chặn #shorts & Tablet UI)
+    val channelFilterMode: String = "BLACKLIST", // "BLACKLIST" hoặc "WHITELIST"
+    val blockedChannels: List<String> = emptyList(),
+    val allowedChannels: List<String> = emptyList(),
+    val blockedKeywords: List<String> = emptyList()
+)
+
+data class NowPlayingInfo(
+    val packageName: String,
+    val title: String,
+    val channel: String,
+    val durationSec: Long,
+    val updatedAtMs: Long = System.currentTimeMillis()
+)
+
+data class ContentBlockResult(
+    val category: String, // SHORTS, CHANNEL, KEYWORD
+    val reason: String
+)
+
+data class WatchHistoryEntry(
+    val id: Long = 0L,
+    val packageName: String,
+    val title: String,
+    val channel: String,
+    val durationSec: Long = 0L,
+    val blocked: Boolean = false,
+    val blockReason: String = "",
+    val watchedAt: Long = System.currentTimeMillis()
+)

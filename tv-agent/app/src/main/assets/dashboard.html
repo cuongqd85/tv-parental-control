@@ -1,0 +1,1163 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+<meta charset="utf-8"/>
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no"/>
+<meta name="theme-color" content="#0b1020"/>
+<title>TV Guard — Quản lý TV TCL</title>
+<style>
+  :root{
+    --bg:#090e1a;
+    --surface:#121a2e;
+    --card:#17223b;
+    --card-hover:#1e2c4d;
+    --border:#263559;
+    --text:#f8fafc;
+    --muted:#94a3b8;
+    --cyan:#38bdf8;
+    --indigo:#6366f1;
+    --green:#22c55e;
+    --amber:#f59e0b;
+    --red:#ef4444;
+    --radius:14px;
+  }
+  *{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
+  body{
+    margin:0;
+    font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,Helvetica,Arial,sans-serif;
+    background:radial-gradient(circle at top right,#162447 0%,var(--bg) 48%);
+    color:var(--text);
+    min-height:100vh;
+    padding-bottom:84px;
+  }
+  .wrap{max-width:920px;margin:0 auto;padding:14px}
+  .topbar{
+    display:flex;align-items:center;justify-content:space-between;gap:12px;
+    padding:12px 16px;background:rgba(18,26,46,.88);backdrop-filter:blur(10px);
+    border:1px solid var(--border);border-radius:var(--radius);margin-bottom:14px;
+    position:sticky;top:10px;z-index:20;
+  }
+  .brand{display:flex;align-items:center;gap:10px}
+  .logo{
+    width:36px;height:36px;border-radius:10px;
+    background:linear-gradient(135deg,var(--cyan),var(--indigo));
+    display:flex;align-items:center;justify-content:center;font-weight:800;color:#090e1a;font-size:18px;
+  }
+  .brand h1{margin:0;font-size:17px;line-height:1.2}
+  .brand small{color:var(--muted);font-size:12px}
+  .live-dot{
+    display:inline-block;width:8px;height:8px;border-radius:50%;
+    background:var(--green);box-shadow:0 0 8px var(--green);margin-right:5px;
+  }
+  .card{
+    background:var(--surface);border:1px solid var(--border);
+    border-radius:var(--radius);padding:16px;margin-bottom:14px;
+  }
+  .hero-grid{
+    display:grid;grid-template-columns:repeat(3,1fr);gap:10px;margin-bottom:12px;
+  }
+  @media(max-width:600px){.hero-grid{grid-template-columns:1fr}}
+  .stat-box{
+    background:var(--card);border:1px solid var(--border);border-radius:12px;padding:12px 14px;
+  }
+  .stat-label{font-size:12px;color:var(--muted);margin-bottom:4px}
+  .stat-val{font-size:16px;font-weight:700;color:var(--text);word-break:break-word}
+  .stat-val.cyan{color:var(--cyan)}
+  .quick-actions{display:flex;gap:8px;flex-wrap:wrap}
+
+  button,input,select{
+    font-family:inherit;font-size:14px;color:var(--text);
+    background:#1e293b;border:1px solid #334155;border-radius:10px;padding:10px 13px;
+    outline:none;transition:all .15s ease;
+  }
+  input:focus,select:focus{border-color:var(--cyan);box-shadow:0 0 0 2px rgba(56,189,248,.18)}
+  button{cursor:pointer;font-weight:600;display:inline-flex;align-items:center;justify-content:center;gap:6px}
+  button:active{transform:scale(.97)}
+  button.primary{background:linear-gradient(135deg,#4f46e5,#6366f1);border-color:#818cf8;color:#fff}
+  button.cyan{background:rgba(56,189,248,.16);border-color:rgba(56,189,248,.45);color:var(--cyan)}
+  button.danger{background:rgba(239,68,68,.16);border-color:rgba(239,68,68,.45);color:#fca5a5}
+  button.danger-solid{background:#dc2626;border-color:#ef4444;color:#fff}
+  button.ok{background:rgba(34,197,94,.16);border-color:rgba(34,197,94,.45);color:#86efac}
+  button.amber{background:rgba(245,158,11,.16);border-color:rgba(245,158,11,.45);color:#fcd34d}
+  button.ghost{background:transparent;border-color:var(--border);color:var(--muted)}
+  button.sm{padding:7px 10px;font-size:12.5px;border-radius:8px}
+
+  /* Navigation Tabs */
+  .tabs{
+    display:grid;grid-template-columns:repeat(3,1fr);gap:8px;
+    background:var(--surface);border:1px solid var(--border);
+    border-radius:12px;padding:5px;margin-bottom:14px;
+  }
+  .tab-btn{
+    background:transparent;border:none;color:var(--muted);padding:10px 8px;
+    border-radius:9px;font-size:13.5px;font-weight:700;
+  }
+  .tab-btn.active{background:var(--indigo);color:#fff;box-shadow:0 4px 12px rgba(99,102,241,.35)}
+
+  /* Filter & Search */
+  .toolbar{display:flex;gap:8px;flex-wrap:wrap;margin-bottom:12px;align-items:center}
+  .search-input{flex:1;min-width:180px;background:var(--card)}
+  .chips{display:flex;gap:6px;flex-wrap:wrap}
+  .chip{
+    padding:7px 12px;border-radius:999px;font-size:12.5px;font-weight:600;
+    background:var(--card);border:1px solid var(--border);color:var(--muted);cursor:pointer;
+  }
+  .chip.active{background:rgba(56,189,248,.18);border-color:var(--cyan);color:var(--cyan)}
+
+  /* App Card */
+  .app-card{
+    background:var(--card);border:1px solid var(--border);border-radius:13px;
+    padding:14px;margin-bottom:10px;transition:border-color .15s;
+  }
+  .app-card.is-live{border-color:var(--cyan);box-shadow:0 0 0 1px rgba(56,189,248,.25)}
+  .app-card.is-locked{border-color:rgba(239,68,68,.55)}
+  .app-top{display:flex;justify-content:space-between;align-items:flex-start;gap:10px;margin-bottom:10px}
+  .app-title{font-weight:700;font-size:15.5px;display:flex;align-items:center;gap:6px;flex-wrap:wrap}
+  .app-pkg{font-size:11.5px;color:var(--muted);margin-top:2px;word-break:break-all}
+  .badges{display:flex;gap:5px;flex-wrap:wrap;margin-top:6px}
+  .badge{
+    font-size:11px;font-weight:700;padding:3px 8px;border-radius:999px;
+    background:#263559;color:#cbd5e1;
+  }
+  .badge.live{background:rgba(56,189,248,.2);color:var(--cyan)}
+  .badge.red{background:rgba(239,68,68,.2);color:#fca5a5}
+  .badge.amber{background:rgba(245,158,11,.2);color:#fcd34d}
+  .badge.purple{background:rgba(168,85,247,.22);color:#d8b4fe}
+  .badge.green{background:rgba(34,197,94,.2);color:#86efac}
+
+  /* Progress Bar */
+  .usage-row{display:flex;justify-content:space-between;font-size:12.5px;color:var(--muted);margin-bottom:5px}
+  .bar-bg{height:7px;background:#0d1426;border-radius:999px;overflow:hidden;margin-bottom:11px}
+  .bar-fill{height:100%;border-radius:999px;transition:width .3s ease}
+  .bar-fill.ok{background:linear-gradient(90deg,#22c55e,#38bdf8)}
+  .bar-fill.warn{background:linear-gradient(90deg,#f59e0b,#fb923c)}
+  .bar-fill.over{background:linear-gradient(90deg,#ef4444,#f87171)}
+
+  .app-controls{display:flex;gap:8px;flex-wrap:wrap;align-items:center;justify-content:space-between}
+  .ctrl-group{display:flex;gap:7px;flex-wrap:wrap;align-items:center}
+
+  /* Modern Toggle Switch */
+  .switch-wrap{display:inline-flex;align-items:center;gap:8px;cursor:pointer;font-size:13px;font-weight:600;user-select:none}
+  .switch{position:relative;width:44px;height:24px;display:inline-block}
+  .switch input{opacity:0;width:0;height:0}
+  .slider{
+    position:absolute;inset:0;background:#334155;border-radius:999px;transition:.2s;
+  }
+  .slider:before{
+    content:"";position:absolute;width:18px;height:18px;left:3px;bottom:3px;
+    background:#fff;border-radius:50%;transition:.2s;
+  }
+  .switch input:checked + .slider{background:var(--indigo)}
+  .switch input:checked + .slider:before{transform:translateX(20px)}
+
+  /* Interactive D-Pad Builder */
+  .dpad-box{
+    background:#0d1426;border:1px solid var(--border);border-radius:12px;padding:12px;
+  }
+  .dpad-preview{
+    min-height:42px;display:flex;align-items:center;justify-content:center;
+    font-size:22px;letter-spacing:6px;font-weight:800;color:var(--cyan);
+    background:var(--surface);border-radius:10px;padding:8px 12px;margin-bottom:10px;
+  }
+  .dpad-grid{
+    display:grid;grid-template-columns:repeat(3,62px);gap:8px;justify-content:center;
+  }
+  .dpad-key{
+    height:48px;font-size:20px;font-weight:800;background:var(--card);border:1px solid #3b4d75;border-radius:10px;
+  }
+  .dpad-key:hover{border-color:var(--cyan);color:var(--cyan)}
+
+  /* Mode Cards */
+  .mode-grid{display:grid;grid-template-columns:repeat(2,1fr);gap:8px;margin-bottom:14px}
+  @media(max-width:560px){.mode-grid{grid-template-columns:1fr}}
+  .mode-card{
+    background:var(--card);border:2px solid var(--border);border-radius:12px;
+    padding:12px;cursor:pointer;text-align:left;transition:.15s;
+  }
+  .mode-card.selected{border-color:var(--cyan);background:rgba(56,189,248,.1)}
+  .mode-card b{display:block;font-size:14px;margin-bottom:3px;color:var(--text)}
+  .mode-card span{font-size:12px;color:var(--muted)}
+
+  /* Modal / Bottom Sheet */
+  .modal-backdrop{
+    position:fixed;inset:0;background:rgba(4,8,18,.75);backdrop-filter:blur(4px);
+    display:none;align-items:center;justify-content:center;z-index:50;padding:14px;
+  }
+  .modal-backdrop.open{display:flex}
+  .modal{
+    width:100%;max-width:520px;max-height:90vh;overflow-y:auto;
+    background:var(--surface);border:1px solid var(--border);border-radius:16px;padding:18px;
+    box-shadow:0 20px 50px rgba(0,0,0,.6);
+  }
+  .modal-header{display:flex;justify-content:space-between;align-items:center;margin-bottom:14px}
+  .modal-header h3{margin:0;font-size:17px}
+  .field{margin-bottom:14px}
+  .field label{display:block;font-size:13px;font-weight:600;color:var(--muted);margin-bottom:6px}
+  .row{display:flex;gap:8px;flex-wrap:wrap;align-items:center}
+
+  /* Login Box */
+  .login-wrap{max-width:440px;margin:40px auto}
+  .toast{
+    position:fixed;left:50%;bottom:22px;transform:translateX(-50%) translateY(90px);
+    background:#1e293b;border:1px solid var(--cyan);color:#fff;
+    padding:11px 18px;border-radius:999px;font-size:13.5px;font-weight:600;
+    box-shadow:0 10px 30px rgba(0,0,0,.5);transition:transform .25s ease;z-index:99;
+    max-width:92vw;text-align:center;
+  }
+  .toast.show{transform:translateX(-50%) translateY(0)}
+  .perm-dot{display:inline-flex;align-items:center;gap:4px;font-size:11.5px;color:var(--muted);margin-right:10px}
+  .perm-dot i{width:7px;height:7px;border-radius:50%;display:inline-block}
+  .perm-dot.ok i{background:var(--green)}
+  .perm-dot.bad i{background:var(--red)}
+</style>
+</head>
+<body>
+
+<div class="wrap">
+  <!-- LOGIN VIEW -->
+  <div id="loginView" class="login-wrap" style="display:none">
+    <div class="card">
+      <div class="brand" style="margin-bottom:16px">
+        <div class="logo">TV</div>
+        <div>
+          <h1>TV Guard — Phụ huynh</h1>
+          <small>Điều khiển mật khẩu & thời gian TV TCL</small>
+        </div>
+      </div>
+
+      <div class="tabs" style="grid-template-columns:1fr 1fr;margin-bottom:14px">
+        <button id="loginTabPin" class="tab-btn active" onclick="switchLoginMode('pin')">Mã số PIN</button>
+        <button id="loginTabDpad" class="tab-btn" onclick="switchLoginMode('dpad')">Phím mũi tên</button>
+      </div>
+
+      <div id="loginPinPanel" class="field">
+        <label>Nhập mã PIN phụ huynh (mặc định: 1234)</label>
+        <input id="loginPinInput" type="password" inputmode="numeric" maxlength="6" placeholder="Nhập 4-6 chữ số..." style="width:100%;font-size:18px;letter-spacing:4px;text-align:center" onkeydown="if(event.key==='Enter')doLogin()"/>
+      </div>
+
+      <div id="loginDpadPanel" class="field" style="display:none">
+        <label>Bấm chuỗi phím mũi tên (mặc định: ↑ ↑ ↓ ↓)</label>
+        <div class="dpad-box">
+          <div id="loginDpadPreview" class="dpad-preview">_ _ _ _</div>
+          <div class="dpad-grid">
+            <div></div>
+            <button type="button" class="dpad-key" onclick="pushDpad('login','U')">↑</button>
+            <div></div>
+            <button type="button" class="dpad-key" onclick="pushDpad('login','L')">←</button>
+            <button type="button" class="dpad-key" onclick="popDpad('login')" style="font-size:13px">⌫</button>
+            <button type="button" class="dpad-key" onclick="pushDpad('login','R')">→</button>
+            <div></div>
+            <button type="button" class="dpad-key" onclick="pushDpad('login','D')">↓</button>
+            <button type="button" class="dpad-key" onclick="clearDpad('login')" style="font-size:12px">Xóa</button>
+          </div>
+        </div>
+      </div>
+
+      <div id="loginErr" style="color:#f87171;font-size:13px;margin-bottom:10px;min-height:18px"></div>
+      <button class="primary" style="width:100%;padding:12px" onclick="doLogin()">Đăng nhập quản lý TV</button>
+    </div>
+  </div>
+
+  <!-- MAIN APP VIEW -->
+  <div id="appView" style="display:none">
+    <div class="topbar">
+      <div class="brand">
+        <div class="logo">TV</div>
+        <div>
+          <h1>TV Guard TCL</h1>
+          <small><span class="live-dot"></span><span id="liveSubtitle">Đang đồng bộ...</span></small>
+        </div>
+      </div>
+      <div class="row">
+        <button class="sm ghost" id="autoRefreshBtn" onclick="toggleAutoRefresh()">Tự cập nhật: BẬT</button>
+        <button class="sm cyan" onclick="loadState(true)">↻ Làm mới</button>
+      </div>
+    </div>
+
+    <!-- Time Extension Request Banner (when someone requests +15m from TV) -->
+    <div id="timeReqBanner" class="card" style="display:none;background:linear-gradient(135deg,rgba(245,158,11,.2),rgba(99,102,241,.16));border-color:var(--amber)">
+      <div style="display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap">
+        <div>
+          <b style="color:#fcd34d;font-size:15px">🙋 TV đang xin thêm giờ: <span id="timeReqLabel"></span></b>
+          <div style="font-size:12.5px;color:var(--text);margin-top:2px">Bấm Duyệt để tự mở màn hình khóa trên TV ngay lập tức:</div>
+        </div>
+        <div class="row">
+          <button class="sm ok" onclick="resolveTimeReq(true,15)">✅ Duyệt +15p</button>
+          <button class="sm ok" onclick="resolveTimeReq(true,30)">✅ Duyệt +30p</button>
+          <button class="sm danger" onclick="resolveTimeReq(false,0)">✕ Từ chối</button>
+        </div>
+      </div>
+    </div>
+
+    <!-- Remote Silent Unlock Banner (appears whenever TV is currently showing Lock Screen) -->
+    <div id="remoteUnlockBanner" class="card" style="display:none;background:linear-gradient(135deg,rgba(34,197,94,.18),rgba(56,189,248,.14));border-color:var(--green)">
+      <div style="display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap">
+        <div>
+          <b style="color:#86efac;font-size:15px">🔓 TV đang hiện màn hình khóa: <span id="lockedAppLabel"></span></b>
+          <div style="font-size:12.5px;color:var(--text);margin-top:2px">Mở khóa trực tiếp từ điện thoại để trẻ không bao giờ nhìn thấy mật khẩu trên TV:</div>
+        </div>
+        <div class="row">
+          <button class="sm ok" onclick="remoteUnlockNow(15)">Mở +15p</button>
+          <button class="sm ok" onclick="remoteUnlockNow(30)">Mở +30p</button>
+          <button class="sm cyan" onclick="remoteUnlockNow(60)">Mở +60p</button>
+        </div>
+      </div>
+    </div>
+
+    <!-- Live Summary & Quick Controls -->
+    <div class="card">
+      <div class="hero-grid">
+        <div class="stat-box">
+          <div class="stat-label">Đang mở trên TV</div>
+          <div id="statFg" class="stat-val cyan">Màn hình chính</div>
+        </div>
+        <div class="stat-box">
+          <div class="stat-label">Tổng thời gian xem hôm nay</div>
+          <div id="statTotalTime" class="stat-val">0 phút</div>
+        </div>
+        <div class="stat-box">
+          <div class="stat-label">Đang kiểm soát / Chế độ MK</div>
+          <div id="statRestricted" class="stat-val">0 app</div>
+        </div>
+      </div>
+
+      <div class="quick-actions">
+        <button class="sm danger-solid" onclick="lockNow()">⛔ Chặn app đang mở</button>
+        <button class="sm amber" onclick="quickMediaLock(true)">🌙 Chặn hết app giải trí</button>
+        <button class="sm ok" onclick="quickMediaLock(false)">✅ Bỏ chặn app giải trí</button>
+        <button class="sm cyan" onclick="quickProtectSystem()">🛡️ Hỏi MK khi mở Cài đặt & Play Store</button>
+      </div>
+      <div id="permLine" style="margin-top:10px"></div>
+    </div>
+
+    <!-- Navigation Tabs -->
+    <div class="tabs">
+      <button id="tabApps" class="tab-btn active" onclick="switchTab('apps')">📱 Ứng dụng</button>
+      <button id="tabSchedule" class="tab-btn" onclick="switchTab('schedule')">⏰ Giờ ngủ & Phiên</button>
+      <button id="tabSecurity" class="tab-btn" onclick="switchTab('security')">🔐 Mật khẩu & TV</button>
+    </div>
+
+    <!-- TAB 1: APPS -->
+    <div id="paneApps">
+      <div class="toolbar">
+        <input id="searchBox" class="search-input" placeholder="Tìm ứng dụng (YouTube, TizenTube, Netflix, Kodi...)" oninput="renderApps()"/>
+        <select id="sortSelect" onchange="renderApps()" style="padding:9px 10px;font-size:13px">
+          <option value="fixed" selected>Thứ tự cố định</option>
+          <option value="name">Tên A → Z</option>
+          <option value="used">Xem nhiều nhất</option>
+        </select>
+        <div class="chips">
+          <span class="chip active" data-filter="all" onclick="setFilter('all')">Tất cả</span>
+          <span class="chip" data-filter="restricted" onclick="setFilter('restricted')">Đang kiểm soát</span>
+          <span class="chip" data-filter="used" onclick="setFilter('used')">Đã xem hôm nay</span>
+          <span class="chip" data-filter="media" onclick="setFilter('media')">Giải trí / Video</span>
+        </div>
+      </div>
+      <div style="font-size:12px;color:var(--muted);background:var(--surface);border:1px solid var(--border);border-radius:10px;padding:8px 12px;margin-bottom:10px;line-height:1.5">
+        <b style="color:var(--amber)">Hỏi MK khi mở:</b> Luật cố định — mỗi lần mở app đều phải nhập mật khẩu (xong xem theo thời lượng phiên). &nbsp;|&nbsp;
+        <b style="color:#fca5a5">Chặn ngay:</b> Chặn khẩn cấp tức thì kể cả khi đang mở dở hoặc còn giờ xem, cho đến khi bạn bấm <b>Bỏ chặn</b>.
+      </div>
+      <div id="appList"></div>
+    </div>
+
+    <!-- TAB 2: SCHEDULE & SESSION -->
+    <div id="paneSchedule" style="display:none">
+      <div class="card">
+        <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:12px">
+          <div>
+            <b style="font-size:16px">Khung giờ cấm xem TV (Giờ ngủ)</b>
+            <div style="font-size:12.5px;color:var(--muted);margin-top:2px">Tự động yêu cầu mật khẩu phụ huynh trong khung giờ đã chọn</div>
+          </div>
+          <label class="switch">
+            <input id="bedtimeEnabled" type="checkbox"/>
+            <span class="slider"></span>
+          </label>
+        </div>
+
+        <div class="row" style="margin-bottom:12px">
+          <div class="field" style="flex:1;min-width:130px;margin-bottom:0">
+            <label>Bắt đầu khóa</label>
+            <input id="bedStart" type="time" value="21:30" style="width:100%"/>
+          </div>
+          <div class="field" style="flex:1;min-width:130px;margin-bottom:0">
+            <label>Mở lại lúc</label>
+            <input id="bedEnd" type="time" value="06:30" style="width:100%"/>
+          </div>
+        </div>
+
+        <div class="chips" style="margin-bottom:14px">
+          <span class="chip" onclick="setBedPreset('20:30','06:30')">20:30 → 06:30</span>
+          <span class="chip" onclick="setBedPreset('21:00','06:30')">21:00 → 06:30</span>
+          <span class="chip" onclick="setBedPreset('21:30','06:30')">21:30 → 06:30</span>
+          <span class="chip" onclick="setBedPreset('22:00','06:00')">22:00 → 06:00</span>
+        </div>
+
+        <button class="primary" onclick="saveBedtime()">Lưu khung giờ ngủ</button>
+      </div>
+
+      <div class="card">
+        <b style="font-size:16px">Thời lượng mở khóa tạm thời</b>
+        <div style="font-size:12.5px;color:var(--muted);margin:4px 0 12px">
+          Khi nhập đúng mật khẩu để mở 1 ứng dụng bị khóa PIN, cho phép xem trong bao lâu trước khi tự khóa lại:
+        </div>
+        <div class="row" style="margin-bottom:12px">
+          <button class="sm session-btn" data-min="5" onclick="saveSessionMin(5)">5 phút</button>
+          <button class="sm session-btn" data-min="15" onclick="saveSessionMin(15)">15 phút</button>
+          <button class="sm session-btn" data-min="30" onclick="saveSessionMin(30)">30 phút</button>
+          <button class="sm session-btn" data-min="60" onclick="saveSessionMin(60)">60 phút</button>
+          <button class="sm session-btn" data-min="120" onclick="saveSessionMin(120)">2 giờ</button>
+        </div>
+      </div>
+    </div>
+
+    <!-- TAB 3: MASTER PASSWORD & TV INFO -->
+    <div id="paneSecurity" style="display:none">
+      <div class="card">
+        <b style="font-size:16px;display:block;margin-bottom:4px">Chế độ Mật khẩu chung (Master)</b>
+        <div style="font-size:12.5px;color:var(--muted);margin-bottom:12px">Áp dụng cho TV Guard và tất cả các app không đặt mật khẩu riêng</div>
+
+        <div class="mode-grid" id="masterModeGrid">
+          <div class="mode-card" data-mode="COMBINED" onclick="selectMasterMode('COMBINED')">
+            <b>🔐 Kết hợp cả 2 (D-pad + PIN)</b>
+            <span>Lớp 1 bấm phím mũi tên → Lớp 2 nhập mã số PIN. Bảo mật cao nhất.</span>
+          </div>
+          <div class="mode-card" data-mode="EITHER" onclick="selectMasterMode('EITHER')">
+            <b>⚡ Linh hoạt (D-pad hoặc PIN)</b>
+            <span>Nhập 1 trong 2 kiểu đều mở được. Tiện lợi cho cả gia đình.</span>
+          </div>
+          <div class="mode-card" data-mode="DPAD_ONLY" onclick="selectMasterMode('DPAD_ONLY')">
+            <b>🎮 Chỉ phím mũi tên D-pad</b>
+            <span>Bấm ↑ ↓ ← → trực tiếp trên Remote, trẻ ngồi cạnh khó nhìn lén.</span>
+          </div>
+          <div class="mode-card" data-mode="PIN_ONLY" onclick="selectMasterMode('PIN_ONLY')">
+            <b>🔢 Chỉ mã số PIN (4–6 số)</b>
+            <span>Chọn số trên màn hình hoặc bấm phím số trên Remote.</span>
+          </div>
+        </div>
+
+        <div style="display:flex;justify-content:space-between;align-items:center;gap:12px;background:var(--card);border:1px solid var(--border);border-radius:12px;padding:12px 14px;margin-bottom:14px">
+          <div>
+            <b style="font-size:14px;color:var(--cyan)">🎯 Kiểu nhập PIN Vòng tròn D-pad (giống Google TV Profile trẻ em)</b>
+            <div style="font-size:12px;color:var(--muted);margin-top:3px;line-height:1.5">
+              Bật: Hiện 4 hàng số cạnh vòng tròn D-pad — bấm <b>↑ / ↓</b> đổi hàng, rồi bấm <b>← (Trái) • OK (Giữa) • → (Phải)</b> để chọn ngay số trong hàng mà <b>KHÔNG làm sáng riêng số vừa chọn</b> (tự mở khi đủ PIN). Tắt để dùng bàn phím lưới truyền thống.
+            </div>
+          </div>
+          <label class="switch">
+            <input id="stealthPinToggle" type="checkbox" onchange="saveStealthPin(this.checked)"/>
+            <span class="slider"></span>
+          </label>
+        </div>
+
+        <div class="row" style="align-items:stretch">
+          <div class="field" style="flex:1;min-width:220px">
+            <label>Đặt chuỗi phím mũi tên D-pad mới (4–8 phím, để trống nếu giữ cũ)</label>
+            <div class="dpad-box">
+              <div id="masterDpadPreview" class="dpad-preview">(giữ nguyên)</div>
+              <div class="dpad-grid">
+                <div></div>
+                <button type="button" class="dpad-key" onclick="pushDpad('master','U')">↑</button>
+                <div></div>
+                <button type="button" class="dpad-key" onclick="pushDpad('master','L')">←</button>
+                <button type="button" class="dpad-key" onclick="popDpad('master')" style="font-size:13px">⌫</button>
+                <button type="button" class="dpad-key" onclick="pushDpad('master','R')">→</button>
+                <div></div>
+                <button type="button" class="dpad-key" onclick="pushDpad('master','D')">↓</button>
+                <button type="button" class="dpad-key" onclick="clearDpad('master')" style="font-size:12px">Xóa</button>
+              </div>
+            </div>
+          </div>
+
+          <div class="field" style="flex:1;min-width:220px;display:flex;flex-direction:column;justify-content:space-between">
+            <div>
+              <label>Đặt mã PIN mới (4–6 chữ số, để trống nếu giữ cũ)</label>
+              <input id="masterPinInput" type="password" inputmode="numeric" maxlength="6" placeholder="Ví dụ: 2580" style="width:100%;font-size:18px;letter-spacing:4px;text-align:center"/>
+              <div style="font-size:12px;color:var(--muted);margin-top:8px">
+                Mật khẩu được mã hóa SHA-256 trước khi lưu xuống TV. Bạn có thể đổi riêng từng loại hoặc đổi cả 2 cùng lúc.
+              </div>
+            </div>
+            <button class="primary" style="width:100%;margin-top:14px;padding:12px" onclick="saveMasterAuth()">💾 Lưu cài đặt mật khẩu chung</button>
+          </div>
+        </div>
+      </div>
+
+      <div class="card">
+        <b style="font-size:15px;display:block;margin-bottom:4px">☁️ Kết nối Cloud 4G (Đi làm vẫn điều khiển TV ở nhà)</b>
+        <div id="cloudStatusText" style="font-size:13px;color:var(--cyan);margin-bottom:10px"></div>
+        <div class="field">
+          <label>Dán nhanh đoạn <code>firebaseConfig</code> từ Firebase Console (tự tách 4 trường bên dưới)</label>
+          <textarea id="cloudPasteBox" rows="3" placeholder='Dán firebaseConfig { apiKey: "...", projectId: "...", databaseURL: "...", appId: "..." }' style="width:100%;background:#1e293b;color:var(--text);border:1px solid #334155;border-radius:10px;padding:10px;font-family:monospace;font-size:12px" oninput="autoParseFirebaseSnippet(this.value)"></textarea>
+        </div>
+        <div class="row" style="margin-bottom:8px">
+          <input id="fbProjectId" placeholder="projectId" style="flex:1;min-width:160px"/>
+          <input id="fbDbUrl" placeholder="databaseURL (https://...firebasedatabase.app)" style="flex:2;min-width:220px"/>
+        </div>
+        <div class="row" style="margin-bottom:12px">
+          <input id="fbApiKey" placeholder="apiKey" style="flex:1;min-width:180px"/>
+          <input id="fbAppId" placeholder="appId" style="flex:1;min-width:180px"/>
+        </div>
+        <div class="row" style="justify-content:space-between">
+          <label class="switch-wrap">
+            <span class="switch"><input id="fbEnabled" type="checkbox" checked/><span class="slider"></span></span>
+            Bật đồng bộ Cloud 4G
+          </label>
+          <button class="primary" onclick="saveCloudConfig()">☁️ Lưu & Kết nối Cloud 4G</button>
+        </div>
+      </div>
+
+      <div class="card">
+        <b style="font-size:15px;display:block;margin-bottom:8px">Thông tin thiết bị & Mã ghép nối Cloud 4G</b>
+        <div id="deviceInfo" style="font-size:13px;color:var(--muted);line-height:1.7;margin-bottom:12px"></div>
+        <button class="sm danger" onclick="logout()">Đăng xuất khỏi trình duyệt này</button>
+      </div>
+    </div>
+  </div>
+</div>
+
+<!-- APP DETAIL MODAL (CUSTOM LIMIT + PER-APP PASSWORD) -->
+<div id="appModalBackdrop" class="modal-backdrop" onclick="if(event.target===this)closeAppModal()">
+  <div class="modal">
+    <div class="modal-header">
+      <div>
+        <h3 id="modalAppTitle">Cài đặt ứng dụng</h3>
+        <div id="modalAppPkg" style="font-size:12px;color:var(--muted)"></div>
+      </div>
+      <button class="sm ghost" onclick="closeAppModal()">✕ Đóng</button>
+    </div>
+
+    <div class="field">
+      <label>Giới hạn thời gian xem mỗi ngày (phút — nhập 0 để không giới hạn)</label>
+      <div class="row">
+        <input id="modalLimitInput" type="number" min="0" max="1440" style="width:120px;font-weight:700"/>
+        <button class="sm ghost" onclick="document.getElementById('modalLimitInput').value=0">Không giới hạn</button>
+        <button class="sm ghost" onclick="document.getElementById('modalLimitInput').value=15">15p</button>
+        <button class="sm ghost" onclick="document.getElementById('modalLimitInput').value=30">30p</button>
+        <button class="sm ghost" onclick="document.getElementById('modalLimitInput').value=45">45p</button>
+        <button class="sm ghost" onclick="document.getElementById('modalLimitInput').value=60">60p</button>
+      </div>
+    </div>
+
+    <div class="field">
+      <div class="row" style="justify-content:space-between">
+        <label style="margin:0">Cấp thêm giờ nhanh hôm nay</label>
+        <div class="row">
+          <button class="sm ok" onclick="modalBonus(15,false)">+15p</button>
+          <button class="sm ok" onclick="modalBonus(30,false)">+30p</button>
+          <button class="sm ok" onclick="modalBonus(60,false)">+60p</button>
+          <button class="sm amber" onclick="modalBonus(0,true)">Reset 0p</button>
+        </div>
+      </div>
+    </div>
+
+    <hr style="border:none;border-top:1px solid var(--border);margin:14px 0"/>
+
+    <div class="field">
+      <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:10px">
+        <div>
+          <b style="font-size:14.5px">Đặt mật khẩu riêng cho ứng dụng này</b>
+          <div style="font-size:12px;color:var(--muted)">Tắt để dùng chung mật khẩu Master</div>
+        </div>
+        <label class="switch">
+          <input id="modalCustomAuthToggle" type="checkbox" onchange="toggleModalCustomAuth()"/>
+          <span class="slider"></span>
+        </label>
+      </div>
+
+      <div id="modalCustomAuthBox" style="display:none">
+        <div class="field">
+          <label>Chế độ mật khẩu riêng</label>
+          <select id="modalCustomMode" style="width:100%">
+            <option value="COMBINED">Kết hợp cả 2 (D-pad + PIN)</option>
+            <option value="EITHER">1 trong 2 (D-pad hoặc PIN)</option>
+            <option value="DPAD_ONLY">Chỉ phím mũi tên D-pad</option>
+            <option value="PIN_ONLY">Chỉ mã số PIN</option>
+          </select>
+        </div>
+
+        <div class="field">
+          <label>Chuỗi phím mũi tên riêng (4–8 phím, để trống nếu giữ cũ)</label>
+          <div class="dpad-box">
+            <div id="modalDpadPreview" class="dpad-preview">(giữ nguyên)</div>
+            <div class="dpad-grid">
+              <div></div>
+              <button type="button" class="dpad-key" onclick="pushDpad('modal','U')">↑</button>
+              <div></div>
+              <button type="button" class="dpad-key" onclick="pushDpad('modal','L')">←</button>
+              <button type="button" class="dpad-key" onclick="popDpad('modal')" style="font-size:13px">⌫</button>
+              <button type="button" class="dpad-key" onclick="pushDpad('modal','R')">→</button>
+              <div></div>
+              <button type="button" class="dpad-key" onclick="pushDpad('modal','D')">↓</button>
+              <button type="button" class="dpad-key" onclick="clearDpad('modal')" style="font-size:12px">Xóa</button>
+            </div>
+          </div>
+        </div>
+
+        <div class="field">
+          <label>Mã PIN riêng (4–6 số, để trống nếu giữ cũ)</label>
+          <input id="modalCustomPin" type="password" inputmode="numeric" maxlength="6" placeholder="Để trống nếu giữ PIN cũ" style="width:100%;text-align:center;letter-spacing:4px"/>
+        </div>
+      </div>
+    </div>
+
+    <div class="row" style="justify-content:flex-end;margin-top:16px">
+      <button class="ghost" onclick="closeAppModal()">Hủy</button>
+      <button class="primary" onclick="saveAppModal()">💾 Lưu cài đặt app</button>
+    </div>
+  </div>
+</div>
+
+<div id="toast" class="toast"></div>
+
+<script>
+const MEDIA_PKGS = new Set([
+  'com.google.android.youtube.tv','io.gh.reisxd.tizentube.cobalt','com.netflix.ninja',
+  'vn.mytvnet.b2cott','vn.vtv.vtvgotv','org.xbmc.kodi','com.stremio.one','com.tcl.browser',
+  'app.luxubu','com.oxootv.spagreen','com.sports.tv','com.sportzx.live','com.cloudpulse.music'
+]);
+const MODE_LABELS = {
+  COMBINED:'Kết hợp D-pad + PIN',
+  EITHER:'D-pad hoặc PIN',
+  DPAD_ONLY:'Chỉ D-pad',
+  PIN_ONLY:'Chỉ PIN'
+};
+const ARROWS = {U:'↑',D:'↓',L:'←',R:'→'};
+
+let TOKEN = localStorage.getItem('tvg_token') || '';
+let STATE = null;
+let ACTIVE_TAB = 'apps';
+let ACTIVE_FILTER = 'all';
+let AUTO_REFRESH = true;
+let REFRESH_TIMER = null;
+let SELECTED_MASTER_MODE = 'COMBINED';
+let MODAL_PKG = null;
+let LOGIN_MODE = 'pin';
+
+const DPAD_BUFFERS = { login: [], master: [], modal: [] };
+
+function showToast(msg){
+  const el = document.getElementById('toast');
+  el.textContent = msg;
+  el.classList.add('show');
+  clearTimeout(window._toastT);
+  window._toastT = setTimeout(() => el.classList.remove('show'), 2600);
+}
+
+function fmtDuration(sec){
+  sec = Math.max(0, Math.floor(sec || 0));
+  const h = Math.floor(sec / 3600);
+  const m = Math.floor((sec % 3600) / 60);
+  const s = sec % 60;
+  if(h > 0) return `${h}g ${m}p`;
+  if(m > 0) return `${m}p ${s}s`;
+  return `${s}s`;
+}
+
+function minToTime(total){
+  const h = String(Math.floor(total/60)%24).padStart(2,'0');
+  const m = String(total%60).padStart(2,'0');
+  return `${h}:${m}`;
+}
+
+function timeToMin(str){
+  const [h,m] = (str||'21:30').split(':').map(Number);
+  return (h||0)*60 + (m||0);
+}
+
+function pushDpad(key, dir){
+  if(DPAD_BUFFERS[key].length >= 8) return;
+  DPAD_BUFFERS[key].push(dir);
+  renderDpadPreview(key);
+}
+function popDpad(key){
+  DPAD_BUFFERS[key].pop();
+  renderDpadPreview(key);
+}
+function clearDpad(key){
+  DPAD_BUFFERS[key] = [];
+  renderDpadPreview(key);
+}
+function renderDpadPreview(key){
+  const idMap = {login:'loginDpadPreview', master:'masterDpadPreview', modal:'modalDpadPreview'};
+  const emptyMap = {login:'_ _ _ _', master:'(giữ nguyên)', modal:'(giữ nguyên)'};
+  const arr = DPAD_BUFFERS[key];
+  document.getElementById(idMap[key]).textContent = arr.length ? arr.map(d=>ARROWS[d]).join(' ') : emptyMap[key];
+}
+
+function switchLoginMode(m){
+  LOGIN_MODE = m;
+  document.getElementById('loginTabPin').classList.toggle('active', m==='pin');
+  document.getElementById('loginTabDpad').classList.toggle('active', m==='dpad');
+  document.getElementById('loginPinPanel').style.display = m==='pin' ? 'block' : 'none';
+  document.getElementById('loginDpadPanel').style.display = m==='dpad' ? 'block' : 'none';
+}
+
+function showLogin(){
+  clearInterval(REFRESH_TIMER);
+  document.getElementById('loginView').style.display = 'block';
+  document.getElementById('appView').style.display = 'none';
+}
+
+async function doLogin(){
+  const errEl = document.getElementById('loginErr');
+  errEl.textContent = '';
+  const body = LOGIN_MODE==='pin'
+    ? { pin: document.getElementById('loginPinInput').value.trim() }
+    : { dpad: DPAD_BUFFERS.login.join(',') };
+  try{
+    const res = await fetch('/api/auth',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});
+    const data = await res.json();
+    if(data.ok){
+      TOKEN = data.token;
+      localStorage.setItem('tvg_token', TOKEN);
+      document.getElementById('loginPinInput').value = '';
+      clearDpad('login');
+      await loadState(true);
+      startAutoRefresh();
+    } else {
+      errEl.textContent = data.error || 'Sai mật khẩu';
+    }
+  } catch(e){
+    errEl.textContent = 'Không kết nối được tới TV';
+  }
+}
+
+function logout(){
+  localStorage.removeItem('tvg_token');
+  TOKEN = '';
+  showLogin();
+}
+
+async function api(path, method='GET', body=null){
+  const res = await fetch(path, {
+    method,
+    headers: {'Content-Type':'application/json','X-Auth-Token':TOKEN},
+    body: body ? JSON.stringify(body) : null
+  });
+  if(res.status === 401){
+    localStorage.removeItem('tvg_token');
+    TOKEN = '';
+    showLogin();
+    throw new Error('401');
+  }
+  return res.json();
+}
+
+function startAutoRefresh(){
+  clearInterval(REFRESH_TIMER);
+  REFRESH_TIMER = setInterval(() => {
+    if(AUTO_REFRESH && TOKEN && !document.getElementById('appModalBackdrop').classList.contains('open')){
+      loadState(false);
+    }
+  }, 5000);
+}
+
+function toggleAutoRefresh(){
+  AUTO_REFRESH = !AUTO_REFRESH;
+  document.getElementById('autoRefreshBtn').textContent = 'Tự cập nhật: ' + (AUTO_REFRESH ? 'BẬT' : 'TẮT');
+  showToast(AUTO_REFRESH ? 'Đã bật tự cập nhật mỗi 5 giây' : 'Đã tắt tự cập nhật');
+}
+
+function switchTab(t){
+  ACTIVE_TAB = t;
+  ['apps','schedule','security'].forEach(name => {
+    const cap = name.charAt(0).toUpperCase() + name.slice(1);
+    document.getElementById('tab'+cap).classList.toggle('active', name===t);
+    document.getElementById('pane'+cap).style.display = name===t ? 'block' : 'none';
+  });
+}
+
+function setFilter(f){
+  ACTIVE_FILTER = f;
+  document.querySelectorAll('#paneApps .chip').forEach(el => {
+    el.classList.toggle('active', el.dataset.filter === f);
+  });
+  renderApps();
+}
+
+async function loadState(manual=false){
+  try{
+    const s = await api('/api/state');
+    STATE = s;
+    document.getElementById('loginView').style.display = 'none';
+    document.getElementById('appView').style.display = 'block';
+
+    const nowStr = new Date().toLocaleTimeString('vi-VN',{hour:'2-digit',minute:'2-digit',second:'2-digit'});
+    document.getElementById('liveSubtitle').textContent = `Cập nhật ${nowStr} • ${s.localIp}`;
+    document.getElementById('statFg').textContent = s.currentForegroundName || s.currentForegroundPackage || 'Màn hình chính';
+    document.getElementById('statTotalTime').textContent = fmtDuration(s.totalUsedSecondsToday);
+    document.getElementById('statRestricted').textContent = `${s.restrictedCount} app • ${MODE_LABELS[s.masterAuthMode]||s.masterAuthMode}`;
+
+    document.getElementById('permLine').innerHTML =
+      permDot('Accessibility', s.accessibilityEnabled) +
+      permDot('Usage Stats', s.usagePermission) +
+      permDot('Overlay', s.overlayPermission) +
+      (s.bedtime.enabled ? `<span class="badge amber">🌙 Giờ ngủ: ${minToTime(s.bedtime.startMinutes)} → ${minToTime(s.bedtime.endMinutes)}</span>` : '');
+
+    const req = s.pendingRequest;
+    const reqBanner = document.getElementById('timeReqBanner');
+    if(req && req.packageName){
+      reqBanner.style.display = 'block';
+      document.getElementById('timeReqLabel').textContent = `${req.appName || req.packageName} (+${req.requestedMinutes||15} phút)`;
+    } else {
+      reqBanner.style.display = 'none';
+    }
+
+    const lockedPkg = s.currentlyLockedPackage || '';
+    const banner = document.getElementById('remoteUnlockBanner');
+    if(lockedPkg){
+      banner.style.display = 'block';
+      document.getElementById('lockedAppLabel').textContent = s.currentlyLockedName || lockedPkg;
+    } else {
+      banner.style.display = 'none';
+    }
+
+    document.getElementById('stealthPinToggle').checked = s.stealthPinEnabled !== false;
+
+    // Sync schedule tab inputs only on manual/first load so user edits aren't overwritten
+    if(manual || !window._scheduleInit){
+      window._scheduleInit = true;
+      document.getElementById('bedtimeEnabled').checked = !!s.bedtime.enabled;
+      document.getElementById('bedStart').value = minToTime(s.bedtime.startMinutes);
+      document.getElementById('bedEnd').value = minToTime(s.bedtime.endMinutes);
+      selectMasterMode(s.masterAuthMode, true);
+    }
+
+    document.querySelectorAll('.session-btn').forEach(btn => {
+      const active = Number(btn.dataset.min) === Number(s.unlockSessionMinutes);
+      btn.className = 'sm session-btn ' + (active ? 'primary' : 'ghost');
+    });
+
+    const cloudEl = document.getElementById('cloudStatusText');
+    if(cloudEl){
+      cloudEl.textContent = (s.cloudConnected ? '🟢 ' : '⚪ ') + (s.cloudStatus || 'Chưa cấu hình Cloud 4G');
+    }
+    if((manual || !window._cloudInit) && s.cloudConfig){
+      window._cloudInit = true;
+      document.getElementById('fbEnabled').checked = !!s.cloudConfig.enabled;
+      if(s.cloudConfig.projectId) document.getElementById('fbProjectId').value = s.cloudConfig.projectId;
+      if(s.cloudConfig.databaseUrl) document.getElementById('fbDbUrl').value = s.cloudConfig.databaseUrl;
+      if(s.cloudConfig.appId) document.getElementById('fbAppId').value = s.cloudConfig.appId;
+    }
+
+    document.getElementById('deviceInfo').innerHTML =
+      `• <b>Device ID:</b> ${s.deviceId}<br/>` +
+      `• <b>Mã ghép nối Cloud (Bước 2):</b> <span class="badge live">${s.pairingCode}</span><br/>` +
+      `• <b>Địa chỉ LAN hiện tại:</b> http://${s.localIp}:8787<br/>` +
+      `• <b>Ngày đếm thời gian:</b> ${s.today}`;
+
+    renderApps();
+  } catch(e){}
+}
+
+function permDot(label, ok){
+  return `<span class="perm-dot ${ok?'ok':'bad'}"><i></i>${label}</span>`;
+}
+
+function renderApps(){
+  if(!STATE) return;
+  const q = (document.getElementById('searchBox').value || '').trim().toLowerCase();
+  const fg = STATE.currentForegroundPackage;
+  const list = document.getElementById('appList');
+
+  const sortMode = (document.getElementById('sortSelect') && document.getElementById('sortSelect').value) || 'fixed';
+  let filtered = STATE.apps
+    .filter(a => {
+      if(q && !a.appName.toLowerCase().includes(q) && !a.packageName.toLowerCase().includes(q)) return false;
+      if(ACTIVE_FILTER === 'restricted') return a.lockOnLaunch || a.dailyLimitMinutes > 0 || a.forceLocked || a.customAuthEnabled;
+      if(ACTIVE_FILTER === 'used') return a.usedSeconds > 0;
+      if(ACTIVE_FILTER === 'media') return MEDIA_PKGS.has(a.packageName);
+      return true;
+    });
+
+  if(sortMode === 'name'){
+    filtered = filtered.slice().sort((a,b) => a.appName.localeCompare(b.appName, 'vi'));
+  } else if(sortMode === 'used'){
+    filtered = filtered.slice().sort((a,b) => b.usedSeconds - a.usedSeconds);
+  }
+  // When sortMode === 'fixed', preserve exact deterministic server order so cards NEVER jump!
+
+  if(!filtered.length){
+    list.innerHTML = `<div class="card" style="text-align:center;color:var(--muted)">Không tìm thấy ứng dụng nào khớp bộ lọc.</div>`;
+    return;
+  }
+
+  list.innerHTML = '';
+  const presets = [0,1,5,15,30,45,60,90,120];
+  filtered.forEach(a => {
+    const isLive = a.packageName === fg;
+    const totalLimitMin = a.dailyLimitMinutes > 0 ? (a.dailyLimitMinutes + (a.bonusMinutesToday||0)) : 0;
+    const pct = totalLimitMin > 0 ? Math.min(100, Math.round((a.usedSeconds / (totalLimitMin*60))*100)) : 0;
+    const barCls = pct >= 100 ? 'over' : (pct >= 75 ? 'warn' : 'ok');
+
+    const badges = [];
+    if(isLive) badges.push(`<span class="badge live">● ĐANG MỞ</span>`);
+    if(a.forceLocked) badges.push(`<span class="badge red">⛔ ĐANG CHẶN NGAY</span>`);
+    if(a.lockOnLaunch) badges.push(`<span class="badge amber">🔐 HỎI MK KHI MỞ</span>`);
+    if(a.dailyLimitMinutes > 0) badges.push(`<span class="badge green">${a.dailyLimitMinutes}p/ngày${a.bonusMinutesToday>0?' (+'+a.bonusMinutesToday+'p)':''}</span>`);
+    if(a.customAuthEnabled) badges.push(`<span class="badge purple">MK RIÊNG: ${MODE_LABELS[a.customAuthMode]||a.customAuthMode}</span>`);
+
+    const card = document.createElement('div');
+    card.className = 'app-card' + (isLive ? ' is-live' : '') + (a.forceLocked ? ' is-locked' : '');
+
+    const hasCustomLimit = a.dailyLimitMinutes > 0 && !presets.includes(a.dailyLimitMinutes);
+    const limitOptions = presets.map(m =>
+      `<option value="${m}" ${a.dailyLimitMinutes===m?'selected':''}>${m===0?'Không giới hạn':(m===1?'1 phút (test)':m+' phút/ngày')}</option>`
+    ).join('') + (hasCustomLimit ? `<option value="${a.dailyLimitMinutes}" selected>${a.dailyLimitMinutes} phút/ngày (tùy chỉnh)</option>` : '');
+
+    card.innerHTML = `
+      <div class="app-top">
+        <div>
+          <div class="app-title">${esc(a.appName)}</div>
+          <div class="app-pkg">${esc(a.packageName)}</div>
+          <div class="badges">${badges.join('') || '<span class="badge">Tự do</span>'}</div>
+        </div>
+        <button class="sm ghost" data-act="detail">⚙️ Chi tiết</button>
+      </div>
+      <div class="usage-row">
+        <span>Đã xem hôm nay: <b style="color:var(--text)">${fmtDuration(a.usedSeconds)}</b></span>
+        <span>${totalLimitMin>0 ? `Hạn mức: ${totalLimitMin}p (${pct}%)` : 'Không giới hạn giờ'}</span>
+      </div>
+      ${totalLimitMin>0 ? `<div class="bar-bg"><div class="bar-fill ${barCls}" style="width:${pct}%"></div></div>` : ''}
+      <div class="app-controls">
+        <div class="ctrl-group">
+          <label class="switch-wrap" title="Luật cố định: mỗi lần mở app này đều phải nhập mật khẩu">
+            <span class="switch">
+              <input type="checkbox" ${a.lockOnLaunch?'checked':''} data-act="toggleLock"/>
+              <span class="slider"></span>
+            </span>
+            Hỏi MK khi mở
+          </label>
+          <select data-act="limitSelect" style="padding:7px 10px;font-size:13px">${limitOptions}</select>
+        </div>
+        <div class="ctrl-group">
+          <button class="sm cyan" data-act="silentUnlock" title="Mở khóa tạm ứng dụng này từ điện thoại không cần bấm mật khẩu trên TV">🔓 Mở tạm</button>
+          <button class="sm ok" data-act="add15">+15p</button>
+          <button class="sm ${a.forceLocked?'ok':'danger'}" data-act="forceLock" title="Chặn khẩn cấp ngay lập tức kể cả khi còn giờ xem">${a.forceLocked?'✅ Bỏ chặn':'⛔ Chặn ngay'}</button>
+        </div>
+      </div>
+    `;
+
+    card.querySelector('[data-act="toggleLock"]').addEventListener('change', e => {
+      updateAppRule(a.packageName, { appName:a.appName, lockOnLaunch:e.target.checked });
+    });
+    card.querySelector('[data-act="limitSelect"]').addEventListener('change', e => {
+      updateAppRule(a.packageName, { appName:a.appName, dailyLimitMinutes:Number(e.target.value) });
+    });
+    card.querySelector('[data-act="silentUnlock"]').addEventListener('click', () => {
+      remoteUnlockApp(a.packageName, a.appName);
+    });
+    card.querySelector('[data-act="add15"]').addEventListener('click', () => {
+      grantBonus(a.packageName, 15, false);
+    });
+    card.querySelector('[data-act="forceLock"]').addEventListener('click', () => {
+      updateAppRule(a.packageName, { appName:a.appName, forceLocked:!a.forceLocked });
+    });
+    card.querySelector('[data-act="detail"]').addEventListener('click', () => openAppModal(a));
+    list.appendChild(card);
+  });
+}
+
+function esc(str){
+  return String(str||'').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+}
+
+async function updateAppRule(packageName, patch){
+  await api('/api/app/rule','POST', Object.assign({packageName}, patch));
+  showToast('Đã cập nhật quy tắc cho ứng dụng');
+  loadState(false);
+}
+
+async function grantBonus(packageName, minutes, reset){
+  await api('/api/app/bonus','POST',{packageName, minutes, reset});
+  showToast(reset ? 'Đã đặt lại bộ đếm về 0 phút' : `Đã cấp thêm +${minutes} phút hôm nay`);
+  loadState(false);
+}
+
+function openAppModal(app){
+  MODAL_PKG = app.packageName;
+  document.getElementById('modalAppTitle').textContent = app.appName;
+  document.getElementById('modalAppPkg').textContent = app.packageName;
+  document.getElementById('modalLimitInput').value = app.dailyLimitMinutes || 0;
+  document.getElementById('modalCustomAuthToggle').checked = !!app.customAuthEnabled;
+  document.getElementById('modalCustomMode').value = app.customAuthMode || 'COMBINED';
+  document.getElementById('modalCustomPin').value = '';
+  clearDpad('modal');
+  toggleModalCustomAuth();
+  document.getElementById('appModalBackdrop').classList.add('open');
+}
+
+function closeAppModal(){
+  document.getElementById('appModalBackdrop').classList.remove('open');
+  MODAL_PKG = null;
+}
+
+function toggleModalCustomAuth(){
+  const on = document.getElementById('modalCustomAuthToggle').checked;
+  document.getElementById('modalCustomAuthBox').style.display = on ? 'block' : 'none';
+}
+
+async function modalBonus(minutes, reset){
+  if(!MODAL_PKG) return;
+  await grantBonus(MODAL_PKG, minutes, reset);
+}
+
+async function saveAppModal(){
+  if(!MODAL_PKG) return;
+  const app = STATE.apps.find(x => x.packageName === MODAL_PKG);
+  const limitVal = Math.max(0, Math.min(1440, Number(document.getElementById('modalLimitInput').value) || 0));
+  const customOn = document.getElementById('modalCustomAuthToggle').checked;
+  const customMode = document.getElementById('modalCustomMode').value;
+  const customPin = document.getElementById('modalCustomPin').value.trim();
+  const customDpad = DPAD_BUFFERS.modal.join(',');
+
+  if(customOn && customPin && (customPin.length < 4 || customPin.length > 6 || !/^\d+$/.test(customPin))){
+    showToast('Mã PIN riêng phải gồm 4–6 chữ số');
+    return;
+  }
+  if(customOn && customDpad && DPAD_BUFFERS.modal.length < 4){
+    showToast('Chuỗi phím mũi tên riêng cần ít nhất 4 phím');
+    return;
+  }
+
+  await api('/api/app/rule','POST',{
+    packageName: MODAL_PKG,
+    appName: app ? app.appName : MODAL_PKG,
+    dailyLimitMinutes: limitVal,
+    customAuthEnabled: customOn,
+    customAuthMode: customMode,
+    customPin,
+    customDpad
+  });
+  closeAppModal();
+  showToast('Đã lưu cài đặt chi tiết!');
+  loadState(false);
+}
+
+function selectMasterMode(mode, silent=false){
+  SELECTED_MASTER_MODE = mode;
+  document.querySelectorAll('#masterModeGrid .mode-card').forEach(el => {
+    el.classList.toggle('selected', el.dataset.mode === mode);
+  });
+}
+
+async function saveMasterAuth(){
+  const pin = document.getElementById('masterPinInput').value.trim();
+  const dpad = DPAD_BUFFERS.master.join(',');
+  if(pin && (pin.length < 4 || pin.length > 6 || !/^\d+$/.test(pin))){
+    showToast('Mã PIN phải gồm 4–6 chữ số');
+    return;
+  }
+  if(dpad && DPAD_BUFFERS.master.length < 4){
+    showToast('Chuỗi phím mũi tên phải từ 4–8 phím');
+    return;
+  }
+  await api('/api/master/auth','POST',{mode:SELECTED_MASTER_MODE, pin, dpad});
+  document.getElementById('masterPinInput').value = '';
+  clearDpad('master');
+  showToast('Đã lưu mật khẩu chung mới!');
+  loadState(true);
+}
+
+function setBedPreset(s,e){
+  document.getElementById('bedStart').value = s;
+  document.getElementById('bedEnd').value = e;
+  document.getElementById('bedtimeEnabled').checked = true;
+}
+
+async function saveBedtime(){
+  await api('/api/bedtime','POST',{
+    enabled: document.getElementById('bedtimeEnabled').checked,
+    startMinutes: timeToMin(document.getElementById('bedStart').value),
+    endMinutes: timeToMin(document.getElementById('bedEnd').value)
+  });
+  showToast('Đã lưu khung giờ cấm xem TV!');
+  loadState(true);
+}
+
+async function saveSessionMin(min){
+  await api('/api/settings/session','POST',{unlockSessionMinutes:min});
+  showToast(`Đã đặt thời lượng phiên mở khóa: ${min} phút`);
+  loadState(false);
+}
+
+async function saveStealthPin(enabled){
+  await api('/api/settings/stealth-pin','POST',{enabled});
+  showToast(enabled ? 'Đã bật Chế độ kín: ẩn bàn phím số trên TV' : 'Đã hiện lại bàn phím số mặc định trên TV');
+  loadState(false);
+}
+
+async function remoteUnlockNow(minutes){
+  const res = await api('/api/unlock-now','POST',{minutes});
+  showToast(res.ok ? `Đã mở khóa TV từ xa (+${minutes} phút)!` : (res.error || 'Không có app đang bị khóa'));
+  loadState(false);
+}
+
+async function remoteUnlockApp(packageName, appName){
+  const min = (STATE && STATE.unlockSessionMinutes) || 15;
+  await api('/api/unlock-now','POST',{packageName, minutes:min});
+  showToast(`Đã mở tạm ${appName} (${min} phút) từ điện thoại!`);
+  loadState(false);
+}
+
+async function resolveTimeReq(approve, minutes){
+  await api('/api/request/resolve','POST',{approve, minutes});
+  showToast(approve ? `Đã duyệt thêm +${minutes} phút và mở khóa TV!` : 'Đã từ chối yêu cầu xin thêm giờ');
+  loadState(false);
+}
+
+function autoParseFirebaseSnippet(txt){
+  const pick = (k) => {
+    const m = txt.match(new RegExp(k + '\\s*["\']?\\s*[:=]\\s*["\']([^"\']+)["\']', 'i'));
+    return m ? m[1].trim() : '';
+  };
+  const apiKey = pick('apiKey');
+  const appId = pick('appId');
+  const projectId = pick('projectId');
+  const dbUrl = pick('databaseURL') || pick('databaseUrl');
+  if(apiKey) document.getElementById('fbApiKey').value = apiKey;
+  if(appId) document.getElementById('fbAppId').value = appId;
+  if(projectId) document.getElementById('fbProjectId').value = projectId;
+  if(dbUrl) document.getElementById('fbDbUrl').value = dbUrl;
+}
+
+async function saveCloudConfig(){
+  const body = {
+    enabled: document.getElementById('fbEnabled').checked,
+    apiKey: document.getElementById('fbApiKey').value.trim(),
+    appId: document.getElementById('fbAppId').value.trim(),
+    projectId: document.getElementById('fbProjectId').value.trim(),
+    databaseUrl: document.getElementById('fbDbUrl').value.trim()
+  };
+  if(body.enabled && (!body.apiKey || !body.appId || !body.projectId || !body.databaseUrl)){
+    showToast('Vui lòng nhập đủ 4 trường Firebase (projectId, databaseURL, apiKey, appId)');
+    return;
+  }
+  const res = await api('/api/cloud/config','POST',body);
+  showToast(res.cloudStatus || 'Đã lưu cấu hình Cloud 4G!');
+  setTimeout(() => loadState(true), 1500);
+}
+
+async function lockNow(){
+  await api('/api/lock-now','POST',{});
+  showToast('Đã gửi lệnh khóa ứng dụng đang mở trên TV!');
+}
+
+async function quickMediaLock(lock){
+  await api('/api/quick/media-lock','POST',{lock});
+  showToast(lock ? 'Đã chặn toàn bộ ứng dụng giải trí!' : 'Đã bỏ chặn các ứng dụng giải trí!');
+  loadState(false);
+}
+
+async function quickProtectSystem(){
+  await api('/api/quick/protect-system','POST',{lock:true});
+  showToast('Đã bật Hỏi MK khi mở Cài đặt & Google Play Store!');
+  loadState(false);
+}
+
+if(TOKEN){
+  loadState(true).then(() => startAutoRefresh());
+} else {
+  showLogin();
+}
+</script>
+</body>
+</html>
