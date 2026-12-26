@@ -18,7 +18,8 @@
 ## 2. Trạng thái Phiên bản Hiện tại
 
 - **Web 4G PWA (`parent-web`):** `v9.7.0` (`tvguard-pwa-v19`, tự in ngày giờ build VN trong giao diện & tab Cài đặt)
-- **Android TV & Tablet Agent (`tv-agent`):** `v9.6.0-smart-guard` (`versionCode = 16`, APK chuẩn tại `release/v9.6.0/TVGuard-v9.6.0-release.apk`)
+- **Android TV & Tablet Agent (`tv-agent`):** `v9.7.0-smart-guard` (`versionCode = 17`, bản cộng đồng sạch tại `release/v9.7.0/TVGuard-v9.7.0-community-release.apk`, tự động kiểm tra cập nhật qua GitHub Releases Auto-OTA)
+- **GitHub Public & Landing Page:** `https://github.com/cuongqd85/tv-parental-control` • `https://cuongqd85.github.io/tv-parental-control/`
 - **Firebase Project:** `tv-control-e1d8e` — Hosting: `https://tv-control-e1d8e.web.app` — RTDB Singapore (`asia-southeast1`, gói Spark 0đ)
 
 ---
@@ -44,11 +45,14 @@
 | `data/Models.kt` & `PolicyRepository.kt` | Mô hình luật app (`safeChatCallOnly`, giới hạn ngày/cuối tuần), lịch cấm, khóa PIN/D-pad |
 | `service/AppMonitorAccessibilityService.kt` | Khóa tức thì (chống Android 15 BAL), chặn Zalo Video/Khám phá/Game & Facebook Reels/Watch/Game khi bật `safeChatCallOnly` |
 | `service/GuardForegroundService.kt` | Watchdog phục hồi Trợ năng 5s/lần (chống Lenovo ZUI kill), giám sát dự phòng `UsageStatsManager` |
-| `remote/FirebaseCloudSync.kt` | Đồng bộ 2 chiều Firebase RTDB + `lastCommandAck` + lắng nghe OTA realtime |
+| `remote/FirebaseCloudSync.kt` | Đồng bộ 2 chiều Firebase RTDB + `lastCommandAck` + lịch từng ngày T2–CN + lắng nghe OTA realtime |
+| `util/OtaUpdateManager.kt` | Tự động kiểm tra bản mới qua Firebase RTDB và **GitHub Releases API** (chạy ngay cả ở chế độ Offline LAN/BYOC), tải & cài đặt 1 chạm |
 | `remote/LocalControlServer.kt` | Server LAN nội bộ cổng `8787` |
 
 ### C. Công cụ Cài đặt, Tài liệu & Pháp lý
 - `TVGuard-Setup.bat` + `setup-tool/`: Công cụ cài đặt 1-Click Windows (quét LAN/ADB, cài APK tự cấp quyền, 4 chế độ kết nối + QR offline)
+- `scripts/build-community-apk.ps1`: Build 1 file APK bản sạch cộng đồng (tự cất tạm `firebase_config.json` & ảnh gia đình, kiểm tra rò rỉ trong APK rồi khôi phục bản cá nhân)
+- `scripts/package-release.ps1`: Đóng gói bộ All-in-One ZIP (tự nhúng kèm APK cộng đồng vào `setup-tool/apk/`)
 - `scripts/deploy-web-4g.ps1`: Script deploy **có chốt chặn kiểm tra đúng thư mục chính chủ**, build, deploy `hosting,database` và tự đồng bộ Drive
 - `scripts/sync-workspace.ps1`: Đồng bộ 2 chiều `Local ↔ Drive` (bỏ qua `node_modules`/`.gradle`/`build`)
 - `HUONG_DAN_TRUC_QUAN.md` + `docs/images/`: Bộ giới thiệu & hướng dẫn trực quan 5 ảnh đã ẩn thông tin riêng tư

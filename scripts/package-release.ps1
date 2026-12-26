@@ -54,11 +54,16 @@ foreach ($dir in $adbCandidates) {
     }
 }
 
-# Add clear note inside setup-tool/apk/ for placing clean community APK
-@"
+# Bundle clean community APK if built in release/v$Version/
+$communityApk = Join-Path $outDir "TVGuard-v$Version-community-release.apk"
+if (Test-Path $communityApk) {
+    Copy-Item $communityApk (Join-Path $stageDir "setup-tool\apk\TVGuard-v$Version-community-release.apk") -Force
+    Write-Host "   + Bundled clean community APK: TVGuard-v$Version-community-release.apk" -ForegroundColor Green
+} else {
+    @"
 Đặt file TVGuard-*-release.apk vào thư mục này rồi nhấp đúp TVGuard-Setup.bat ở thư mục gốc.
-(Bản đóng gói công khai không nhúng sẵn ảnh/cấu hình cá nhân của tác giả.)
 "@ | Set-Content -Path (Join-Path $stageDir "setup-tool\apk\DAT_FILE_APK_VAO_DAY.txt") -Encoding UTF8
+}
 
 Write-Host "[2/4] Verifying zero personal files leaked into bundle..." -ForegroundColor Cyan
 $forbidden = Get-ChildItem $stageDir -Recurse -Include "*.keystore","*keystore.properties*","*.env","*default-dad*","*default-mom*","*firebase_config*",".firebaserc" -ErrorAction SilentlyContinue

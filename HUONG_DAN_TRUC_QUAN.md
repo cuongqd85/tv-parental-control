@@ -65,7 +65,9 @@ Mở link Web trên Safari (iPhone) hoặc Chrome (Android) → **Thêm vào mà
 
 ![Quy trình cài đặt 3 bước và thẻ Mời tác giả ly cà phê](docs/images/05-setup-coffee.jpg)
 
-1. **Bước 1:** Chạy **[TVGuard-Setup.bat](TVGuard-Setup.bat)** trên Windows (hoặc `scripts/setup-tablet.ps1` cho Tablet Android 13–15) để cài APK và tự cấp đủ quyền *Trợ năng, Hiển thị đè, Usage Stats, Doze Whitelist*.
+1. **Bước 1 — Tải bản sạch & cài đặt:**
+   - **Android Tablet / TV (cài trực tiếp):** Tải [`TVGuard-v9.7.0-community-release.apk`](https://github.com/cuongqd85/tv-parental-control/releases/latest/download/TVGuard-v9.7.0-community-release.apk) (bản cộng đồng sạch, tích hợp sẵn **Tự động báo & cập nhật từ GitHub Releases**).
+   - **Windows 1-Click (tự cấp đủ quyền ADB):** Tải [`TVGuard-AllInOne-Setup-v9.7.0.zip`](https://github.com/cuongqd85/tv-parental-control/releases/latest/download/TVGuard-AllInOne-Setup-v9.7.0.zip) (đã nhúng sẵn APK + ADB) và nhấp đúp **`TVGuard-Setup.bat`** (hoặc `scripts/setup-tablet.ps1` cho Tablet Android 13–15).
 2. **Bước 2:** Chọn 1 trong 4 chế độ kết nối (LAN / Cloud 4G BYOC / Tailscale VPN / Cloud sẵn) và ghép nối thiết bị bằng mã QR / 6 ký tự.
 3. **Bước 3:** Thêm trang Web quản lý ra Màn hình chính điện thoại (PWA) để Bố & Mẹ cùng quản lý TV & Tablet mọi lúc mọi nơi.
 

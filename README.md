@@ -65,7 +65,10 @@ Mỗi gia đình có nhu cầu khác nhau — **TV Guard** cho phép chọn linh
 
 ![Quy trình cài đặt 3 bước và Mời tác giả cà phê](docs/images/05-setup-coffee.jpg)
 
-1. **Tải gói cài đặt All-in-One:** Vào mục **[GitHub Releases](https://github.com/cuongqd85/tv-parental-control/releases)** tải file **`TVGuard-AllInOne-Setup-v9.7.0.zip`** và giải nén.
+1. **Tải bộ cài đặt hoặc file APK trực tiếp (Bản sạch cộng đồng `v9.7.0`, không chứa dữ liệu cá nhân):**
+   - **📱 Tải trực tiếp file APK cho TV / Tablet:** [`TVGuard-v9.7.0-community-release.apk`](https://github.com/cuongqd85/tv-parental-control/releases/latest/download/TVGuard-v9.7.0-community-release.apk)
+   - **💻 Tải trọn bộ cài 1-Click Windows (đã đóng gói sẵn APK + ADB + Tool chọn 4 chế độ):** [`TVGuard-AllInOne-Setup-v9.7.0.zip`](https://github.com/cuongqd85/tv-parental-control/releases/latest/download/TVGuard-AllInOne-Setup-v9.7.0.zip)
+   - **🔄 Tự động cập nhật (Auto-OTA):** Khi mở TV Guard trên TV/Tablet, app sẽ **tự động kiểm tra GitHub Releases mới nhất** và hiện hộp thoại **"Có bản cập nhật mới — Tải & Cài đặt ngay"** (hoạt động cả với chế độ LAN, Tailscale lẫn BYOC!).
 2. **Cài lên TV & Tablet tự động (1-Click):**
    - Nhấp đúp **`TVGuard-Setup.bat`** (yêu cầu Node.js LTS) → trình duyệt tự mở trình hướng dẫn tại `http://127.0.0.1:4747`.
    - Bấm **📡 Quét mạng LAN** (hoặc cắm cáp USB cho Tablet) → bấm **🚀 Cài APK & Cấp Toàn Bộ Quyền (1-Click)** *(Android 13–15 Tablet có thêm script chuyên dụng `scripts/setup-tablet.ps1`)*.

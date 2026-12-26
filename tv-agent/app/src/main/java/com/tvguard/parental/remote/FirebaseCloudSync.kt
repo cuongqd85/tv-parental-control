@@ -460,13 +460,31 @@ class FirebaseCloudSync(private val context: Context) {
                             extraSlots.add(com.tvguard.parental.data.BlockedSlot(sm, em, lbl))
                         }
                     }
+                    val daySchedules = LinkedHashMap<String, com.tvguard.parental.data.DayBedtimeRule>()
+                    val dSnap = bSnap.child("daySchedules")
+                    if (dSnap.exists()) {
+                        for (k in BedtimeConfig.DAY_KEYS) {
+                            val c = dSnap.child(k)
+                            if (c.exists()) {
+                                daySchedules[k] = com.tvguard.parental.data.DayBedtimeRule(
+                                    enabled = c.child("enabled").getValue(Boolean::class.java) ?: true,
+                                    startMinutes = c.child("startMinutes").getValue(Int::class.java) ?: (21 * 60 + 30),
+                                    endMinutes = c.child("endMinutes").getValue(Int::class.java) ?: (6 * 60 + 30)
+                                )
+                            }
+                        }
+                    }
+                    val wkndOn = bSnap.child("weekendEnabled").getValue(Boolean::class.java) ?: curB.weekendEnabled
+                    val mode = bSnap.child("mode").getValue(String::class.java) ?: if (wkndOn) "WEEKEND" else curB.effectiveMode()
                     BedtimeConfig(
                         enabled = bSnap.child("enabled").getValue(Boolean::class.java) ?: false,
                         startMinutes = bSnap.child("startMinutes").getValue(Int::class.java) ?: (21 * 60 + 30),
                         endMinutes = bSnap.child("endMinutes").getValue(Int::class.java) ?: (6 * 60 + 30),
-                        weekendEnabled = bSnap.child("weekendEnabled").getValue(Boolean::class.java) ?: curB.weekendEnabled,
+                        mode = mode,
+                        weekendEnabled = wkndOn,
                         weekendStartMinutes = bSnap.child("weekendStartMinutes").getValue(Int::class.java) ?: curB.weekendStartMinutes,
                         weekendEndMinutes = bSnap.child("weekendEndMinutes").getValue(Int::class.java) ?: curB.weekendEndMinutes,
+                        daySchedules = if (daySchedules.isNotEmpty()) daySchedules else curB.daySchedules,
                         extraSlots = extraSlots
                     )
                 } else null
@@ -1015,15 +1033,22 @@ class FirebaseCloudSync(private val context: Context) {
                     )
                 }
             )
+            val daysMap = HashMap<String, Any>()
+            for (k in BedtimeConfig.DAY_KEYS) {
+                val r = cfg.bedtime.daySchedules[k] ?: continue
+                daysMap[k] = mapOf("enabled" to r.enabled, "startMinutes" to r.startMinutes, "endMinutes" to r.endMinutes)
+            }
             put(
                 "bedtime",
                 mapOf(
                     "enabled" to cfg.bedtime.enabled,
+                    "mode" to cfg.bedtime.effectiveMode(),
                     "startMinutes" to cfg.bedtime.startMinutes,
                     "endMinutes" to cfg.bedtime.endMinutes,
                     "weekendEnabled" to cfg.bedtime.weekendEnabled,
                     "weekendStartMinutes" to cfg.bedtime.weekendStartMinutes,
                     "weekendEndMinutes" to cfg.bedtime.weekendEndMinutes,
+                    "daySchedules" to daysMap,
                     "extraSlots" to cfg.bedtime.extraSlots.map { s ->
                         mapOf("startMinutes" to s.startMinutes, "endMinutes" to s.endMinutes, "label" to s.label)
                     }

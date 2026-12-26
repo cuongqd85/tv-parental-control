@@ -909,9 +909,11 @@ object PolicyRepository {
             enabled = prefs.getBoolean("bedtime_enabled", false),
             startMinutes = prefs.getInt("bedtime_start", 21 * 60 + 30),
             endMinutes = prefs.getInt("bedtime_end", 6 * 60 + 30),
+            mode = prefs.getString("bedtime_mode", "DAILY") ?: "DAILY",
             weekendEnabled = prefs.getBoolean("bedtime_weekend_enabled", false),
             weekendStartMinutes = prefs.getInt("bedtime_weekend_start", 22 * 60 + 30),
             weekendEndMinutes = prefs.getInt("bedtime_weekend_end", 7 * 60 + 30),
+            daySchedules = decodeDaySchedules(prefs.getString("bedtime_day_schedules", "") ?: ""),
             extraSlots = decodeBlockedSlots(prefs.getString("bedtime_extra_slots", "") ?: "")
         )
         return GlobalConfig(
@@ -1071,14 +1073,48 @@ object PolicyRepository {
         }
     }
 
+    fun decodeDaySchedules(raw: String): Map<String, DayBedtimeRule> {
+        if (raw.isBlank()) return emptyMap()
+        return runCatching {
+            val obj = org.json.JSONObject(raw)
+            val map = LinkedHashMap<String, DayBedtimeRule>()
+            for (k in BedtimeConfig.DAY_KEYS) {
+                val it = obj.optJSONObject(k) ?: continue
+                map[k] = DayBedtimeRule(
+                    enabled = it.optBoolean("enabled", true),
+                    startMinutes = it.optInt("startMinutes", 21 * 60 + 30),
+                    endMinutes = it.optInt("endMinutes", 6 * 60 + 30)
+                )
+            }
+            map
+        }.getOrElse { emptyMap() }
+    }
+
+    fun encodeDaySchedules(days: Map<String, DayBedtimeRule>): String {
+        val obj = org.json.JSONObject()
+        for (k in BedtimeConfig.DAY_KEYS) {
+            val r = days[k] ?: continue
+            obj.put(
+                k,
+                org.json.JSONObject()
+                    .put("enabled", r.enabled)
+                    .put("startMinutes", r.startMinutes)
+                    .put("endMinutes", r.endMinutes)
+            )
+        }
+        return obj.toString()
+    }
+
     fun updateBedtime(bedtime: BedtimeConfig) {
         prefs.edit()
             .putBoolean("bedtime_enabled", bedtime.enabled)
             .putInt("bedtime_start", bedtime.startMinutes)
             .putInt("bedtime_end", bedtime.endMinutes)
+            .putString("bedtime_mode", bedtime.effectiveMode())
             .putBoolean("bedtime_weekend_enabled", bedtime.weekendEnabled)
             .putInt("bedtime_weekend_start", bedtime.weekendStartMinutes)
             .putInt("bedtime_weekend_end", bedtime.weekendEndMinutes)
+            .putString("bedtime_day_schedules", encodeDaySchedules(bedtime.daySchedules))
             .putString("bedtime_extra_slots", encodeBlockedSlots(bedtime.extraSlots))
             .apply()
         lastLocalConfigChangeMs = System.currentTimeMillis()
@@ -1142,9 +1178,13 @@ object PolicyRepository {
             editor.putBoolean("bedtime_enabled", bedtime.enabled)
             editor.putInt("bedtime_start", bedtime.startMinutes)
             editor.putInt("bedtime_end", bedtime.endMinutes)
+            editor.putString("bedtime_mode", bedtime.effectiveMode())
             editor.putBoolean("bedtime_weekend_enabled", bedtime.weekendEnabled)
             editor.putInt("bedtime_weekend_start", bedtime.weekendStartMinutes)
             editor.putInt("bedtime_weekend_end", bedtime.weekendEndMinutes)
+            if (bedtime.daySchedules.isNotEmpty()) {
+                editor.putString("bedtime_day_schedules", encodeDaySchedules(bedtime.daySchedules))
+            }
             editor.putString("bedtime_extra_slots", encodeBlockedSlots(bedtime.extraSlots))
         }
         if (deviceDailyLimitMinutes != null) {

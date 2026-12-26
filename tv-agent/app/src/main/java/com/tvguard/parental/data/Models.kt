@@ -50,42 +50,92 @@ data class BlockedSlot(
     }
 }
 
+data class DayBedtimeRule(
+    val enabled: Boolean = true,
+    val startMinutes: Int = 21 * 60 + 30,
+    val endMinutes: Int = 6 * 60 + 30
+)
+
 data class BedtimeConfig(
     val enabled: Boolean = false,
     val startMinutes: Int = 21 * 60 + 30,        // 21:30 (T2-T6 hoặc mọi ngày)
     val endMinutes: Int = 6 * 60 + 30,           // 06:30
+    val mode: String = "DAILY",                  // DAILY | WEEKEND | CUSTOM_DAYS
     val weekendEnabled: Boolean = false,
     val weekendStartMinutes: Int = 22 * 60 + 30, // 22:30 (T7-CN)
     val weekendEndMinutes: Int = 7 * 60 + 30,    // 07:30
+    val daySchedules: Map<String, DayBedtimeRule> = emptyMap(),
     val extraSlots: List<BlockedSlot> = emptyList()
 ) {
     fun formatRange(): String = "${formatHm(startMinutes)} → ${formatHm(endMinutes)}"
 
     fun formatWeekendRange(): String = "${formatHm(weekendStartMinutes)} → ${formatHm(weekendEndMinutes)}"
 
+    fun effectiveMode(): String = when {
+        mode.equals("CUSTOM_DAYS", ignoreCase = true) -> "CUSTOM_DAYS"
+        mode.equals("WEEKEND", ignoreCase = true) || weekendEnabled -> "WEEKEND"
+        else -> "DAILY"
+    }
+
     fun formatSummary(): String {
-        val base = if (weekendEnabled) {
-            "T2–T6: ${formatRange()} | T7–CN: ${formatWeekendRange()}"
-        } else {
-            formatRange()
+        val base = when (effectiveMode()) {
+            "CUSTOM_DAYS" -> "Lịch từng ngày (T2–CN)"
+            "WEEKEND" -> "T2–T6: ${formatRange()} | T7–CN: ${formatWeekendRange()}"
+            else -> formatRange()
         }
         return if (extraSlots.isEmpty()) base else "$base (+${extraSlots.size} khung)"
     }
 
     fun isInBedtime(nowMinutesOfDay: Int, isWeekendDay: Boolean = isTodayWeekend()): Boolean {
         if (!enabled) return false
-        val start = if (weekendEnabled && isWeekendDay) weekendStartMinutes else startMinutes
-        val end = if (weekendEnabled && isWeekendDay) weekendEndMinutes else endMinutes
-        val inPrimary = if (start <= end) {
-            nowMinutesOfDay in start until end
+        val inPrimary = if (effectiveMode() == "CUSTOM_DAYS" && daySchedules.isNotEmpty()) {
+            val cal = Calendar.getInstance()
+            val todayKey = calendarDayToKey(cal.get(Calendar.DAY_OF_WEEK))
+            val prevKey = previousDayKey(todayKey)
+            val todayRule = daySchedules[todayKey]
+            val prevRule = daySchedules[prevKey]
+            val matchToday = todayRule != null && todayRule.enabled && (
+                if (todayRule.startMinutes <= todayRule.endMinutes) {
+                    nowMinutesOfDay in todayRule.startMinutes until todayRule.endMinutes
+                } else {
+                    nowMinutesOfDay >= todayRule.startMinutes
+                }
+            )
+            val matchPrevSpillover = prevRule != null && prevRule.enabled &&
+                prevRule.startMinutes > prevRule.endMinutes &&
+                nowMinutesOfDay < prevRule.endMinutes
+            matchToday || matchPrevSpillover
         } else {
-            nowMinutesOfDay >= start || nowMinutesOfDay < end
+            val start = if (weekendEnabled && isWeekendDay) weekendStartMinutes else startMinutes
+            val end = if (weekendEnabled && isWeekendDay) weekendEndMinutes else endMinutes
+            if (start <= end) {
+                nowMinutesOfDay in start until end
+            } else {
+                nowMinutesOfDay >= start || nowMinutesOfDay < end
+            }
         }
         if (inPrimary) return true
         return extraSlots.any { it.contains(nowMinutesOfDay) }
     }
 
     companion object {
+        val DAY_KEYS = listOf("mon", "tue", "wed", "thu", "fri", "sat", "sun")
+
+        fun calendarDayToKey(dayOfWeek: Int): String = when (dayOfWeek) {
+            Calendar.MONDAY -> "mon"
+            Calendar.TUESDAY -> "tue"
+            Calendar.WEDNESDAY -> "wed"
+            Calendar.THURSDAY -> "thu"
+            Calendar.FRIDAY -> "fri"
+            Calendar.SATURDAY -> "sat"
+            else -> "sun"
+        }
+
+        fun previousDayKey(dayKey: String): String {
+            val idx = DAY_KEYS.indexOf(dayKey)
+            return if (idx <= 0) DAY_KEYS.last() else DAY_KEYS[idx - 1]
+        }
+
         fun isTodayWeekend(cal: Calendar = Calendar.getInstance()): Boolean {
             val dow = cal.get(Calendar.DAY_OF_WEEK)
             return dow == Calendar.SATURDAY || dow == Calendar.SUNDAY

@@ -17,8 +17,12 @@ import androidx.core.content.pm.PackageInfoCompat
 import com.tvguard.parental.data.PolicyRepository
 import com.tvguard.parental.data.ReleaseInfo
 import com.tvguard.parental.service.GuardForegroundService
+import org.json.JSONObject
 import java.io.File
+import java.net.HttpURLConnection
+import java.net.URL
 import java.security.MessageDigest
+import java.util.concurrent.Executors
 
 /**
  * In-App OTA Update Manager (Phase 3).
@@ -29,6 +33,10 @@ import java.security.MessageDigest
 object OtaUpdateManager {
 
     private const val DAILY_CHECK_INTERVAL_MS = 24L * 3600_000L
+    private const val GITHUB_LATEST_RELEASE_API =
+        "https://api.github.com/repos/cuongqd85/tv-parental-control/releases/latest"
+
+    private val ioExecutor = Executors.newSingleThreadExecutor()
 
     @Volatile
     var availableRelease: ReleaseInfo? = null
@@ -72,26 +80,118 @@ object OtaUpdateManager {
         manual: Boolean,
         onResult: (release: ReleaseInfo?, hasUpdate: Boolean, error: String?) -> Unit
     ) {
+        val currentCode = getCurrentVersionCode(context)
+        val currentName = getCurrentVersionName(context)
         val service = GuardForegroundService.instance
-        if (service == null) {
-            onResult(null, false, "Dịch vụ nền chưa sẵn sàng")
+
+        val fallbackToGitHub: (String?) -> Unit = { firebaseErr ->
+            fetchLatestReleaseFromGitHub(currentCode, currentName) { ghRelease, ghNewer, ghErr ->
+                PolicyRepository.setLastOtaCheckMs(System.currentTimeMillis())
+                if (ghRelease != null && ghNewer) {
+                    availableRelease = ghRelease
+                    onResult(ghRelease, true, null)
+                } else if (ghErr != null && firebaseErr != null) {
+                    availableRelease = null
+                    onResult(null, false, ghErr)
+                } else {
+                    availableRelease = null
+                    onResult(ghRelease, false, null)
+                }
+            }
+        }
+
+        if (service == null || !PolicyRepository.cloudConnected) {
+            // Works automatically even in 100% Offline LAN / Tailscale / BYOC mode!
+            fallbackToGitHub(null)
             return
         }
-        val currentCode = getCurrentVersionCode(context)
+
         service.fetchLatestRelease { release, error ->
-            if (error != null) {
-                onResult(null, false, error)
-                return@fetchLatestRelease
-            }
-            PolicyRepository.setLastOtaCheckMs(System.currentTimeMillis())
-            if (release != null && release.versionCode > currentCode && release.apkUrl.isNotBlank()) {
+            if (error == null && release != null && release.versionCode > currentCode && release.apkUrl.isNotBlank()) {
+                PolicyRepository.setLastOtaCheckMs(System.currentTimeMillis())
                 availableRelease = release
                 onResult(release, true, null)
             } else {
-                availableRelease = null
-                onResult(release, false, null)
+                fallbackToGitHub(error)
             }
         }
+    }
+
+    private fun fetchLatestReleaseFromGitHub(
+        currentCode: Int,
+        currentName: String,
+        onDone: (release: ReleaseInfo?, hasUpdate: Boolean, error: String?) -> Unit
+    ) {
+        ioExecutor.execute {
+            try {
+                val conn = (URL(GITHUB_LATEST_RELEASE_API).openConnection() as HttpURLConnection).apply {
+                    requestMethod = "GET"
+                    connectTimeout = 8000
+                    readTimeout = 8000
+                    setRequestProperty("Accept", "application/vnd.github+json")
+                    setRequestProperty("User-Agent", "TVGuard-Android/$currentName")
+                }
+                val code = conn.responseCode
+                if (code != HttpURLConnection.HTTP_OK) {
+                    conn.disconnect()
+                    onDone(null, false, "GitHub HTTP $code")
+                    return@execute
+                }
+                val body = conn.inputStream.bufferedReader(Charsets.UTF_8).use { it.readText() }
+                conn.disconnect()
+
+                val json = JSONObject(body)
+                val tag = json.optString("tag_name", "").trim()
+                val changelog = json.optString("body", "").trim().take(600)
+                val assets = json.optJSONArray("assets")
+                var apkUrl = ""
+                if (assets != null) {
+                    for (i in 0 until assets.length()) {
+                        val a = assets.optJSONObject(i) ?: continue
+                        val name = a.optString("name", "")
+                        val url = a.optString("browser_download_url", "")
+                        if (name.endsWith(".apk", ignoreCase = true) && url.startsWith("https://", ignoreCase = true)) {
+                            apkUrl = url
+                            break
+                        }
+                    }
+                }
+                if (tag.isBlank() || apkUrl.isBlank()) {
+                    onDone(null, false, null)
+                    return@execute
+                }
+                val isNewer = isNewerSemver(tag, currentName)
+                val derivedCode = if (isNewer) currentCode + 1 else currentCode
+                val info = ReleaseInfo(
+                    versionCode = derivedCode,
+                    versionName = tag.removePrefix("v").removePrefix("V"),
+                    apkUrl = apkUrl,
+                    sha256 = "",
+                    changelog = changelog,
+                    forceUpdate = false
+                )
+                onDone(info, isNewer, null)
+            } catch (e: Exception) {
+                onDone(null, false, e.localizedMessage ?: "Không kết nối được GitHub")
+            }
+        }
+    }
+
+    private fun parseSemverParts(raw: String): List<Int> {
+        val cleaned = raw.trim().removePrefix("v").removePrefix("V").substringBefore("-")
+        return cleaned.split(".").map { it.filter { ch -> ch.isDigit() }.toIntOrNull() ?: 0 }
+    }
+
+    private fun isNewerSemver(remoteRaw: String, currentRaw: String): Boolean {
+        val r = parseSemverParts(remoteRaw)
+        val c = parseSemverParts(currentRaw)
+        val len = maxOf(r.size, c.size, 3)
+        for (i in 0 until len) {
+            val rv = r.getOrElse(i) { 0 }
+            val cv = c.getOrElse(i) { 0 }
+            if (rv != cv) return rv > cv
+        }
+        return false
     }
 
     fun canInstallPackages(context: Context): Boolean {

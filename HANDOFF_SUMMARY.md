@@ -2,14 +2,19 @@
 
 > ⚡ **Đọc nhanh trong 10 giây:** Xem bản đồ file, chốt chặn chống deploy nhầm và lệnh 1 chạm tại **[`PROJECT_MANIFEST.md`](./PROJECT_MANIFEST.md)** trước khi bắt đầu bất kỳ phiên làm việc mới nào!
 
-- **Phiên bản hiện tại:** Web 4G **`v9.7.0`** (`tvguard-pwa-v19`, tự hiển thị ngày giờ build) • Android APK **`v9.6.0-smart-guard`** (`versionCode = 16`)
+- **Phiên bản hiện tại:** Web 4G **`v9.7.0`** (`tvguard-pwa-v19`, tự hiển thị ngày giờ build) • Android APK **`v9.7.0-smart-guard`** (`versionCode = 17`, bản sạch cộng đồng + Auto-OTA GitHub Releases)
 - **Cập nhật lần cuối:** 2026-12-26
 - **Firebase Project:** `tv-control-e1d8e` (`https://tv-control-e1d8e.web.app`, RTDB Singapore `asia-southeast1`, gói Spark 0 VNĐ)
 - **Support Hub (Single Source of Truth):** `https://cuongqd85.github.io/support-hub?ref=control-children`
 
 ---
 
-## 0. Nâng cấp bản Web v9.7.0 (`tvguard-pwa-v19`)
+## 0. Nâng cấp bản Web & Android v9.7.0 (`tvguard-pwa-v19` • `versionCode = 17`)
+- **Build 1 file APK bản sạch cộng đồng (`TVGuard-v9.7.0-community-release.apk`) & Tự động cập nhật (Auto-OTA GitHub Releases):**
+  - `scripts/build-community-apk.ps1` tự động cất tạm `firebase_config.json` và 2 ảnh chân dung Bố/Mẹ cá nhân trước khi build `assembleRelease`, tự kiểm tra nội dung file ZIP bên trong APK (đảm bảo 0% dữ liệu riêng tư), rồi khôi phục nguyên vẹn thư mục cá nhân cục bộ.
+  - `OtaUpdateManager.kt` tự động gọi **GitHub Releases API** (`cuongqd85/tv-parental-control/releases/latest`) làm nguồn Auto-OTA dự phòng/độc lập. Bất cứ khi nào mở app TV Guard trên TV/Tablet (kể cả chế độ Offline LAN hoặc tự dùng Cloud riêng), nếu GitHub có bản Release mới hơn, hộp thoại **Cập nhật 1 chạm** tự hiện ra để tải & cài đặt ngay.
+  - Bổ sung lưu trữ & đánh giá lịch cấm **từng ngày Thứ 2 → Chủ nhật (`CUSTOM_DAYS`)** bản địa trong Android (`Models.kt`, `PolicyRepository.kt`, `FirebaseCloudSync.kt`).
+  - Đóng gói sẵn APK sạch vào bộ `TVGuard-AllInOne-Setup-v9.7.0.zip` và xuất bản song song lên GitHub Release + Trang giới thiệu GitHub Pages (`https://cuongqd85.github.io/tv-parental-control/`).
 - **Đưa tính năng chính lên đầu & tối giản trang `🏠 Điều khiển`:** Nhóm Trạng thái + 3 nút nhanh lên đầu, gộp dòng gọn **`💌 Kèm ảnh & lời Bố/Mẹ khi hết giờ`** ngay dưới thẻ Thời lượng xem ngày (`🔓 Tự do | 30p | 45p | 60p | 90p | 120p`) thay vì tách khối to gây rối mắt.
 - **Mở rộng chế độ 3 nút cho Facebook (giống hệt Zalo & Messenger):** `✅ Tự do` | `💬 Chặn Reels/Video` (hoặc `💬 Chỉ Nhắn & Gọi`) | `⛔ Khóa hẳn` trên cả `ControlTab` và `AppsScheduleTab`.
 - **Khung giờ cấm từng ngày (Thứ 2 → Chủ nhật):** Hỗ trợ đủ 3 chế độ (`Mọi ngày` / `T2–6 & T7–CN` / `Từng ngày`) song song với `extraSlots`.
