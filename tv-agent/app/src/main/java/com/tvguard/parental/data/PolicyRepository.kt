@@ -1498,6 +1498,15 @@ object PolicyRepository {
         return getPolicy(packageName).effectiveCredential(master)
     }
 
+    fun saveStudyBoardJson(json: String) {
+        prefs.edit().putString("study_board_json", json).apply()
+        notifyChanged()
+    }
+
+    fun getStudyBoardJson(): String {
+        return prefs.getString("study_board_json", "") ?: ""
+    }
+
     fun verifyMasterSecret(pinInput: String?, dpadInput: String?): Boolean {
         val master = getGlobalConfig().masterAuth
         if (!pinInput.isNullOrBlank() && CryptoUtils.verifySecret(pinInput, master.pinHash)) return true

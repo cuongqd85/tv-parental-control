@@ -376,6 +376,15 @@ class FirebaseCloudSync(private val context: Context) {
                         momUpdatedAt = momTs
                     )
                 }
+
+                // Phase 9.8: Sync shared family Multi-Child Study Board (Hôm nay / Ngày mai / Ngày kia)
+                val studySnap = snapshot.child("studyBoard")
+                if (studySnap.exists()) {
+                    val studyObj = dataSnapshotToJson(studySnap)
+                    if (studyObj is JSONObject) {
+                        PolicyRepository.saveStudyBoardJson(studyObj.toString())
+                    }
+                }
             }
 
             override fun onCancelled(error: DatabaseError) {
@@ -644,7 +653,7 @@ class FirebaseCloudSync(private val context: Context) {
         val createdAt = snapshot.child("createdAt").getValue(Long::class.java) ?: 0L
 
         // Drop stale transient commands older than 10 minutes (e.g. sent while device was offline yesterday)
-        val transientCommands = setOf("LOCK_NOW", "TEST_VIDEO_WARNING", "SEND_PARENT_NOTICE", "DISMISS_VIDEO_WARNING", "TEST_ALERT")
+        val transientCommands = setOf("LOCK_NOW", "TEST_VIDEO_WARNING", "SEND_PARENT_NOTICE", "DISMISS_VIDEO_WARNING", "SHOW_STUDY_BOARD", "DISMISS_STUDY_BOARD", "TEST_ALERT")
         val cmdId = snapshot.key ?: ""
         if (type in transientCommands && createdAt > 0L && System.currentTimeMillis() - createdAt > 10 * 60_000L) {
             snapshot.ref.removeValue()
@@ -653,7 +662,10 @@ class FirebaseCloudSync(private val context: Context) {
 
         when (type) {
             "LOCK_NOW" -> {
-                mainHandler.post { VideoWarningActivity.dismissAll(resumeMedia = false) }
+                mainHandler.post {
+                    VideoWarningActivity.dismissAll(resumeMedia = false)
+                    com.tvguard.parental.ui.StudyBoardOverlayManager.dismiss()
+                }
                 val acc = AppMonitorAccessibilityService.instance
                 if (acc != null) {
                     acc.triggerImmediateLockOnCurrentApp()
@@ -822,6 +834,21 @@ class FirebaseCloudSync(private val context: Context) {
                     }
                     writeCommandAck(cmdId, type, res.ok, msg)
                 }
+            }
+            "SHOW_STUDY_BOARD" -> {
+                val layoutMode = snapshot.child("layoutMode").getValue(String::class.java)
+                val focusChildId = snapshot.child("focusChildId").getValue(String::class.java)
+                com.tvguard.parental.ui.StudyBoardOverlayManager.show(
+                    context = appCtx,
+                    forcedLayoutMode = layoutMode,
+                    focusChildId = focusChildId
+                ) { ok, msg ->
+                    writeCommandAck(cmdId, type, ok, msg)
+                }
+            }
+            "DISMISS_STUDY_BOARD" -> {
+                com.tvguard.parental.ui.StudyBoardOverlayManager.dismiss()
+                writeCommandAck(cmdId, type, true, "Đã tắt bảng lịch học trên màn hình!")
             }
             "TEST_ALERT" -> {
                 PolicyRepository.emitEvent(
@@ -1132,6 +1159,25 @@ class FirebaseCloudSync(private val context: Context) {
             "updatedAt" to ServerValue.TIMESTAMP
         )
         db.reference.child("pairing").child(global.pairingCode).setValue(pairingUpdates)
+    }
+
+    private fun dataSnapshotToJson(snap: DataSnapshot): Any? {
+        if (!snap.exists()) return null
+        if (!snap.hasChildren()) return snap.value
+        val children = snap.children.toList()
+        val isArray = children.isNotEmpty() && children.all { it.key?.toIntOrNull() != null }
+        return if (isArray) {
+            org.json.JSONArray().apply {
+                children.sortedBy { it.key?.toIntOrNull() ?: 0 }.forEach { put(dataSnapshotToJson(it)) }
+            }
+        } else {
+            JSONObject().apply {
+                children.forEach { child ->
+                    val k = child.key ?: return@forEach
+                    put(k, dataSnapshotToJson(child))
+                }
+            }
+        }
     }
 
     private fun readStringListSnapshot(snap: DataSnapshot): List<String> {

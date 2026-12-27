@@ -61,6 +61,8 @@ export default function ControlTab({
   fqTotalUsedSec,
   fqPct,
   onGrantFamilyBonus,
+  // Study Board summary (v9.8)
+  studyBoard,
   // Common commands
   onSendCommand,
   onQuickBlockChannel,
@@ -306,6 +308,43 @@ export default function ControlTab({
           </div>
         )}
       </div>
+
+      {/* 1b. Quick E-Tivi-style Study Board Summary Row (v9.8) */}
+      {studyBoard && (
+        <div className="etivi-group-card" style={{ marginBottom: 10 }}>
+          <div className="etivi-row" onClick={() => onGoTab('study')}>
+            <div className="etivi-ic ic-green">📚</div>
+            <div className="etivi-row-main">
+              <div className="etivi-row-title">
+                Nhắc lịch học trên {selectedTypeLabel}
+                <span className="badge green">{(studyBoard.children || []).length} bé</span>
+              </div>
+              <div className="etivi-row-sub">
+                {studyBoard.tvDisplay?.layoutMode === 'all_grid'
+                  ? `Hiện tất cả ${(studyBoard.children || []).length} bé cùng lúc`
+                  : `Xoay vòng từng bé`}
+                {studyBoard.tvDisplay?.intervalMinutes > 0
+                  ? ` • Nhắc mỗi ${studyBoard.tvDisplay.intervalMinutes}p xem`
+                  : ' • Chiếu theo yêu cầu'}
+              </div>
+            </div>
+            <button
+              className="sm primary"
+              style={{ flexShrink: 0 }}
+              onClick={(e) => {
+                e.stopPropagation();
+                onSendCommand({
+                  type: 'SHOW_STUDY_BOARD',
+                  layoutMode: studyBoard.tvDisplay?.layoutMode || 'all_grid'
+                });
+                notify(`📺 Đã chiếu bảng lịch học lên ${selectedTypeLabel}!`);
+              }}
+            >
+              📺 Chiếu
+            </button>
+          </div>
+        </div>
+      )}
 
       {/* 2. PRIMARY: Whole-Device Viewing Time / Free Mode + Integrated Parent Photo/Message on Time-Up */}
       <div className="card compact-card">

@@ -28,7 +28,10 @@ import com.tvguard.parental.remote.FirebaseCloudSync
 import com.tvguard.parental.remote.LocalControlServer
 import com.tvguard.parental.ui.LockOverlayActivity
 import com.tvguard.parental.ui.MainActivity
+import com.tvguard.parental.ui.StudyBoardOverlayManager
 import com.tvguard.parental.ui.VideoWarningActivity
+import org.json.JSONObject
+import java.util.Calendar
 import com.tvguard.parental.util.PermissionUtils
 
 class GuardForegroundService : Service() {
@@ -40,6 +43,9 @@ class GuardForegroundService : Service() {
     private val watchdogHandler = Handler(Looper.getMainLooper())
     private var lastAccHealMs: Long = 0L
     private var lastFallbackLockMs: Long = 0L
+    private var lastStudyCheckMs: Long = 0L
+    private var studyActiveWatchSec: Long = 0L
+    private var lastAutoEveningDate: String = ""
     private var lastDetectedUsagePkg: String? = null
 
     private val watchdogIgnoredPackages = setOf(
@@ -68,8 +74,62 @@ class GuardForegroundService : Service() {
                 if (AppMonitorAccessibilityService.instance == null) {
                     checkForegroundAppViaUsageStats(nowElapsed)
                 }
+                // 3. Phase 9.8: Periodic Study Board reminder & Auto-Evening schedule (every 30s)
+                if (nowElapsed - lastStudyCheckMs >= 30_000L) {
+                    lastStudyCheckMs = nowElapsed
+                    checkScheduledStudyBoardReminder()
+                }
             }
             watchdogHandler.postDelayed(this, if (interactive) 1_000L else 10_000L)
+        }
+    }
+
+    private fun checkScheduledStudyBoardReminder() {
+        if (LockOverlayActivity.activeLockedPackage != null ||
+            VideoWarningActivity.isAnyWarningVisible() ||
+            StudyBoardOverlayManager.isShowing
+        ) {
+            return
+        }
+        val raw = PolicyRepository.getStudyBoardJson()
+        if (raw.isBlank()) return
+        runCatching {
+            val board = JSONObject(raw)
+            val tv = board.optJSONObject("tvDisplay") ?: return
+            val children = board.optJSONArray("children")
+            if (children == null || children.length() == 0) return
+
+            // A. Auto-evening daily trigger (e.g. 20:00)
+            if (tv.optBoolean("autoEveningEnabled", false)) {
+                val targetTime = tv.optString("autoEveningTime", "20:00")
+                val parts = targetTime.split(":")
+                if (parts.size == 2) {
+                    val th = parts[0].toIntOrNull() ?: 20
+                    val tm = parts[1].toIntOrNull() ?: 0
+                    val cal = Calendar.getInstance()
+                    val nowMin = cal.get(Calendar.HOUR_OF_DAY) * 60 + cal.get(Calendar.MINUTE)
+                    val targetMin = th * 60 + tm
+                    val todayKey = PolicyRepository.todayDate()
+                    if (lastAutoEveningDate != todayKey && nowMin in targetMin..(targetMin + 5)) {
+                        lastAutoEveningDate = todayKey
+                        studyActiveWatchSec = 0L
+                        StudyBoardOverlayManager.show(this)
+                        return
+                    }
+                }
+            }
+
+            // B. Interval reminder (E-Tivi style: every X minutes of active viewing)
+            val intervalMin = tv.optInt("intervalMinutes", 0)
+            if (intervalMin > 0) {
+                studyActiveWatchSec += 30L
+                if (studyActiveWatchSec >= intervalMin * 60L) {
+                    studyActiveWatchSec = 0L
+                    StudyBoardOverlayManager.show(this)
+                }
+            } else {
+                studyActiveWatchSec = 0L
+            }
         }
     }
 

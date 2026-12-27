@@ -549,3 +549,188 @@ body{padding-bottom:96px}
   display:flex;align-items:center;gap:6px;margin-top:8px;padding-top:8px;
   border-top:1px solid rgba(38,53,89,.55);
 }
+
+
+/* ===== v9.8 E-Tivi Clean Grouped Cards, Study Tab & Light Theme ===== */
+.bottom-nav-5{
+  grid-template-columns:repeat(5,1fr);
+}
+.bottom-nav-5 .bnav-lbl{font-size:10.5px}
+
+.seg-2{
+  display:grid;grid-template-columns:1fr 1fr;gap:5px;
+  background:#0d1426;border:1px solid var(--border);border-radius:10px;padding:3px;
+}
+
+.study-child-pills{
+  display:flex;gap:6px;overflow-x:auto;padding-bottom:4px;margin-bottom:10px;
+}
+.study-pill{
+  display:inline-flex;align-items:center;gap:5px;white-space:nowrap;
+  padding:7px 11px;border-radius:999px;font-size:12.5px;font-weight:700;
+  background:var(--surface);border:1.5px solid var(--border);color:var(--text);
+}
+.study-pill-count{
+  font-size:10.5px;padding:1px 6px;border-radius:99px;
+  background:rgba(148,163,184,.2);
+}
+.study-pill.active .study-pill-count{
+  background:rgba(255,255,255,.25);color:#fff;
+}
+
+.etivi-section-title{
+  font-size:14px;font-weight:800;margin:12px 4px 7px;color:var(--text);
+}
+.etivi-group-card{
+  background:var(--surface);border:1px solid var(--border);
+  border-radius:16px;overflow:hidden;margin-bottom:10px;
+}
+.etivi-row{
+  display:flex;align-items:center;gap:11px;padding:12px 13px;
+  cursor:pointer;position:relative;transition:background .12s;
+}
+.etivi-row:not(:last-child)::after{
+  content:"";position:absolute;left:56px;right:14px;bottom:0;height:1px;
+  background:rgba(148,163,184,.14);
+}
+.etivi-row:hover{background:rgba(148,163,184,.06)}
+.etivi-ic{
+  width:34px;height:34px;border-radius:50%;display:flex;align-items:center;justify-content:center;
+  font-size:16px;flex-shrink:0;
+}
+.etivi-ic.ic-green{background:rgba(34,197,94,.16)}
+.etivi-ic.ic-blue{background:rgba(14,165,233,.16)}
+.etivi-ic.ic-purple{background:rgba(139,92,246,.16)}
+.etivi-ic.ic-indigo{background:rgba(99,102,241,.16)}
+.etivi-ic.ic-amber{background:rgba(245,158,11,.16)}
+.etivi-row-main{flex:1;min-width:0}
+.etivi-row-title{
+  font-size:13.8px;font-weight:700;display:flex;align-items:center;gap:6px;flex-wrap:wrap;
+}
+.etivi-row-sub{
+  font-size:12px;color:var(--muted);margin-top:2px;line-height:1.35;
+}
+.etivi-chev{font-size:17px;color:var(--muted);opacity:.7;flex-shrink:0}
+.etivi-drawer{
+  padding:10px 13px 13px;background:rgba(9,14,26,.35);
+  border-top:1px solid var(--border);
+}
+
+.study-item-row{
+  display:flex;align-items:center;gap:8px;padding:8px 10px;border-radius:10px;
+  background:var(--card);border:1px solid var(--border);margin-bottom:6px;
+}
+.study-item-row.overdue{
+  background:rgba(245,158,11,.12);border-color:rgba(245,158,11,.45);
+}
+
+.btn-upload-chip{
+  display:inline-flex;align-items:center;gap:5px;padding:7px 11px;border-radius:9px;
+  font-size:12.5px;font-weight:700;cursor:pointer;
+  background:linear-gradient(135deg,#4f46e5,#6366f1);color:#fff;
+}
+
+/* ===== Crisp Light Theme (E-Tivi / iOS Settings Inspired) ===== */
+body.theme-light{
+  --bg:#f2f2f7;
+  --surface:#ffffff;
+  --card:#f8fafc;
+  --border:rgba(15,23,42,.1);
+  --text:#111827;
+  --muted:#6b7280;
+  --cyan:#0284c7;
+  --indigo:#2563eb;
+  --green:#16a34a;
+  --amber:#d97706;
+  --red:#e11d48;
+  background:#f2f2f7;
+  color:#111827;
+}
+body.theme-light .topbar{
+  background:rgba(255,255,255,.94);
+  box-shadow:0 2px 12px rgba(15,23,42,.05);
+}
+body.theme-light .card,
+body.theme-light .etivi-group-card{
+  box-shadow:0 2px 10px rgba(15,23,42,.04);
+}
+body.theme-light button,
+body.theme-light input,
+body.theme-light select,
+body.theme-light textarea{
+  background:#f3f4f6;border-color:rgba(15,23,42,.12);color:#111827;
+}
+body.theme-light button.primary{
+  background:linear-gradient(135deg,#2563eb,#3b82f6);border-color:#2563eb;color:#fff;
+}
+body.theme-light button.ok{background:rgba(22,163,74,.14);border-color:rgba(22,163,74,.35);color:#15803d}
+body.theme-light button.danger{background:rgba(225,29,72,.12);border-color:rgba(225,29,72,.35);color:#be123c}
+body.theme-light button.amber{background:rgba(217,119,6,.14);border-color:rgba(217,119,6,.35);color:#b45309}
+body.theme-light button.ghost{background:transparent;color:#4b5563}
+body.theme-light .device-seg-bar,
+body.theme-light .seg-2,
+body.theme-light .seg-3{
+  background:#e5e7eb;border-color:rgba(15,23,42,.08);
+}
+body.theme-light .device-seg-btn.active,
+body.theme-light .seg-btn.active{
+  background:#ffffff;color:#111827;box-shadow:0 1px 5px rgba(15,23,42,.12);
+}
+body.theme-light .bottom-nav{
+  background:rgba(255,255,255,.96);border-top:1px solid rgba(15,23,42,.1);
+}
+body.theme-light .bottom-nav-btn{color:#6b7280}
+body.theme-light .bottom-nav-btn.active{
+  background:#ede9e0;color:#111827;border-radius:14px;
+}
+body.theme-light .etivi-drawer{background:#f8fafc}
+body.theme-light .badge{background:#e5e7eb;color:#374151}
+body.theme-light .badge.green{background:rgba(22,163,74,.14);color:#15803d}
+body.theme-light .badge.live{background:rgba(2,132,199,.14);color:#0369a1}
+body.theme-light .badge.amber{background:rgba(217,119,6,.15);color:#b45309}
+body.theme-light .status-chip{background:#e5e7eb;color:#4b5563}
+body.theme-light .status-chip.on{background:rgba(22,163,74,.15);color:#15803d}
+body.theme-light .bell-btn{background:#f3f4f6;color:#111827}
+body.theme-light .notif-feed-item{background:#f8fafc}
+body.theme-light .bar-bg{background:#e5e7eb}
+body.theme-light .slider{background:#cbd5e1}
+
+
+/* ===== v9.8.1 Compact 1-Row App List & Mini Ecosystem Rows ===== */
+.app-compact-wrap{
+  border-top:1px solid rgba(148,163,184,.12);
+}
+.app-compact-row{
+  display:flex;align-items:center;gap:10px;padding:9px 12px;
+  cursor:pointer;transition:background .12s;
+}
+.app-compact-row:hover{background:rgba(148,163,184,.06)}
+.app-compact-row.is-live{background:rgba(56,189,248,.07)}
+.app-compact-row.is-open{background:rgba(99,102,241,.08)}
+.app-avatar-sm{
+  width:30px;height:30px;border-radius:8px;flex-shrink:0;
+  display:flex;align-items:center;justify-content:center;
+  font-size:11px;font-weight:800;background:#263559;color:#e2e8f0;
+}
+.app-compact-main{flex:1;min-width:0}
+.app-compact-title{
+  display:flex;align-items:center;gap:5px;min-width:0;
+}
+.app-compact-name{
+  font-size:13.5px;font-weight:700;
+  white-space:nowrap;overflow:hidden;text-overflow:ellipsis;
+}
+.app-compact-sub{
+  font-size:11px;color:var(--muted);margin-top:1px;
+}
+.eco-mini-row{
+  display:flex;align-items:center;gap:9px;padding:8px 10px;border-radius:10px;
+  background:var(--card);border:1px solid var(--border);
+  text-decoration:none;color:inherit;
+}
+body.theme-light .app-avatar-sm{background:#e2e8f0;color:#1e293b}
+
+.assign-child-bar{
+  padding:8px 10px;border-radius:10px;margin-bottom:10px;
+  background:rgba(56,189,248,.08);border:1px solid rgba(56,189,248,.28);
+}

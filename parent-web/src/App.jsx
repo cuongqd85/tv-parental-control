@@ -34,11 +34,13 @@ import {
   VW_MOM_TEMPLATES
 } from './utils/helpers';
 import ControlTab from './components/ControlTab';
+import StudyTab from './components/StudyTab';
 import AppsScheduleTab from './components/AppsScheduleTab';
 import WarningFilterTab from './components/WarningFilterTab';
 import SettingsTab from './components/SettingsTab';
 import AppDetailModal from './components/AppDetailModal';
 import DonatePopup, { openDonatePopup } from './components/DonatePopup';
+import { createDefaultStudyBoard, normalizeStudyBoard } from './utils/studyHelper';
 
 function FirebaseSetupScreen({ onSaved }) {
   const [snippet, setSnippet] = useState('');
@@ -118,8 +120,14 @@ export default function App() {
   const [presence, setPresence] = useState({ online: false, lastSeen: 0 });
   const [lastAck, setLastAck] = useState(null);
 
-  // 4 clean mobile tabs: 'control' | 'apps' | 'warning' | 'settings'
+  // 5 clean mobile tabs: 'control' | 'study' | 'apps' | 'warning' | 'settings'
   const [tab, setTab] = useState('control');
+  const [uiTheme, setUiTheme] = useState(() => {
+    try { return localStorage.getItem('tvguard_ui_theme') || 'light'; } catch { return 'light'; }
+  });
+  const [studyBoard, setStudyBoard] = useState(() => createDefaultStudyBoard());
+  const [personalAiKeys, setPersonalAiKeys] = useState([]);
+  const [sharedAiKeys, setSharedAiKeys] = useState([]);
   const [appsSubTab, setAppsSubTab] = useState('list');
   const [warningSubTab, setWarningSubTab] = useState('warning');
   const [toast, setToast] = useState('');
@@ -246,6 +254,42 @@ export default function App() {
   }, [webPushEnabled, webPushSound]);
 
   useEffect(() => {
+    document.body.classList.toggle('theme-light', uiTheme === 'light');
+    try { localStorage.setItem('tvguard_ui_theme', uiTheme); } catch {}
+  }, [uiTheme]);
+
+  const saveStudyBoard = async (nextBoard) => {
+    const normalized = normalizeStudyBoard(nextBoard);
+    setStudyBoard(normalized);
+    if (!services || !user) return;
+    await set(ref(services.db, `family_quotas/${user.uid}/studyBoard`), {
+      ...normalized,
+      updatedAt: serverTimestamp()
+    });
+  };
+
+  const savePersonalAiKeys = async (keysArr) => {
+    const clean = (keysArr || []).map((k) => String(k || '').trim()).filter(Boolean);
+    setPersonalAiKeys(clean);
+    if (!services || !user) return;
+    await set(ref(services.db, `users/${user.uid}/aiConfig`), {
+      keys: clean,
+      geminiKey: clean[0] || '',
+      updatedAt: serverTimestamp()
+    });
+  };
+
+  const saveSharedAiKeys = async (keysArr) => {
+    const clean = (keysArr || []).map((k) => String(k || '').trim()).filter(Boolean);
+    setSharedAiKeys(clean);
+    if (!services || !user) return;
+    await set(ref(services.db, 'app_release/sharedAiConfig'), {
+      keys: clean,
+      updatedAt: serverTimestamp()
+    });
+  };
+
+  useEffect(() => {
     if (!services) return;
     if (getWebPushPrefs().fcmToken) attachForegroundFcmListener(services.app);
     return onAuthStateChanged(services.auth, (u) => {
@@ -274,6 +318,10 @@ export default function App() {
         setFqWeekendEnabled(!!val.config.weekendEnabled);
         setFqWeekendLimit(val.config.weekendLimitMinutes ?? 120);
       }
+      // Load shared family study board (multi-child timetable & daily reminders)
+      if (val?.studyBoard) {
+        setStudyBoard(normalizeStudyBoard(val.studyBoard));
+      }
       // Load shared family Dad & Mom portraits if present and user hasn't modified locally
       const photos = val?.parentPhotos;
       if (photos) {
@@ -290,6 +338,21 @@ export default function App() {
       const v = snap.val();
       if (typeof v === 'string' && v.trim()) setFcmVapidKey((prev) => prev || v.trim());
     });
+    const unsubAiKey = onValue(ref(services.db, `users/${user.uid}/aiConfig`), (snap) => {
+      const val = snap.val();
+      if (!val) return setPersonalAiKeys([]);
+      if (Array.isArray(val.keys)) setPersonalAiKeys(val.keys.filter(Boolean));
+      else if (val.keys && typeof val.keys === 'object') setPersonalAiKeys(Object.values(val.keys).filter(Boolean));
+      else if (typeof val.geminiKey === 'string' && val.geminiKey.trim()) setPersonalAiKeys([val.geminiKey.trim()]);
+      else setPersonalAiKeys([]);
+    });
+    const unsubSharedAi = onValue(ref(services.db, 'app_release/sharedAiConfig'), (snap) => {
+      const val = snap.val();
+      if (!val) return setSharedAiKeys([]);
+      if (Array.isArray(val.keys)) setSharedAiKeys(val.keys.filter(Boolean));
+      else if (val.keys && typeof val.keys === 'object') setSharedAiKeys(Object.values(val.keys).filter(Boolean));
+      else setSharedAiKeys([]);
+    });
     const unsubOta = onValue(ref(services.db, 'app_release/latest'), (snap) => {
       const val = snap.val() || null;
       setOtaLatest(val);
@@ -303,7 +366,7 @@ export default function App() {
       }
     });
     return () => {
-      unsubDevs(); unsubProfiles(); unsubFq(); unsubFcmTok(); unsubFcmCfg(); unsubOta();
+      unsubDevs(); unsubProfiles(); unsubFq(); unsubFcmTok(); unsubFcmCfg(); unsubAiKey(); unsubSharedAi(); unsubOta();
     };
   }, [services, user]);
 
@@ -1149,7 +1212,7 @@ export default function App() {
               )}
             </div>
           </div>
-          <div className="row" style={{ gap: 6 }}>
+          <div className="row" style={{ gap: 6, flexWrap: 'nowrap' }}>
             {selectedDevId && (
               <button
                 className={`bell-btn ${unreadAlerts > 0 ? 'has-unread' : ''}`}
@@ -1164,14 +1227,21 @@ export default function App() {
               </button>
             )}
             <button
+              className="sm ghost"
+              style={{ padding: '5px 8px', fontSize: 13 }}
+              title={uiTheme === 'light' ? 'Đổi sang giao diện Tối' : 'Đổi sang giao diện Sáng gọn (E-Tivi)'}
+              onClick={() => setUiTheme((t) => (t === 'light' ? 'dark' : 'light'))}
+            >
+              {uiTheme === 'light' ? '🌙' : '☀️'}
+            </button>
+            <button
               className="sm"
-              style={{ padding: '5px 9px', fontSize: 12, background: 'rgba(245,158,11,.18)', borderColor: 'rgba(251,191,36,.45)', color: '#fde68a' }}
-              title="Mời tác giả ly cà phê (Support Hub)"
+              style={{ padding: '5px 9px', fontSize: 13, background: 'rgba(245,158,11,.18)', borderColor: 'rgba(251,191,36,.45)', color: '#fde68a' }}
+              title="Ủng hộ tác giả (Support Hub)"
               onClick={openDonatePopup}
             >
               ☕
             </button>
-            <button className="sm ghost" style={{ padding: '5px 9px', fontSize: 12 }} onClick={() => signOut(services.auth)}>Thoát</button>
           </div>
         </div>
 
@@ -1319,6 +1389,7 @@ export default function App() {
               fqTotalUsedSec={fqTotalUsedSec}
               fqPct={fqPct}
               onGrantFamilyBonus={grantFamilyBonus}
+              studyBoard={studyBoard}
               onSendCommand={sendCommand}
               onQuickBlockChannel={quickBlockChannelNow}
               onGoTab={(t, sub) => {
@@ -1326,6 +1397,21 @@ export default function App() {
                 if (t === 'apps' && sub) setAppsSubTab(sub);
                 if (t === 'warning' && sub) setWarningSubTab(sub);
               }}
+              notify={notify}
+            />
+          )}
+
+          {tab === 'study' && (
+            <StudyTab
+              studyBoard={studyBoard}
+              onSaveStudyBoard={saveStudyBoard}
+              personalAiKeys={personalAiKeys}
+              sharedAiKeys={sharedAiKeys}
+              isAdminOwner={user?.uid === 'HtpCdbDlNbPHQEqdlDe8nQmxBGP2'}
+              onSavePersonalAiKeys={savePersonalAiKeys}
+              onSaveSharedAiKeys={saveSharedAiKeys}
+              onSendCommand={sendCommand}
+              selectedTypeLabel={selectedTypeLabel}
               notify={notify}
             />
           )}
@@ -1489,14 +1575,16 @@ export default function App() {
               otaChangelog={otaChangelog} setOtaChangelog={setOtaChangelog}
               otaForce={otaForce} setOtaForce={setOtaForce}
               onPublishOta={publishOtaRelease}
+              onSignOut={() => signOut(services.auth)}
               notify={notify}
             />
           )}
 
-          {/* Clean 4-Tab Mobile Bottom Navigation Bar */}
-          <nav className="bottom-nav" aria-label="Điều hướng chính">
+          {/* Clean 5-Tab Mobile Bottom Navigation Bar */}
+          <nav className="bottom-nav bottom-nav-5" aria-label="Điều hướng chính">
             {[
               ['control', '🏠', 'Điều khiển'],
+              ['study', '📚', 'Học tập'],
               ['apps', '📱', 'Ứng dụng'],
               ['warning', '👨‍👩‍👧', 'Cảnh báo'],
               ['settings', '⚙️', 'Cài đặt']

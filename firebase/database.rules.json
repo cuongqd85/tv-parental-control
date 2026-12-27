@@ -10,6 +10,10 @@
         ".read": "auth != null",
         ".write": "auth != null && auth.token.firebase.sign_in_provider === 'password' && root.child('app_release/adminUid').exists() && root.child('app_release/adminUid').val() === auth.uid",
         ".validate": "newData.hasChildren(['versionCode', 'apkUrl']) && newData.child('versionCode').isNumber() && newData.child('apkUrl').isString() && newData.child('apkUrl').val().beginsWith('https://')"
+      },
+      "sharedAiConfig": {
+        ".read": "auth != null",
+        ".write": "auth != null && auth.token.firebase.sign_in_provider === 'password' && root.child('app_release/adminUid').exists() && root.child('app_release/adminUid').val() === auth.uid"
       }
     },
     "family_quotas": {

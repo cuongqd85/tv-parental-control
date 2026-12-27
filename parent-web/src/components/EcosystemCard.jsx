@@ -1,5 +1,4 @@
 import React, { useEffect, useState } from 'react';
-import { hasDonatedLocally, openDonatePopup } from './DonatePopup';
 
 const ECOSYSTEM_API_URL = 'https://khoahoccungcon.pages.dev/ecosystem.json';
 
@@ -15,10 +14,9 @@ const FALLBACK_ECOSYSTEM = {
       slug: 'khoahoc',
       name: 'Khoa Học Cùng Con',
       emoji: '🧪',
-      tagline: 'Thí nghiệm 3–5 phút 0 đồng & tải miễn phí Phiếu STEM A4',
-      badge: 'YouTube & Web',
+      tagline: 'Thí nghiệm 3–5 phút 0đ & Phiếu STEM A4',
       url: 'https://khoahoccungcon.pages.dev/',
-      cta: 'Mở kho thí nghiệm',
+      cta: 'Mở',
       featured: true,
     },
     {
@@ -26,10 +24,9 @@ const FALLBACK_ECOSYSTEM = {
       slug: 'game-gia-dinh',
       name: 'Thế Giới Game Gia Đình',
       emoji: '🏰',
-      tagline: '19 trò chơi gia đình & Đoán 195 quốc kỳ (không quảng cáo)',
-      badge: 'Web App Miễn phí',
+      tagline: '19 trò chơi gia đình & 195 quốc kỳ (0 quảng cáo)',
       url: 'https://family-mini-game.vercel.app/',
-      cta: 'Chơi cùng con',
+      cta: 'Chơi',
       featured: true,
     },
     {
@@ -37,10 +34,9 @@ const FALLBACK_ECOSYSTEM = {
       slug: 'gia-pha',
       name: 'Gia Phả OS',
       emoji: '🌳',
-      tagline: 'Quản lý gia phả dòng họ, lịch giỗ Âm lịch & bản đồ Từ đường',
-      badge: 'Web App Miễn phí',
+      tagline: 'Phả đồ dòng họ, lịch giỗ Âm lịch & bản đồ',
       url: 'https://giapha-dong-ho.vercel.app/',
-      cta: 'Mở Gia Phả OS',
+      cta: 'Mở',
       featured: true,
     },
   ],
@@ -60,7 +56,10 @@ function appendUtm(rawUrl) {
   }
 }
 
-export default function EcosystemCard() {
+/**
+ * Compact, collapsed-by-default Ecosystem row content (Donate button cleanly separated into SettingsTab).
+ */
+export default function EcosystemCard({ inlineDrawer = false }) {
   const [data, setData] = useState(FALLBACK_ECOSYSTEM);
 
   useEffect(() => {
@@ -72,9 +71,7 @@ export default function EcosystemCard() {
           setData(json);
         }
       })
-      .catch(() => {
-        // Offline / fallback silently preserved
-      });
+      .catch(() => {});
     return () => {
       active = false;
     };
@@ -87,86 +84,60 @@ export default function EcosystemCard() {
     (a) => a.id !== 'tv-guard' && a.featured !== false
   );
 
-  return (
-    <div className="card">
-      <div className="row" style={{ justifyContent: 'space-between', alignItems: 'center', marginBottom: 8, flexWrap: 'wrap', gap: 8 }}>
-        <div>
-          <b style={{ fontSize: 15 }}>🧪 Tắt TV rồi chơi gì cùng con?</b>
-          <div style={{ fontSize: 12, color: 'var(--muted)' }}>
-            Hệ sinh thái kênh học vui &amp; ứng dụng gia đình miễn phí (tự đồng bộ)
+  const content = (
+    <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
+      {apps.slice(0, 4).map((app) => (
+        <a
+          key={app.id}
+          href={appendUtm(app.url)}
+          target="_blank"
+          rel="noopener noreferrer"
+          className="eco-mini-row"
+        >
+          <span style={{ fontSize: 18, flexShrink: 0 }}>{app.emoji || '✨'}</span>
+          <div style={{ flex: 1, minWidth: 0 }}>
+            <div style={{ fontSize: 13, fontWeight: 700, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
+              {app.name}
+            </div>
+            <div style={{ fontSize: 11, color: 'var(--muted)', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
+              {app.tagline}
+            </div>
           </div>
-        </div>
+          <span style={{ fontSize: 11.5, fontWeight: 700, color: 'var(--cyan)', whiteSpace: 'nowrap', flexShrink: 0 }}>
+            {app.cta || 'Mở'} ↗
+          </span>
+        </a>
+      ))}
+
+      <div className="row" style={{ justifyContent: 'space-between', marginTop: 4, gap: 6 }}>
         <a
           href={appendUtm(ytUrl)}
           target="_blank"
           rel="noopener noreferrer"
-          className="sm"
           style={{
             background: '#dc2626',
             color: '#fff',
             textDecoration: 'none',
-            padding: '5px 10px',
+            padding: '4px 9px',
             borderRadius: 999,
             fontWeight: 700,
-            fontSize: 12,
+            fontSize: 11.5,
           }}
         >
           ▶ YouTube {ytHandle}
         </a>
-      </div>
-
-      <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
-        {apps.slice(0, 3).map((app) => (
-          <a
-            key={app.id}
-            href={appendUtm(app.url)}
-            target="_blank"
-            rel="noopener noreferrer"
-            style={{
-              display: 'flex',
-              alignItems: 'center',
-              justifyContent: 'space-between',
-              gap: 10,
-              padding: '9px 12px',
-              borderRadius: 10,
-              background: 'rgba(15,23,42,.45)',
-              border: '1px solid var(--border)',
-              textDecoration: 'none',
-              color: 'inherit',
-            }}
-          >
-            <div className="row" style={{ gap: 10, alignItems: 'center' }}>
-              <span style={{ fontSize: 20 }}>{app.emoji || '✨'}</span>
-              <div>
-                <b style={{ fontSize: 13.5, display: 'block' }}>{app.name}</b>
-                <div style={{ fontSize: 11.5, color: 'var(--muted)' }}>{app.tagline}</div>
-              </div>
-            </div>
-            <span style={{ fontSize: 12, fontWeight: 700, color: 'var(--cyan)', whiteSpace: 'nowrap' }}>
-              {app.cta || 'Mở'} ↗
-            </span>
-          </a>
-        ))}
-      </div>
-
-      <div style={{ marginTop: 10, display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
-        <button
-          type="button"
-          onClick={openDonatePopup}
-          className="sm ghost"
-          style={{ padding: '4px 10px', fontSize: 11.5, color: '#fda4af', borderColor: 'rgba(244,63,94,0.35)' }}
-        >
-          ❤️ {hasDonatedLocally() ? 'Cảm ơn đã ủng hộ' : 'Ủng hộ tác giả (Tùy tâm)'}
-        </button>
         <a
           href={appendUtm(hubUrl)}
           target="_blank"
           rel="noopener noreferrer"
-          style={{ fontSize: 12, color: 'var(--cyan)', textDecoration: 'none', fontWeight: 600 }}
+          style={{ fontSize: 11.5, color: 'var(--cyan)', textDecoration: 'none', fontWeight: 700 }}
         >
-          Xem tất cả ứng dụng gia đình &amp; Phiếu STEM A4 →
+          Xem tất cả →
         </a>
       </div>
     </div>
   );
+
+  if (inlineDrawer) return content;
+  return <div className="card compact-card">{content}</div>;
 }

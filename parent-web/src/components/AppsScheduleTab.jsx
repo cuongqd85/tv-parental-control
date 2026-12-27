@@ -50,6 +50,10 @@ export default function AppsScheduleTab({
   const [search, setSearch] = useState('');
   const [filter, setFilter] = useState('smart');
   const [collapsedGroups, setCollapsedGroups] = useState({ other: true });
+  // Compact 1-row per app: tap an app row to expand its detailed controls!
+  const [expandedPkg, setExpandedPkg] = useState('');
+  // Compact accordion for Schedule sub-tab too!
+  const [openScheduleKey, setOpenScheduleKey] = useState('');
 
   const allAppsEnriched = useMemo(() => {
     const raw = tvState?.apps ? Object.values(tvState.apps) : [];
@@ -121,19 +125,19 @@ export default function AppsScheduleTab({
           <div className="toolbar">
             <input
               className="search-input"
-              placeholder="Tìm YouTube, Roblox, Chrome..."
+              placeholder="Tìm YouTube, Zalo, Roblox..."
               value={search}
               onChange={(e) => setSearch(e.target.value)}
             />
-            <button className="sm ghost" onClick={onAutoMarkLearningApps}>✨ Tự gắn app học</button>
+            <button className="sm ghost" onClick={onAutoMarkLearningApps}>✨ Tự gắn học</button>
           </div>
 
-          <div className="chips" style={{ marginBottom: 12 }}>
+          <div className="chips" style={{ marginBottom: 10 }}>
             {[
               ['smart', `✨ Chính (${appCounts.smart})`],
-              ['restricted', `🔒 Đang khóa (${appCounts.restricted})`],
+              ['restricted', `🔒 Khóa (${appCounts.restricted})`],
               ['fun', `🎬 Giải trí (${appCounts.fun})`],
-              ['learning', `📚 Học tập (${appCounts.learning})`],
+              ['learning', `📚 Học (${appCounts.learning})`],
               ['all', `Tất cả (${appCounts.all})`]
             ].map(([k, lbl]) => (
               <span
@@ -150,7 +154,7 @@ export default function AppsScheduleTab({
           </div>
 
           {groupedVisibleApps.length === 0 ? (
-            <div className="card" style={{ textAlign: 'center', color: 'var(--muted)', padding: 24 }}>
+            <div className="card" style={{ textAlign: 'center', color: 'var(--muted)', padding: 20 }}>
               Không tìm thấy ứng dụng phù hợp.
             </div>
           ) : (
@@ -161,338 +165,354 @@ export default function AppsScheduleTab({
               const allLocked = group.items.length > 0 && group.items.every((i) => i.forceLocked);
 
               return (
-                <div
-                  key={group.key}
-                  className={`app-group ${isOtherDrawer && isCollapsed ? 'collapsed-other' : ''} ${isCollapsed ? 'is-collapsed' : ''}`}
-                >
+                <div key={group.key} className="etivi-group-card" style={{ marginBottom: 10 }}>
+                  {/* Compact Group Header */}
                   <div
-                    className="app-group-header"
+                    className="etivi-row"
+                    style={{ padding: '10px 12px', background: 'rgba(148,163,184,.05)' }}
                     onClick={() => setCollapsedGroups((prev) => ({ ...prev, [group.key]: !prev[group.key] }))}
                   >
-                    <div className="app-group-left">
-                      <div className="app-group-icon">{group.icon}</div>
-                      <div>
-                        <div className="app-group-title">
-                          <span>{group.title}</span>
-                          <span className="badge">{group.items.length}</span>
-                          {group.totalUsedSec >= 60 && <span className="badge live">⏱️ {fmtShortDuration(group.totalUsedSec)}</span>}
-                        </div>
-                        {isCollapsed && isOtherDrawer && (
-                          <div className="app-group-sub">Nhấn để mở {group.items.length} app hệ thống</div>
-                        )}
+                    <span style={{ fontSize: 17 }}>{group.icon}</span>
+                    <div className="etivi-row-main">
+                      <div className="etivi-row-title" style={{ fontSize: 13.5 }}>
+                        <span>{group.title}</span>
+                        <span className="badge">{group.items.length}</span>
+                        {group.totalUsedSec >= 60 && <span className="badge live">{fmtShortDuration(group.totalUsedSec)}</span>}
                       </div>
                     </div>
-
-                    <div className="row" onClick={(e) => e.stopPropagation()}>
+                    <div className="row" style={{ gap: 5 }} onClick={(e) => e.stopPropagation()}>
                       {group.bulkLockable && !isCollapsed && group.items.length > 1 && (
-                        <button className={`sm ${allLocked ? 'ok' : 'danger'}`} onClick={() => onBulkSetGroupLock(group.items, !allLocked)}>
-                          {allLocked ? '✅ Mở nhóm' : '⛔ Chặn nhóm'}
+                        <button
+                          className={`sm ${allLocked ? 'ok' : 'danger'}`}
+                          style={{ padding: '4px 8px', fontSize: 11.5 }}
+                          onClick={() => onBulkSetGroupLock(group.items, !allLocked)}
+                        >
+                          {allLocked ? '✅ Mở' : '⛔ Chặn'}
                         </button>
                       )}
                       {group.key === 'system_key' && !isCollapsed && (
                         <button
                           className="sm cyan"
+                          style={{ padding: '4px 8px', fontSize: 11.5 }}
                           onClick={() => {
                             onSendCommand({ type: 'PROTECT_SYSTEM', lock: true });
                             notify('🛡️ Đã bật hỏi mật khẩu Cài đặt & Play Store!');
                           }}
                         >
-                          🛡️ Khóa MK cả nhóm
+                          🛡️ Khóa MK
                         </button>
                       )}
-                      <button
-                        className="sm ghost"
-                        style={{ minWidth: 30, padding: '5px 7px' }}
-                        onClick={() => setCollapsedGroups((prev) => ({ ...prev, [group.key]: !prev[group.key] }))}
-                      >
-                        {isCollapsed ? '▸' : '▾'}
-                      </button>
+                      <span className="etivi-chev" style={{ paddingLeft: 4 }}>{isCollapsed ? '›' : '▾'}</span>
                     </div>
                   </div>
 
-                  {!isCollapsed && (
-                    <div className="app-group-body">
-                      {group.items.map((a) => {
-                        const isLive = a.packageName === tvState?.currentForegroundPackage;
-                        const effLim = getEffectiveAppLimit(a);
-                        const totalLim = effLim > 0 ? effLim + (a.bonusMinutesToday || 0) : 0;
-                        const pct = totalLim > 0 ? Math.min(100, Math.round(((a.usedSeconds || 0) / (totalLim * 60)) * 100)) : 0;
-                        const barCls = pct >= 100 ? 'over' : pct >= 75 ? 'warn' : 'ok';
-                        const hasCustomLimit = a.dailyLimitMinutes > 0 && !LIMIT_PRESETS.includes(a.dailyLimitMinutes);
-                        const initials = (a.appName || '?').trim().slice(0, 2).toUpperCase();
-                        const isFbApp = a.packageName === 'com.facebook.katana' || a.packageName === 'com.facebook.lite';
-                        const supportsChatCallSplit =
-                          a.packageName === 'com.zing.zalo' ||
-                          a.packageName === 'com.facebook.orca' ||
-                          isFbApp;
-                        const safeModeLabel = isFbApp ? '💬 Chặn Reels/Video' : '💬 Chỉ Nhắn & Gọi';
+                  {/* Ultra-Compact 1-Row App List (Tap row to expand details!) */}
+                  {!isCollapsed &&
+                    group.items.map((a) => {
+                      const isLive = a.packageName === tvState?.currentForegroundPackage;
+                      const isExpanded = expandedPkg === a.packageName;
+                      const effLim = getEffectiveAppLimit(a);
+                      const totalLim = effLim > 0 ? effLim + (a.bonusMinutesToday || 0) : 0;
+                      const pct = totalLim > 0 ? Math.min(100, Math.round(((a.usedSeconds || 0) / (totalLim * 60)) * 100)) : 0;
+                      const hasCustomLimit = a.dailyLimitMinutes > 0 && !LIMIT_PRESETS.includes(a.dailyLimitMinutes);
+                      const initials = (a.appName || '?').trim().slice(0, 2).toUpperCase();
+                      const isFbApp = a.packageName === 'com.facebook.katana' || a.packageName === 'com.facebook.lite';
+                      const supportsChatCallSplit =
+                        a.packageName === 'com.zing.zalo' ||
+                        a.packageName === 'com.facebook.orca' ||
+                        isFbApp;
+                      const safeModeLabel = isFbApp ? '💬 Chặn Reels' : '💬 Chỉ Nhắn & Gọi';
 
-                        return (
-                          <div key={a.packageName} className={`app-row-card ${isLive ? 'is-live' : ''} ${a.forceLocked ? 'is-locked' : ''}`}>
-                            {/* Row 1: Identity + Primary Block/Unblock CTA */}
-                            <div className="app-line-top">
-                              <div className="app-row-info" style={{ minWidth: 0 }}>
-                                <div className={`app-avatar cat-${group.key}`}>{initials}</div>
-                                <div style={{ minWidth: 0, flex: 1 }}>
-                                  <div className="app-row-title-line">
-                                    <span className="app-row-name">{a.appName}</span>
-                                    {isLive && <span className="badge live">● MỞ</span>}
-                                    {a.isLearningApp && <span className="badge green">📚</span>}
-                                    {a.safeChatCallOnly && !a.forceLocked && <span className="badge green">{safeModeLabel}</span>}
-                                  </div>
-                                  <div className="app-row-meta">
-                                    {(a.usedSeconds || 0) > 0
-                                      ? <><b style={{ color: 'var(--text)' }}>{fmtDuration(a.usedSeconds)}</b> hôm nay</>
-                                      : 'Chưa xem'}
-                                    {totalLim > 0 && <> • Giới hạn {totalLim}p ({pct}%)</>}
-                                    {a.safeChatCallOnly && !a.forceLocked && (
-                                      isFbApp ? <> • Chặn Reels/Watch/Game</> : <> • Chặn Video/Game/Khám phá</>
-                                    )}
-                                  </div>
-                                </div>
+                      const statusBadge = a.forceLocked
+                        ? <span className="badge red">⛔ Chặn</span>
+                        : supportsChatCallSplit && a.safeChatCallOnly
+                          ? <span className="badge green">{safeModeLabel}</span>
+                          : a.lockOnLaunch
+                            ? <span className="badge amber">🔐 MK</span>
+                            : totalLim > 0
+                              ? <span className="badge live">{totalLim}p</span>
+                              : <span className="badge">Tự do</span>;
+
+                      return (
+                        <div key={a.packageName} className="app-compact-wrap">
+                          {/* SINGLE COMPACT ROW */}
+                          <div
+                            className={`app-compact-row ${isLive ? 'is-live' : ''} ${isExpanded ? 'is-open' : ''}`}
+                            onClick={() => setExpandedPkg(isExpanded ? '' : a.packageName)}
+                          >
+                            <div className={`app-avatar-sm cat-${group.key}`}>{initials}</div>
+                            <div className="app-compact-main">
+                              <div className="app-compact-title">
+                                <span className="app-compact-name">{a.appName}</span>
+                                {isLive && <span className="badge live" style={{ fontSize: 9.5, padding: '1px 5px' }}>● MỞ</span>}
+                                {a.isLearningApp && <span style={{ fontSize: 12 }}>📚</span>}
                               </div>
-                              {!supportsChatCallSplit && (
-                                <button
-                                  className={`sm ${a.forceLocked ? 'ok' : 'danger'}`}
-                                  style={{ flexShrink: 0 }}
-                                  onClick={() => onUpdateAppRule(a, { forceLocked: !a.forceLocked })}
-                                >
-                                  {a.forceLocked ? '✅ Đang chặn' : '⛔ Chặn'}
-                                </button>
-                              )}
+                              <div className="app-compact-sub">
+                                {(a.usedSeconds || 0) > 0 ? fmtShortDuration(a.usedSeconds) : '0p'}
+                                {totalLim > 0 ? ` / ${totalLim}p (${pct}%)` : ''}
+                              </div>
                             </div>
-
-                            {supportsChatCallSplit && (
-                              <div className="seg-3" style={{ marginTop: 8 }}>
-                                <button
-                                  className={`seg-btn ${!a.forceLocked && !a.safeChatCallOnly ? 'active' : ''}`}
-                                  onClick={() => onUpdateAppRule(a, { forceLocked: false, safeChatCallOnly: false })}
-                                >
-                                  ✅ Tự do
-                                </button>
-                                <button
-                                  className={`seg-btn ${!a.forceLocked && a.safeChatCallOnly ? 'active' : ''}`}
-                                  style={!a.forceLocked && a.safeChatCallOnly ? { background: 'rgba(34,197,94,.28)', color: '#86efac' } : undefined}
-                                  onClick={() => onUpdateAppRule(a, { forceLocked: false, lockOnLaunch: false, safeChatCallOnly: true })}
-                                >
-                                  {safeModeLabel}
-                                </button>
-                                <button
-                                  className={`seg-btn ${a.forceLocked ? 'active' : ''}`}
-                                  style={a.forceLocked ? { background: 'rgba(239,68,68,.28)', color: '#fca5a5' } : undefined}
-                                  onClick={() => onUpdateAppRule(a, { forceLocked: true, safeChatCallOnly: false })}
-                                >
-                                  ⛔ Khóa hẳn
-                                </button>
-                              </div>
-                            )}
-
-                            {totalLim > 0 && (
-                              <div className="mini-bar-bg">
-                                <div className={`bar-fill ${barCls}`} style={{ width: `${pct}%` }} />
-                              </div>
-                            )}
-
-                            {/* Row 2: Clean 1-thumb secondary bar */}
-                            <div className="app-line-controls">
-                              <select
-                                value={a.dailyLimitMinutes || 0}
-                                onChange={(e) => onUpdateAppRule(a, { dailyLimitMinutes: Number(e.target.value) })}
-                                style={{ padding: '5px 8px', fontSize: 12, flex: 1 }}
-                              >
-                                {LIMIT_PRESETS.map((m) => (
-                                  <option key={m} value={m}>{m === 0 ? '⏱️ Tự do' : m === 1 ? '⏱️ 1p (test)' : `⏱️ ${m}p/ngày`}</option>
-                                ))}
-                                {hasCustomLimit && <option value={a.dailyLimitMinutes}>⏱️ {a.dailyLimitMinutes}p/ngày</option>}
-                              </select>
-
-                              <button
-                                className={`sm ${a.lockOnLaunch ? 'amber' : 'ghost'}`}
-                                onClick={() => onUpdateAppRule(a, { lockOnLaunch: !a.lockOnLaunch })}
-                              >
-                                {a.lockOnLaunch ? '🔐 Hỏi MK' : '🔓 Không MK'}
-                              </button>
-
-                              <button className="sm ghost" onClick={() => onOpenModal(a)}>⚙️ Thêm</button>
+                            <div className="row" style={{ gap: 6, flexShrink: 0 }}>
+                              {statusBadge}
+                              <span className="etivi-chev">{isExpanded ? '▾' : '›'}</span>
                             </div>
                           </div>
-                        );
-                      })}
-                    </div>
-                  )}
+
+                          {/* EXPANDED DETAILS ONLY WHEN TAPPED */}
+                          {isExpanded && (
+                            <div className="etivi-drawer" style={{ padding: '10px 12px' }}>
+                              {supportsChatCallSplit ? (
+                                <div className="seg-3" style={{ marginBottom: 8 }}>
+                                  <button
+                                    className={`seg-btn ${!a.forceLocked && !a.safeChatCallOnly ? 'active' : ''}`}
+                                    onClick={() => onUpdateAppRule(a, { forceLocked: false, safeChatCallOnly: false })}
+                                  >
+                                    ✅ Tự do
+                                  </button>
+                                  <button
+                                    className={`seg-btn ${!a.forceLocked && a.safeChatCallOnly ? 'active' : ''}`}
+                                    onClick={() => onUpdateAppRule(a, { forceLocked: false, lockOnLaunch: false, safeChatCallOnly: true })}
+                                  >
+                                    {safeModeLabel}
+                                  </button>
+                                  <button
+                                    className={`seg-btn ${a.forceLocked ? 'active' : ''}`}
+                                    onClick={() => onUpdateAppRule(a, { forceLocked: true, safeChatCallOnly: false })}
+                                  >
+                                    ⛔ Khóa hẳn
+                                  </button>
+                                </div>
+                              ) : (
+                                <div className="row" style={{ justifyContent: 'space-between', marginBottom: 8 }}>
+                                  <span style={{ fontSize: 12, color: 'var(--muted)' }}>
+                                    Đã dùng: <b>{fmtDuration(a.usedSeconds || 0)}</b> hôm nay
+                                  </span>
+                                  <button
+                                    className={`sm ${a.forceLocked ? 'ok' : 'danger'}`}
+                                    onClick={() => onUpdateAppRule(a, { forceLocked: !a.forceLocked })}
+                                  >
+                                    {a.forceLocked ? '✅ Bỏ chặn app' : '⛔ Chặn ngay'}
+                                  </button>
+                                </div>
+                              )}
+
+                              <div className="row" style={{ gap: 6 }}>
+                                <select
+                                  value={a.dailyLimitMinutes || 0}
+                                  onChange={(e) => onUpdateAppRule(a, { dailyLimitMinutes: Number(e.target.value) })}
+                                  style={{ padding: '6px 8px', fontSize: 12, flex: 1 }}
+                                >
+                                  {LIMIT_PRESETS.map((m) => (
+                                    <option key={m} value={m}>{m === 0 ? '⏱️ Tự do' : m === 1 ? '⏱️ 1p (test)' : `⏱️ ${m}p/ngày`}</option>
+                                  ))}
+                                  {hasCustomLimit && <option value={a.dailyLimitMinutes}>⏱️ {a.dailyLimitMinutes}p/ngày</option>}
+                                </select>
+
+                                <button
+                                  className={`sm ${a.lockOnLaunch ? 'amber' : 'ghost'}`}
+                                  onClick={() => onUpdateAppRule(a, { lockOnLaunch: !a.lockOnLaunch })}
+                                >
+                                  {a.lockOnLaunch ? '🔐 Hỏi MK' : '🔓 Không MK'}
+                                </button>
+
+                                <button className="sm ghost" onClick={() => onOpenModal(a)}>⚙️ Chi tiết</button>
+                              </div>
+                            </div>
+                          )}
+                        </div>
+                      );
+                    })}
                 </div>
               );
             })
           )}
         </>
       ) : (
-        <>
-          {/* Cross-device Family Quota */}
-          <div className="card compact-card" style={{ borderColor: fqEnabled ? 'rgba(56,189,248,.45)' : 'var(--border)' }}>
-            <div className="row" style={{ justifyContent: 'space-between', marginBottom: 10 }}>
-              <div>
-                <b style={{ fontSize: 15 }}>🏠 Tổng giờ chung TV + Tablet</b>
-                <div style={{ fontSize: 12, color: 'var(--muted)' }}>Hết tổng giờ chung → cả 2 máy tự khóa (trừ app học)</div>
+        <div className="etivi-group-card">
+          {/* 1. Cross-device Family Quota */}
+          <div className="etivi-row" onClick={() => setOpenScheduleKey(openScheduleKey === 'fq' ? '' : 'fq')}>
+            <div className="etivi-ic ic-blue">🏠</div>
+            <div className="etivi-row-main">
+              <div className="etivi-row-title">Tổng giờ chung TV + Tablet</div>
+              <div className="etivi-row-sub">
+                {fqEnabled ? `Đang bật: ${fqDailyLimit}p/ngày${fqWeekendEnabled ? ` • Cuối tuần ${fqWeekendLimit}p` : ''}` : 'Đang tắt — chạm để cài hạn mức dùng chung'}
               </div>
-              <label className="switch">
-                <input type="checkbox" checked={fqEnabled} onChange={(e) => setFqEnabled(e.target.checked)} />
-                <span className="slider" />
-              </label>
             </div>
+            <span className="etivi-chev">{openScheduleKey === 'fq' ? '▾' : '›'}</span>
+          </div>
 
-            <div className="schedule-box">
-              <div className="field" style={{ marginBottom: 8 }}>
-                <label>{fqWeekendEnabled ? '📘 Ngày thường T2–T6 (phút/ngày)' : '📅 Hạn mức mọi ngày (phút/ngày)'}</label>
-                <div className="row">
-                  <input type="number" min={0} max={1440} value={fqDailyLimit} onChange={(e) => setFqDailyLimit(e.target.value)} style={{ width: 84, fontWeight: 700 }} />
-                  {[30, 45, 60, 90, 120].map((m) => (
-                    <button key={m} className="sm ghost" onClick={() => setFqDailyLimit(m)}>{m}p</button>
-                  ))}
-                </div>
+          {openScheduleKey === 'fq' && (
+            <div className="etivi-drawer">
+              <div className="row" style={{ justifyContent: 'space-between', marginBottom: 8 }}>
+                <b style={{ fontSize: 13 }}>Bật tổng giờ chung cả nhà</b>
+                <label className="switch sm">
+                  <input type="checkbox" checked={fqEnabled} onChange={(e) => setFqEnabled(e.target.checked)} />
+                  <span className="slider" />
+                </label>
               </div>
-              <div className="row" style={{ justifyContent: 'space-between', marginTop: 8 }}>
-                <span style={{ fontSize: 13, fontWeight: 600 }}>🎉 Hạn mức riêng Cuối tuần (T7–CN)</span>
+              <div className="row" style={{ gap: 6, marginBottom: 8 }}>
+                <input type="number" min={0} max={1440} value={fqDailyLimit} onChange={(e) => setFqDailyLimit(e.target.value)} style={{ width: 76, fontWeight: 700 }} />
+                {[30, 45, 60, 90, 120].map((m) => (
+                  <button key={m} className="sm ghost" onClick={() => setFqDailyLimit(m)}>{m}p</button>
+                ))}
+              </div>
+              <div className="row" style={{ justifyContent: 'space-between', marginBottom: 8 }}>
+                <span style={{ fontSize: 12.5, fontWeight: 600 }}>🎉 Riêng Cuối tuần (T7–CN)</span>
                 <label className="switch sm">
                   <input type="checkbox" checked={fqWeekendEnabled} onChange={(e) => setFqWeekendEnabled(e.target.checked)} />
                   <span className="slider" />
                 </label>
               </div>
               {fqWeekendEnabled && (
-                <div className="row" style={{ marginTop: 8 }}>
-                  <input type="number" min={0} max={1440} value={fqWeekendLimit} onChange={(e) => setFqWeekendLimit(e.target.value)} style={{ width: 84, fontWeight: 700 }} />
+                <div className="row" style={{ gap: 6, marginBottom: 8 }}>
+                  <input type="number" min={0} max={1440} value={fqWeekendLimit} onChange={(e) => setFqWeekendLimit(e.target.value)} style={{ width: 76, fontWeight: 700 }} />
                   {[60, 90, 120, 150, 180].map((m) => (
                     <button key={m} className="sm ghost" onClick={() => setFqWeekendLimit(m)}>{m}p</button>
                   ))}
                 </div>
               )}
-            </div>
-
-            <div className="row" style={{ justifyContent: 'space-between' }}>
-              <button className="primary" onClick={() => onSaveFamilyQuota()}>💾 Lưu giờ chung</button>
-              <div className="row">
-                <button className="sm ok" onClick={() => onGrantFamilyBonus(15)}>+15p</button>
-                <button className="sm ok" onClick={() => onGrantFamilyBonus(30)}>+30p</button>
-                <button className="sm amber" onClick={() => onGrantFamilyBonus(0)}>Reset</button>
-              </div>
-            </div>
-          </div>
-
-          {/* Bedtime Schedule */}
-          <div className="card compact-card">
-            <div className="row" style={{ justifyContent: 'space-between', marginBottom: 10 }}>
-              <div>
-                <b style={{ fontSize: 15 }}>🌙 Khung giờ ngủ (Cấm xem)</b>
-                <div style={{ fontSize: 12, color: 'var(--muted)' }}>
-                  Hôm nay: <b style={{ color: isTodayWeekend() ? '#fcd34d' : 'var(--cyan)' }}>{bedWeekendEnabled ? (isTodayWeekend() ? 'Cuối tuần' : 'Ngày thường') : 'Mọi ngày'}</b>
+              <div className="row" style={{ justifyContent: 'space-between' }}>
+                <button className="sm primary" onClick={() => onSaveFamilyQuota()}>💾 Lưu giờ chung</button>
+                <div className="row" style={{ gap: 5 }}>
+                  <button className="sm ok" onClick={() => onGrantFamilyBonus(15)}>+15p</button>
+                  <button className="sm ok" onClick={() => onGrantFamilyBonus(30)}>+30p</button>
+                  <button className="sm amber" onClick={() => onGrantFamilyBonus(0)}>Reset</button>
                 </div>
               </div>
-              <label className="switch">
-                <input type="checkbox" checked={bedEnabled} onChange={(e) => setBedEnabled(e.target.checked)} />
-                <span className="slider" />
-              </label>
             </div>
+          )}
 
-            <div className="schedule-box">
-              <div className="row">
+          {/* 2. Bedtime Schedule */}
+          <div className="etivi-row" onClick={() => setOpenScheduleKey(openScheduleKey === 'bed' ? '' : 'bed')}>
+            <div className="etivi-ic ic-amber">🌙</div>
+            <div className="etivi-row-main">
+              <div className="etivi-row-title">Khung giờ ngủ (Cấm xem)</div>
+              <div className="etivi-row-sub">
+                {bedEnabled ? `${bedStart} → ${bedEnd}${bedWeekendEnabled ? ` • T7–CN: ${bedWeekendStart}→${bedWeekendEnd}` : ''}` : 'Đang tắt'}
+              </div>
+            </div>
+            <span className="etivi-chev">{openScheduleKey === 'bed' ? '▾' : '›'}</span>
+          </div>
+
+          {openScheduleKey === 'bed' && (
+            <div className="etivi-drawer">
+              <div className="row" style={{ justifyContent: 'space-between', marginBottom: 8 }}>
+                <span style={{ fontSize: 12.5, fontWeight: 700 }}>
+                  Hôm nay: {bedWeekendEnabled ? (isTodayWeekend() ? 'Cuối tuần' : 'Ngày thường') : 'Mọi ngày'}
+                </span>
+                <label className="switch sm">
+                  <input type="checkbox" checked={bedEnabled} onChange={(e) => setBedEnabled(e.target.checked)} />
+                  <span className="slider" />
+                </label>
+              </div>
+              <div className="row" style={{ marginBottom: 8 }}>
                 <div className="field" style={{ flex: 1, marginBottom: 0 }}>
-                  <label>Khóa lúc {bedWeekendEnabled ? '(T2–T6)' : ''}</label>
+                  <label>Khóa lúc</label>
                   <input type="time" value={bedStart} onChange={(e) => setBedStart(e.target.value)} style={{ width: '100%' }} />
                 </div>
                 <div className="field" style={{ flex: 1, marginBottom: 0 }}>
-                  <label>Mở lúc {bedWeekendEnabled ? '(T2–T6)' : ''}</label>
+                  <label>Mở lúc</label>
                   <input type="time" value={bedEnd} onChange={(e) => setBedEnd(e.target.value)} style={{ width: '100%' }} />
                 </div>
               </div>
-            </div>
-
-            <div className="row" style={{ justifyContent: 'space-between', marginBottom: 8 }}>
-              <span style={{ fontSize: 13, fontWeight: 600 }}>🎉 Giờ ngủ riêng Cuối tuần (T7–CN)</span>
-              <label className="switch sm">
-                <input type="checkbox" checked={bedWeekendEnabled} onChange={(e) => setBedWeekendEnabled(e.target.checked)} />
-                <span className="slider" />
-              </label>
-            </div>
-
-            {bedWeekendEnabled && (
-              <div className="schedule-box weekend">
-                <div className="row">
+              <div className="row" style={{ justifyContent: 'space-between', marginBottom: 8 }}>
+                <span style={{ fontSize: 12.5, fontWeight: 600 }}>🎉 Riêng T7–CN</span>
+                <label className="switch sm">
+                  <input type="checkbox" checked={bedWeekendEnabled} onChange={(e) => setBedWeekendEnabled(e.target.checked)} />
+                  <span className="slider" />
+                </label>
+              </div>
+              {bedWeekendEnabled && (
+                <div className="row" style={{ marginBottom: 8 }}>
                   <div className="field" style={{ flex: 1, marginBottom: 0 }}>
-                    <label>Khóa lúc (T7–CN)</label>
+                    <label>T7–CN Khóa</label>
                     <input type="time" value={bedWeekendStart} onChange={(e) => setBedWeekendStart(e.target.value)} style={{ width: '100%' }} />
                   </div>
                   <div className="field" style={{ flex: 1, marginBottom: 0 }}>
-                    <label>Mở lúc (T7–CN)</label>
+                    <label>T7–CN Mở</label>
                     <input type="time" value={bedWeekendEnd} onChange={(e) => setBedWeekendEnd(e.target.value)} style={{ width: '100%' }} />
                   </div>
                 </div>
-              </div>
-            )}
-
-            <button
-              className="primary"
-              style={{ width: '100%' }}
-              onClick={async () => {
-                await onUpdateGlobalConfig({
-                  bedtime: {
-                    enabled: bedEnabled,
-                    startMinutes: timeToMin(bedStart),
-                    endMinutes: timeToMin(bedEnd),
-                    weekendEnabled: bedWeekendEnabled,
-                    weekendStartMinutes: timeToMin(bedWeekendStart),
-                    weekendEndMinutes: timeToMin(bedWeekendEnd),
-                    extraSlots: bedExtraSlots
-                  }
-                });
-                notify('Đã lưu khung giờ ngủ!');
-              }}
-            >
-              💾 Lưu khung giờ ngủ
-            </button>
-          </div>
-
-          {/* Study Mode + Unlock Session in one clean card */}
-          <div className="card compact-card">
-            <div className="row" style={{ justifyContent: 'space-between', marginBottom: 8 }}>
-              <b style={{ fontSize: 14.5 }}>📚 Hẹn Giờ học nhanh</b>
-              <span className={`badge ${isStudyActive ? 'green' : ''}`}>{isStudyActive ? 'ĐANG BẬT' : 'TẮT'}</span>
-            </div>
-            <div className="row" style={{ marginBottom: 14 }}>
-              {[30, 60, 90, 0].map((dur) => (
-                <button
-                  key={dur}
-                  className="sm cyan"
-                  onClick={() => {
-                    onSendCommand({ type: 'STUDY_MODE', enabled: true, durationMinutes: dur });
-                    notify(dur > 0 ? `📚 Bật Giờ học ${dur}p!` : '📚 Bật Giờ học thủ công!');
-                  }}
-                >
-                  {dur > 0 ? `${dur}p` : 'Thủ công'}
-                </button>
-              ))}
-              {isStudyActive && (
-                <button className="sm ok" onClick={() => { onSendCommand({ type: 'STUDY_MODE', enabled: false, durationMinutes: 0 }); notify('Đã tắt Giờ học!'); }}>
-                  ✅ Tắt
-                </button>
               )}
+              <button
+                className="primary"
+                style={{ width: '100%', padding: 9 }}
+                onClick={async () => {
+                  await onUpdateGlobalConfig({
+                    bedtime: {
+                      enabled: bedEnabled,
+                      startMinutes: timeToMin(bedStart),
+                      endMinutes: timeToMin(bedEnd),
+                      weekendEnabled: bedWeekendEnabled,
+                      weekendStartMinutes: timeToMin(bedWeekendStart),
+                      weekendEndMinutes: timeToMin(bedWeekendEnd),
+                      extraSlots: bedExtraSlots
+                    }
+                  });
+                  notify('Đã lưu khung giờ ngủ!');
+                }}
+              >
+                💾 Lưu khung giờ ngủ
+              </button>
             </div>
+          )}
 
-            <b style={{ fontSize: 14.5, display: 'block', marginBottom: 8 }}>🔓 Thời lượng mở khóa tạm mỗi lần</b>
-            <div className="row">
-              {[5, 15, 30, 60, 120].map((m) => (
-                <button
-                  key={m}
-                  className={`sm ${tvState?.unlockSessionMinutes === m ? 'primary' : 'ghost'}`}
-                  onClick={async () => {
-                    await onUpdateGlobalConfig({ unlockSessionMinutes: m });
-                    notify(`Phiên mở khóa: ${m} phút`);
-                  }}
-                >
-                  {m === 120 ? '2 giờ' : `${m}p`}
-                </button>
-              ))}
+          {/* 3. Study Mode & Unlock Session */}
+          <div className="etivi-row" onClick={() => setOpenScheduleKey(openScheduleKey === 'study' ? '' : 'study')}>
+            <div className="etivi-ic ic-green">📚</div>
+            <div className="etivi-row-main">
+              <div className="etivi-row-title">
+                Hẹn Giờ học &amp; Phiên mở khóa tạm
+                {isStudyActive && <span className="badge green">ĐANG BẬT</span>}
+              </div>
+              <div className="etivi-row-sub">
+                Mỗi lần nhập PIN mở tạm: {tvState?.unlockSessionMinutes || 15} phút
+              </div>
             </div>
+            <span className="etivi-chev">{openScheduleKey === 'study' ? '▾' : '›'}</span>
           </div>
-        </>
+
+          {openScheduleKey === 'study' && (
+            <div className="etivi-drawer">
+              <b style={{ fontSize: 12.5, display: 'block', marginBottom: 6 }}>📚 Hẹn Giờ học nhanh</b>
+              <div className="row" style={{ marginBottom: 12, gap: 6 }}>
+                {[30, 60, 90, 0].map((dur) => (
+                  <button
+                    key={dur}
+                    className="sm cyan"
+                    onClick={() => {
+                      onSendCommand({ type: 'STUDY_MODE', enabled: true, durationMinutes: dur });
+                      notify(dur > 0 ? `📚 Bật Giờ học ${dur}p!` : '📚 Bật Giờ học thủ công!');
+                    }}
+                  >
+                    {dur > 0 ? `${dur}p` : 'Thủ công'}
+                  </button>
+                ))}
+                {isStudyActive && (
+                  <button className="sm ok" onClick={() => { onSendCommand({ type: 'STUDY_MODE', enabled: false, durationMinutes: 0 }); notify('Đã tắt Giờ học!'); }}>
+                    ✅ Tắt
+                  </button>
+                )}
+              </div>
+
+              <b style={{ fontSize: 12.5, display: 'block', marginBottom: 6 }}>🔓 Thời lượng mở khóa tạm mỗi lần</b>
+              <div className="row" style={{ gap: 6 }}>
+                {[5, 15, 30, 60, 120].map((m) => (
+                  <button
+                    key={m}
+                    className={`sm ${tvState?.unlockSessionMinutes === m ? 'primary' : 'ghost'}`}
+                    onClick={async () => {
+                      await onUpdateGlobalConfig({ unlockSessionMinutes: m });
+                      notify(`Phiên mở khóa: ${m} phút`);
+                    }}
+                  >
+                    {m === 120 ? '2 giờ' : `${m}p`}
+                  </button>
+                ))}
+              </div>
+            </div>
+          )}
+        </div>
       )}
     </>
   );
