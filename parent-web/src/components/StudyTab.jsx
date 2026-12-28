@@ -30,6 +30,7 @@ import {
   testAiKeyLive,
   TIMETABLE_TEMPLATES
 } from '../utils/studyHelper';
+import { useI18n } from '../i18n';
 
 export default function StudyTab({
   studyBoard,
@@ -39,10 +40,13 @@ export default function StudyTab({
   isAdminOwner = false,
   onSavePersonalAiKeys,
   onSaveSharedAiKeys,
+  overlayDismissMode = 'PIN_REQUIRED',
+  onSetOverlayDismissMode,
   onSendCommand,
   selectedTypeLabel,
   notify
 }) {
+  const { t } = useI18n();
   const children = studyBoard.children || [];
   const tvCfg = studyBoard.tvDisplay || {};
   const rules = studyBoard.subjectPackRules || [];
@@ -1212,14 +1216,16 @@ export default function StudyTab({
       </div>
 
       {/* 5. GROUPED CARD 3: Cấu hình hiển thị TV */}
-      <div className="etivi-section-title">Nhắc lịch học trên TV</div>
+      <div className="etivi-section-title">{t('Nhắc lịch học trên TV', 'TV Study Board Display')}</div>
       <div className="etivi-group-card">
         <div className="etivi-row" onClick={() => setOpenSection(openSection === 'tv' ? '' : 'tv')}>
           <div className="etivi-ic ic-green">📺</div>
           <div className="etivi-row-main">
-            <div className="etivi-row-title">Tần suất nhắc &amp; Lời nhắn chân trang TV</div>
+            <div className="etivi-row-title">{t('Tần suất nhắc & Lời nhắn chân trang TV', 'Reminder Frequency & TV Footer Banner')}</div>
             <div className="etivi-row-sub">
-              {tvCfg.intervalMinutes > 0 ? `Mỗi ${tvCfg.intervalMinutes}p xem • Tự cuộn hiện đủ nội dung cô giao` : 'Chiếu theo yêu cầu hoặc buổi tối'}
+              {tvCfg.intervalMinutes > 0
+                ? t(`Mỗi ${tvCfg.intervalMinutes}p xem • Tự cuộn hiện đủ nội dung cô giao`, `Every ${tvCfg.intervalMinutes}m • Auto-scrolls all teacher notes`)
+                : t('Chiếu theo yêu cầu hoặc buổi tối', 'Show on demand or every evening')}
             </div>
           </div>
           <span className="etivi-chev">{openSection === 'tv' ? '▾' : '›'}</span>
@@ -1230,25 +1236,55 @@ export default function StudyTab({
             <div className="row" style={{ gap: 6, marginBottom: 10 }}>
               {[0, 15, 30, 45, 60].map((m) => (
                 <button key={m} className={`sm ${Number(tvCfg.intervalMinutes) === m ? 'primary' : 'ghost'}`} style={{ flex: 1 }} onClick={() => commit((b) => { b.tvDisplay.intervalMinutes = m; })}>
-                  {m === 0 ? 'Tắt' : `${m}p`}
+                  {m === 0 ? t('Tắt', 'Off') : `${m}${t('p', 'm')}`}
                 </button>
               ))}
             </div>
-            <input value={tvCfg.bannerMessage || ''} onChange={(e) => { const v = e.target.value; commit((b) => { b.tvDisplay.bannerMessage = v; }); }} style={{ width: '100%' }} placeholder="Lời nhắn chạy chân trang TV..." />
+            <input value={tvCfg.bannerMessage || ''} onChange={(e) => { const v = e.target.value; commit((b) => { b.tvDisplay.bannerMessage = v; }); }} style={{ width: '100%' }} placeholder={t('Lời nhắn chạy chân trang TV...', 'Footer banner message on TV...')} />
           </div>
         )}
 
         <div className="etivi-row" style={{ cursor: 'default' }}>
           <div className="etivi-ic ic-amber">🌙</div>
           <div className="etivi-row-main">
-            <div className="etivi-row-title">Tự bật bảng học tập lúc {tvCfg.autoEveningTime || '20:00'}</div>
-            <div className="etivi-row-sub">Hiện nổi bật bài cô giao &amp; đồ soạn cặp tối nay</div>
+            <div className="etivi-row-title">{t(`Tự bật bảng học tập lúc ${tvCfg.autoEveningTime || '20:00'}`, `Auto-show Study Board at ${tvCfg.autoEveningTime || '20:00'}`)}</div>
+            <div className="etivi-row-sub">{t('Hiện nổi bật bài cô giao & đồ soạn cặp tối nay', 'Highlights homework & tomorrow packing list')}</div>
           </div>
           <label className="switch sm">
             <input type="checkbox" checked={!!tvCfg.autoEveningEnabled} onChange={(e) => commit((b) => { b.tvDisplay.autoEveningEnabled = e.target.checked; })} />
             <span className="slider" />
           </label>
         </div>
+
+        {onSetOverlayDismissMode && (
+          <div className="etivi-row" style={{ cursor: 'default', flexWrap: 'wrap', gap: 8 }}>
+            <div className="etivi-ic ic-indigo">🎮</div>
+            <div className="etivi-row-main">
+              <div className="etivi-row-title">{t('Tắt thông báo bằng điều khiển TV', 'Dismiss TV Notice with Remote')}</div>
+              <div className="etivi-row-sub">
+                {overlayDismissMode === 'REMOTE_DIRECT'
+                  ? t('Cho phép bấm BACK / OK tắt trực tiếp trên TV (cũng cài được trên TV)', 'Press BACK / OK to close directly (also editable on TV)')
+                  : t('Yêu cầu nhập mã PIN phụ huynh trên điều khiển TV mới tắt được', 'Requires Parent PIN on TV remote to close')}
+              </div>
+            </div>
+            <div className="seg-2" style={{ width: '100%' }}>
+              <button
+                type="button"
+                className={`seg-btn ${overlayDismissMode !== 'REMOTE_DIRECT' ? 'active' : ''}`}
+                onClick={() => onSetOverlayDismissMode('PIN_REQUIRED')}
+              >
+                🔒 {t('Cần mật khẩu PIN', 'Require PIN')}
+              </button>
+              <button
+                type="button"
+                className={`seg-btn ${overlayDismissMode === 'REMOTE_DIRECT' ? 'active' : ''}`}
+                onClick={() => onSetOverlayDismissMode('REMOTE_DIRECT')}
+              >
+                ▶ {t('Tắt trực tiếp Remote', 'Direct Remote')}
+              </button>
+            </div>
+          </div>
+        )}
       </div>
 
       {/* 6. Compact High-Contrast Live TV Preview */}

@@ -3,6 +3,7 @@ import DpadBuilder from './DpadBuilder';
 import EcosystemCard from './EcosystemCard';
 import { hasDonatedLocally, openDonatePopup } from './DonatePopup';
 import { getDeviceIcon, getDeviceTypeLabel, minToTime } from '../utils/helpers';
+import { useI18n } from '../i18n';
 
 export default function SettingsTab({
   tvState,
@@ -19,6 +20,9 @@ export default function SettingsTab({
   masterPin, setMasterPin,
   onSaveMaster,
   onUpdateGlobalConfig,
+  overlayDismissMode = 'PIN_REQUIRED',
+  onSetOverlayDismissMode,
+  onSwitchLanguage,
   // Devices & Pairing
   pairNameInput, setPairNameInput,
   pairCodeInput, setPairCodeInput,
@@ -62,6 +66,7 @@ export default function SettingsTab({
   onSignOut,
   notify
 }) {
+  const { lang, t } = useI18n();
   // All sections collapsed by default — tap any row to reveal its specific settings!
   const [openKey, setOpenKey] = useState('');
   const [eventTypeFilter, setEventTypeFilter] = useState('all');
@@ -95,8 +100,66 @@ export default function SettingsTab({
 
   return (
     <>
+      {/* GROUP 0: Ngôn ngữ & Điều khiển TV (Language & TV Remote) */}
+      <div className="etivi-section-title">{t('Ngôn ngữ & Điều khiển TV', 'Language & TV Remote')}</div>
+      <div className="etivi-group-card">
+        <div className="etivi-row" style={{ cursor: 'default', gap: 8 }}>
+          <div className="etivi-ic ic-blue">🌐</div>
+          <div className="etivi-row-main">
+            <div className="etivi-row-title">{t('Ngôn ngữ giao diện (Web & TV)', 'Language (Web & TV)')}</div>
+            <div className="etivi-row-sub">{t('Hỗ trợ Tiếng Việt & English — tự đồng bộ xuống TV', 'Supports Vietnamese & English — auto-syncs to TV')}</div>
+          </div>
+          <div className="row" style={{ gap: 5, flexShrink: 0 }}>
+            <button
+              type="button"
+              className={`sm ${lang === 'vi' ? 'primary' : 'ghost'}`}
+              onClick={() => onSwitchLanguage && onSwitchLanguage('vi')}
+            >
+              🇻🇳 VI
+            </button>
+            <button
+              type="button"
+              className={`sm ${lang === 'en' ? 'primary' : 'ghost'}`}
+              onClick={() => onSwitchLanguage && onSwitchLanguage('en')}
+            >
+              🇬🇧 EN
+            </button>
+          </div>
+        </div>
+
+        {onSetOverlayDismissMode && (
+          <div className="etivi-row" style={{ cursor: 'default', flexWrap: 'wrap', gap: 8 }}>
+            <div className="etivi-ic ic-indigo">🎮</div>
+            <div className="etivi-row-main">
+              <div className="etivi-row-title">{t('Tắt thông báo trên điều khiển TV', 'Dismiss Notifications on TV Remote')}</div>
+              <div className="etivi-row-sub">
+                {overlayDismissMode === 'REMOTE_DIRECT'
+                  ? t('Tắt trực tiếp bằng BACK / OK trên Remote TV', 'Direct dismiss with BACK / OK on TV remote')
+                  : t('Cần nhập mật khẩu phụ huynh (PIN) trên Remote TV', 'Require Parent PIN on TV remote to dismiss')}
+              </div>
+            </div>
+            <div className="seg-2" style={{ width: '100%' }}>
+              <button
+                type="button"
+                className={`seg-btn ${overlayDismissMode !== 'REMOTE_DIRECT' ? 'active' : ''}`}
+                onClick={() => onSetOverlayDismissMode('PIN_REQUIRED')}
+              >
+                🔒 {t('Cần mã PIN', 'Require PIN')}
+              </button>
+              <button
+                type="button"
+                className={`seg-btn ${overlayDismissMode === 'REMOTE_DIRECT' ? 'active' : ''}`}
+                onClick={() => onSetOverlayDismissMode('REMOTE_DIRECT')}
+              >
+                ▶ {t('Tắt trực tiếp', 'Direct Dismiss')}
+              </button>
+            </div>
+          </div>
+        )}
+      </div>
+
       {/* GROUP 1: Thiết bị & Thông báo */}
-      <div className="etivi-section-title">Thiết bị &amp; Thông báo</div>
+      <div className="etivi-section-title">{t('Thiết bị & Thông báo', 'Devices & Notifications')}</div>
       <div className="etivi-group-card">
         {/* 1. Paired Devices */}
         <div className="etivi-row" onClick={() => toggle('devices')}>

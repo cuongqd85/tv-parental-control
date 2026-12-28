@@ -30,6 +30,7 @@ import com.tvguard.parental.util.DeviceProfile
 import com.tvguard.parental.util.OtaUpdateManager
 import com.tvguard.parental.util.PermissionUtils
 import com.tvguard.parental.util.QrCodeUtils
+import com.tvguard.parental.util.TvStrings
 
 class MainActivity : AppCompatActivity() {
 
@@ -114,37 +115,93 @@ class MainActivity : AppCompatActivity() {
         }
         binding.btnQuickWarning.setOnClickListener {
             val vw = PolicyRepository.getVideoWarningConfig()
+            val curDismiss = PolicyRepository.getOverlayDismissMode()
+            val curLang = PolicyRepository.getLanguage()
+            val isDirect = curDismiss == "REMOTE_DIRECT"
             val items = arrayOf(
-                if (vw.enabled) "⏸️ Tắt tự động nhắc định kỳ" else "▶️ Bật tự động nhắc định kỳ",
-                "⏱️ Đổi chu kỳ (hiện tại: ${vw.intervalMinutes} phút)",
-                if (vw.autoLockAfterSeconds > 0) "🔓 Tắt tự khóa sau cảnh báo (đang: ${vw.autoLockAfterSeconds}s)" else "🔒 Bật tự khóa sau 1 phút cảnh báo",
-                "👁️ Xem thử màn hình cảnh báo ngay"
+                if (isDirect) {
+                    TvStrings.t("🎮 Tắt thông báo bằng Remote: Tắt trực tiếp (bấm để đổi sang Cần PIN)", "🎮 Remote dismiss: Direct (tap for Parent PIN)")
+                } else {
+                    TvStrings.t("🔒 Tắt thông báo bằng Remote: Cần mã PIN (bấm để cho tắt trực tiếp)", "🔒 Remote dismiss: Parent PIN (tap for Direct)")
+                },
+                TvStrings.t(
+                    "🌐 Ngôn ngữ / Language: ${TvStrings.langLabel(curLang)} (bấm để đổi)",
+                    "🌐 Language: ${TvStrings.langLabel(curLang)} (tap to switch)"
+                ),
+                if (vw.enabled) {
+                    TvStrings.t("⏸️ Tắt tự động nhắc định kỳ", "⏸️ Pause periodic parent reminders")
+                } else {
+                    TvStrings.t("▶️ Bật tự động nhắc định kỳ", "▶️ Enable periodic parent reminders")
+                },
+                TvStrings.t("⏱️ Đổi chu kỳ (hiện tại: ${vw.intervalMinutes} phút)", "⏱️ Reminder interval (now: ${vw.intervalMinutes}m)"),
+                if (vw.autoLockAfterSeconds > 0) {
+                    TvStrings.t("🔓 Tắt tự khóa sau cảnh báo (đang: ${vw.autoLockAfterSeconds}s)", "🔓 Disable auto-lock after warning (${vw.autoLockAfterSeconds}s)")
+                } else {
+                    TvStrings.t("🔒 Bật tự khóa sau 1 phút cảnh báo", "🔒 Enable auto-lock 1m after warning")
+                },
+                TvStrings.t("📚 Xem thử Bảng Học tập trên TV", "📚 Preview Study Board on TV"),
+                TvStrings.t("👁️ Xem thử màn hình cảnh báo Bố/Mẹ", "👁️ Preview Parent Warning screen")
             )
             AlertDialog.Builder(this)
-                .setTitle("📣 Cài đặt nhanh Cảnh báo Bố/Mẹ")
+                .setTitle(TvStrings.t("📣 Cài đặt Thông báo, Remote & Ngôn ngữ", "📣 Notifications, Remote & Language"))
                 .setItems(items) { _, which ->
                     when (which) {
                         0 -> {
-                            PolicyRepository.saveVideoWarningConfig(vw.copy(enabled = !vw.enabled))
+                            val nextMode = if (isDirect) "PIN_REQUIRED" else "REMOTE_DIRECT"
+                            PolicyRepository.updateOverlayDismissMode(nextMode)
+                            Toast.makeText(
+                                this,
+                                if (nextMode == "REMOTE_DIRECT") {
+                                    TvStrings.t("✅ Đã cho phép tắt thông báo trực tiếp bằng Remote TV!", "✅ Remote can now dismiss notifications directly!")
+                                } else {
+                                    TvStrings.t("🔒 Đã bật yêu cầu nhập mã PIN phụ huynh khi tắt thông báo trên TV!", "🔒 Parent PIN is now required to dismiss notifications on TV!")
+                                },
+                                Toast.LENGTH_LONG
+                            ).show()
                             refreshUi()
                         }
                         1 -> {
-                            val cycles = listOf(5, 10, 15, 20, 30)
-                            val next = cycles[(cycles.indexOf(vw.intervalMinutes) + 1) % cycles.size]
-                            PolicyRepository.saveVideoWarningConfig(vw.copy(intervalMinutes = next))
-                            Toast.makeText(this, "Chu kỳ nhắc: mỗi $next phút", Toast.LENGTH_SHORT).show()
+                            val order = listOf("auto", "vi", "en")
+                            val nextLang = order[(order.indexOf(curLang) + 1) % order.size]
+                            PolicyRepository.updateLanguage(nextLang)
+                            Toast.makeText(
+                                this,
+                                TvStrings.t("🌐 Đã đổi ngôn ngữ: ${TvStrings.langLabel(nextLang)}", "🌐 Language set to: ${TvStrings.langLabel(nextLang)}"),
+                                Toast.LENGTH_SHORT
+                            ).show()
                             refreshUi()
                         }
                         2 -> {
-                            val nextLock = if (vw.autoLockAfterSeconds > 0) 0 else 60
-                            PolicyRepository.saveVideoWarningConfig(vw.copy(autoLockAfterSeconds = nextLock))
-                            Toast.makeText(this, if (nextLock > 0) "Đã bật tự khóa máy sau 1 phút cảnh báo" else "Đã tắt tự khóa sau cảnh báo", Toast.LENGTH_SHORT).show()
+                            PolicyRepository.saveVideoWarningConfig(vw.copy(enabled = !vw.enabled))
                             refreshUi()
                         }
-                        3 -> binding.btnTestWarning.performClick()
+                        3 -> {
+                            val cycles = listOf(5, 10, 15, 20, 30)
+                            val next = cycles[(cycles.indexOf(vw.intervalMinutes) + 1) % cycles.size]
+                            PolicyRepository.saveVideoWarningConfig(vw.copy(intervalMinutes = next))
+                            Toast.makeText(this, TvStrings.t("Chu kỳ nhắc: mỗi $next phút", "Reminder interval: every $next min"), Toast.LENGTH_SHORT).show()
+                            refreshUi()
+                        }
+                        4 -> {
+                            val nextLock = if (vw.autoLockAfterSeconds > 0) 0 else 60
+                            PolicyRepository.saveVideoWarningConfig(vw.copy(autoLockAfterSeconds = nextLock))
+                            Toast.makeText(
+                                this,
+                                if (nextLock > 0) TvStrings.t("Đã bật tự khóa máy sau 1 phút cảnh báo", "Auto-lock enabled 1m after warning")
+                                else TvStrings.t("Đã tắt tự khóa sau cảnh báo", "Auto-lock disabled"),
+                                Toast.LENGTH_SHORT
+                            ).show()
+                            refreshUi()
+                        }
+                        5 -> {
+                            StudyBoardOverlayManager.show(this) { ok, msg ->
+                                if (!ok) runOnUiThread { Toast.makeText(this, msg, Toast.LENGTH_LONG).show() }
+                            }
+                        }
+                        6 -> binding.btnTestWarning.performClick()
                     }
                 }
-                .setNegativeButton("Đóng", null)
+                .setNegativeButton(TvStrings.t("Đóng", "Close"), null)
                 .show()
         }
         binding.btnQuickSafeSocial.setOnClickListener {
@@ -348,61 +405,75 @@ class MainActivity : AppCompatActivity() {
             else -> "Toàn máy"
         }
 
-        // Update 4 Quick-Control Cards
+        // Update 4 Quick-Control Cards (Bilingual VI / EN)
+        binding.tvMainTitle.text = if (isTabletMode) "📱 TV Guard — Tablet" else "🛡️ TV Guard — Android TV"
+        binding.tvAppListHint.text = if (isTabletMode) {
+            TvStrings.t("Chạm vào ứng dụng để đặt mật khẩu và giới hạn thời gian xem:", "Tap an app to set PIN lock and daily screen-time limits:")
+        } else {
+            TvStrings.t("Chọn ứng dụng bằng Remote để đặt mật khẩu hoặc giới hạn thời gian:", "Select an app with Remote to set PIN lock or time limits:")
+        }
+        binding.btnMasterPassword.text = TvStrings.t("🔐 Mật khẩu", "🔐 Master PIN")
+        binding.btnPairQr.text = TvStrings.t("📲 Ghép 4G QR", "📲 Pair 4G QR")
+        binding.btnPermissions.text = TvStrings.t("⚙️ Quyền", "⚙️ Permissions")
+        binding.btnTestWarning.text = TvStrings.t("👁️ Thử cảnh báo", "👁️ Test Alert")
+        binding.btnRefresh.text = TvStrings.t("🔄 Làm mới", "🔄 Refresh")
+
         val devLim = cfg.deviceDailyLimitMinutes
         binding.btnQuickDeviceLimit.text = if (devLim > 0) {
             val usedM = PolicyRepository.getCountedUsedSecondsToday() / 60L
-            "⏱️ Toàn máy: ${usedM}/${devLim}p"
+            TvStrings.t("⏱️ Toàn máy: ${usedM}/${devLim}p", "⏱️ Daily: ${usedM}/${devLim}m")
         } else {
-            "⏱️ Tổng giờ máy: Tự do"
+            TvStrings.t("⏱️ Tổng giờ máy: Tự do", "⏱️ Daily Limit: Off")
         }
         binding.btnBedtime.text = if (cfg.bedtime.enabled) {
-            "🌙 Giờ cấm: ${cfg.bedtime.formatRange()}"
+            TvStrings.t("🌙 Giờ cấm: ${cfg.bedtime.formatRange()}", "🌙 Quiet: ${cfg.bedtime.formatRange()}")
         } else {
-            "🌙 Giờ cấm: TẮT"
+            TvStrings.t("🌙 Giờ cấm: TẮT", "🌙 Quiet Hours: OFF")
+        }
+        val dismissTag = if (cfg.overlayDismissMode == "REMOTE_DIRECT") {
+            TvStrings.t("Remote: Tự tắt", "Remote: Direct")
+        } else {
+            TvStrings.t("Remote: PIN", "Remote: PIN")
         }
         binding.btnQuickWarning.text = if (vw.enabled) {
-            val lk = if (vw.autoLockAfterSeconds > 0) " • Khóa ${vw.autoLockAfterSeconds}s" else ""
-            "📣 Nhắc ${vw.intervalMinutes}p$lk"
+            TvStrings.t("📣 Nhắc ${vw.intervalMinutes}p • $dismissTag", "📣 Alert ${vw.intervalMinutes}m • $dismissTag")
         } else {
-            "📣 Cảnh báo: TẮT"
+            TvStrings.t("📣 Cảnh báo: TẮT • $dismissTag", "📣 Alert: OFF • $dismissTag")
         }
         binding.btnQuickSafeSocial.text = if (cf.safeSocialEnabled) {
-            "💬 An toàn MXH: BẬT"
+            TvStrings.t("💬 An toàn MXH: BẬT", "💬 Safe Social: ON")
         } else {
-            "💬 An toàn MXH: TẮT"
+            TvStrings.t("💬 An toàn MXH: TẮT", "💬 Safe Social: OFF")
         }
 
         binding.tvStatusLine.text = buildString {
             append(if (isTabletMode) "📱 Tablet" else "📺 TV")
-            append("  •  Trợ năng: ").append(if (accOk) "BẬT" else "TẮT")
-            append("  •  Hiển thị đè: ").append(if (overlayOk) "BẬT" else "TẮT")
-            append("  •  Nhắc Bố/Mẹ: ").append(if (vw.enabled) "$scopeText (${vw.intervalMinutes}p)" else "TẮT")
-            if (isTabletMode) {
-                append("  •  Chống gỡ: ").append(if (adminOk) "BẬT" else "TẮT")
-            }
-            if (cf.enabled) {
-                append("  •  Lọc nội dung: ").append(if (notifListenerOk) "BẬT" else "Thiếu quyền Media")
-            }
+            append("  •  ").append(TvStrings.t("Trợ năng: ", "Accessibility: ")).append(if (accOk) TvStrings.t("BẬT", "ON") else TvStrings.t("TẮT", "OFF"))
+            append("  •  ").append(TvStrings.t("Hiển thị đè: ", "Overlay: ")).append(if (overlayOk) TvStrings.t("BẬT", "ON") else TvStrings.t("TẮT", "OFF"))
+            append("  •  ").append(TvStrings.t("Tắt thông báo: ", "Dismiss: ")).append(TvStrings.dismissModeLabel(cfg.overlayDismissMode))
+            append("  •  🌐 ").append(TvStrings.langLabel(cfg.language))
             if (cfg.bedtime.enabled) {
-                append("  •  Giờ ngủ: ").append(cfg.bedtime.formatSummary())
+                append("  •  ").append(TvStrings.t("Giờ ngủ: ", "Bedtime: ")).append(cfg.bedtime.formatSummary())
             }
             if (cfg.isStudyModeActive()) {
-                append("  •  📚 GIỜ HỌC: BẬT")
+                append("  •  ").append(TvStrings.t("📚 GIỜ HỌC: BẬT", "📚 STUDY MODE: ON"))
             }
             val fq = PolicyRepository.getFamilyQuotaConfig()
             if (fq.enabled && fq.effectiveLimitMinutes() > 0) {
                 val usedMin = PolicyRepository.getTotalFamilyUsedSecondsToday() / 60
                 val lim = fq.effectiveLimitMinutes() + fq.effectiveBonusMinutes(PolicyRepository.todayDate())
-                append("  •  Tổng nhà: ${usedMin}/${lim}p")
+                append("  •  ").append(TvStrings.t("Tổng nhà: ${usedMin}/${lim}p", "Family: ${usedMin}/${lim}m"))
             }
         }
 
         val pendingOta = OtaUpdateManager.availableRelease
         binding.btnCheckUpdate.text = if (pendingOta != null && pendingOta.versionCode > OtaUpdateManager.getCurrentVersionCode(this)) {
-            "⬆️ Cập nhật ${pendingOta.versionName.ifBlank { "v${pendingOta.versionCode}" }}"
+            TvStrings.t(
+                "⬆️ Cập nhật ${pendingOta.versionName.ifBlank { "v${pendingOta.versionCode}" }}",
+                "⬆️ Update ${pendingOta.versionName.ifBlank { "v${pendingOta.versionCode}" }}"
+            )
         } else {
-            "Kiểm tra cập nhật"
+            TvStrings.t("Kiểm tra cập nhật", "Check updates")
         }
 
         if (isTabletMode) {

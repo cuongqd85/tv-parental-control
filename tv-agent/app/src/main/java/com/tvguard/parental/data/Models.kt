@@ -2,11 +2,13 @@ package com.tvguard.parental.data
 
 import java.util.Calendar
 
-enum class AuthMode(val displayName: String) {
-    COMBINED("Kết hợp cả 2 (D-pad + PIN)"),
-    EITHER("1 trong 2 (D-pad hoặc PIN)"),
-    DPAD_ONLY("Chỉ phím mũi tên D-pad"),
-    PIN_ONLY("Chỉ mã số PIN");
+enum class AuthMode(val displayName: String, val displayNameEn: String = displayName) {
+    COMBINED("Kết hợp cả 2 (D-pad + PIN)", "Both (D-pad + PIN)"),
+    EITHER("1 trong 2 (D-pad hoặc PIN)", "Either (D-pad or PIN)"),
+    DPAD_ONLY("Chỉ phím mũi tên D-pad", "D-pad arrows only"),
+    PIN_ONLY("Chỉ mã số PIN", "PIN code only");
+
+    fun localizedName(): String = com.tvguard.parental.util.TvStrings.t(displayName, displayNameEn)
 
     companion object {
         fun fromName(name: String?): AuthMode =
@@ -14,18 +16,20 @@ enum class AuthMode(val displayName: String) {
     }
 }
 
-enum class LockReason(val label: String) {
-    APP_PASSWORD("Ứng dụng được bảo vệ bằng mật khẩu"),
-    TIME_LIMIT("Đã hết thời gian xem hôm nay"),
-    BEDTIME("Đang trong khung giờ cấm xem"),
-    FORCE_LOCKED("Phụ huynh đã khóa ứng dụng từ xa"),
-    PARENT_SETTINGS("Xác thực phụ huynh để vào TV Guard"),
-    ANTI_TAMPER("Bảo vệ chống tắt Trợ năng / gỡ ứng dụng"),
-    STUDY_MODE("📚 Đang trong Giờ học — chỉ cho phép ứng dụng học tập"),
-    FAMILY_QUOTA("⏱️ Đã hết tổng thời gian xem chung hôm nay (TV + Tablet)"),
-    DEVICE_TIME_LIMIT("⏱️ Đã hết tổng thời gian dùng máy hôm nay"),
-    WARNING_AUTO_LOCK("🔒 Máy đã tự động khóa sau 1 phút cảnh báo của Bố/Mẹ"),
-    CONTENT_BLOCKED("🛡️ Nội dung (Shorts / Video / Game MXH / Kênh) đã bị phụ huynh chặn")
+enum class LockReason(val label: String, val labelEn: String = label) {
+    APP_PASSWORD("Ứng dụng được bảo vệ bằng mật khẩu", "This app is protected by parent PIN"),
+    TIME_LIMIT("Đã hết thời gian xem hôm nay", "Daily screen-time limit reached"),
+    BEDTIME("Đang trong khung giờ cấm xem", "Quiet / bedtime hours active"),
+    FORCE_LOCKED("Phụ huynh đã khóa ứng dụng từ xa", "Locked remotely by parent"),
+    PARENT_SETTINGS("Xác thực phụ huynh để vào TV Guard", "Parent verification required for TV Guard"),
+    ANTI_TAMPER("Bảo vệ chống tắt Trợ năng / gỡ ứng dụng", "Anti-tamper protection active"),
+    STUDY_MODE("📚 Đang trong Giờ học — chỉ cho phép ứng dụng học tập", "📚 Study Mode — learning apps only"),
+    FAMILY_QUOTA("⏱️ Đã hết tổng thời gian xem chung hôm nay (TV + Tablet)", "⏱️ Shared family screen-time limit reached today"),
+    DEVICE_TIME_LIMIT("⏱️ Đã hết tổng thời gian dùng máy hôm nay", "⏱️ Daily device time limit reached"),
+    WARNING_AUTO_LOCK("🔒 Máy đã tự động khóa sau 1 phút cảnh báo của Bố/Mẹ", "🔒 Auto-locked after parent reminder"),
+    CONTENT_BLOCKED("🛡️ Nội dung (Shorts / Video / Game MXH / Kênh) đã bị phụ huynh chặn", "🛡️ Blocked by parent content filter");
+
+    fun localizedLabel(): String = com.tvguard.parental.util.TvStrings.t(label, labelEn)
 }
 
 data class CredentialConfig(
@@ -215,7 +219,9 @@ data class GlobalConfig(
     val localServerEnabled: Boolean = true,
     val localServerPort: Int = 8787,
     val deviceId: String = "",
-    val pairingCode: String = ""
+    val pairingCode: String = "",
+    val overlayDismissMode: String = "PIN_REQUIRED", // "PIN_REQUIRED" | "REMOTE_DIRECT"
+    val language: String = "auto"                    // "auto" | "vi" | "en"
 ) {
     fun isStudyModeActive(nowMs: Long = System.currentTimeMillis()): Boolean {
         if (!studyModeEnabled) return false

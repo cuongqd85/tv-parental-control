@@ -28,6 +28,7 @@ import com.tvguard.parental.databinding.ActivityVideoWarningBinding
 import com.tvguard.parental.service.AppMonitorAccessibilityService
 import com.tvguard.parental.service.MediaContentMonitorService
 import com.tvguard.parental.util.DeviceProfile
+import com.tvguard.parental.util.TvStrings
 
 /**
  * Phase 8: Cinema 2-Column Split Dual-Parent Video Warning Overlay.
@@ -56,6 +57,8 @@ class VideoWarningActivity : AppCompatActivity() {
     private var activeSpeaker = "DAD" // "DAD" or "MOM"
     private var activeTheme = "WARM_DARK"
     private var didPauseMedia = false
+    private var pinPrompt: OverlayPinPromptHelper? = null
+    private var requirePinToDismiss = false
 
     private data class ThemeColors(
         val backdrop: Int,
@@ -340,40 +343,59 @@ class VideoWarningActivity : AppCompatActivity() {
         applyTheme(palette)
 
         val isMom = activeSpeaker == "MOM"
-        val parentWord = if (isMom) "Mẹ" else "Bố"
-        val deviceWord = if (DeviceProfile.isTablet(this)) "máy" else "TV"
+        val parentWord = if (isMom) TvStrings.t("Mẹ", "Mom") else TvStrings.t("Bố", "Dad")
+        val deviceWord = if (DeviceProfile.isTablet(this)) TvStrings.t("máy", "tablet") else "TV"
+        requirePinToDismiss = !isTestPreview && PolicyRepository.getOverlayDismissMode() != "REMOTE_DIRECT"
 
         binding.tvSpeakerBadge.text = when {
-            isInstantNotice && isMom -> "MẸ GỬI LỜI NHẮN KHẨN"
-            isInstantNotice -> "BỐ GỬI LỜI NHẮN KHẨN"
-            isUrgentEscalation && isMom -> "MẸ NHẮC LẦN CUỐI"
-            isUrgentEscalation -> "BỐ NHẮC LẦN CUỐI"
-            isMom -> "MẸ ĐANG NHẮC CON"
-            else -> "BỐ ĐANG NHẮC CON"
+            isInstantNotice && isMom -> TvStrings.t("MẸ GỬI LỜI NHẮN KHẨN", "URGENT MESSAGE FROM MOM")
+            isInstantNotice -> TvStrings.t("BỐ GỬI LỜI NHẮN KHẨN", "URGENT MESSAGE FROM DAD")
+            isUrgentEscalation && isMom -> TvStrings.t("MẸ NHẮC LẦN CUỐI", "MOM'S FINAL REMINDER")
+            isUrgentEscalation -> TvStrings.t("BỐ NHẮC LẦN CUỐI", "DAD'S FINAL REMINDER")
+            isMom -> TvStrings.t("MẸ ĐANG NHẮC CON", "MOM'S REMINDER")
+            else -> TvStrings.t("BỐ ĐANG NHẮC CON", "DAD'S REMINDER")
         }
         binding.tvSpeakerSub.text = when {
-            isTestPreview -> "Chế độ xem thử từ điện thoại"
-            isInstantNotice -> "Lời nhắn trực tiếp từ điện thoại $parentWord"
-            else -> "Âm thanh & video đã được tự động tạm dừng"
+            isTestPreview -> TvStrings.t("Chế độ xem thử từ điện thoại", "Preview from parent phone")
+            isInstantNotice -> TvStrings.t("Lời nhắn trực tiếp từ điện thoại $parentWord", "Direct message from $parentWord's phone")
+            else -> TvStrings.t("Âm thanh & video đã được tự động tạm dừng", "Audio & video automatically paused")
         }
 
         binding.tvWarningPill.text = when {
-            isInstantNotice -> "📣 LỜI NHẮN TRỰC TIẾP TỪ ${parentWord.uppercase()}"
-            isTestPreview -> "XEM THỬ CẢNH BÁO • CHU KỲ MỖI ${cfg.intervalMinutes} PHÚT"
+            isInstantNotice -> TvStrings.t("📣 LỜI NHẮN TRỰC TIẾP TỪ ${parentWord.uppercase()}", "📣 DIRECT MESSAGE FROM ${parentWord.uppercase()}")
+            isTestPreview -> TvStrings.t("XEM THỬ CẢNH BÁO • CHU KỲ MỖI ${cfg.intervalMinutes} PHÚT", "PREVIEW • EVERY ${cfg.intervalMinutes} MIN")
             isUrgentEscalation && remainingSec != null ->
-                "CẢNH BÁO LẦN $warningNumber • CHỈ CÒN ${(remainingSec / 60L).coerceAtLeast(1)} PHÚT"
-            isUrgentEscalation -> "CẢNH BÁO LẦN $warningNumber • ĐÃ DÙNG $watchedMinutes PHÚT"
-            else -> "ĐÃ DÙNG LIÊN TỤC $watchedMinutes PHÚT • ${appName.uppercase()}"
+                TvStrings.t(
+                    "CẢNH BÁO LẦN $warningNumber • CHỈ CÒN ${(remainingSec / 60L).coerceAtLeast(1)} PHÚT",
+                    "REMINDER #$warningNumber • ONLY ${(remainingSec / 60L).coerceAtLeast(1)} MIN LEFT"
+                )
+            isUrgentEscalation -> TvStrings.t(
+                "CẢNH BÁO LẦN $warningNumber • ĐÃ DÙNG $watchedMinutes PHÚT",
+                "REMINDER #$warningNumber • USED $watchedMinutes MIN"
+            )
+            else -> TvStrings.t(
+                "ĐÃ DÙNG LIÊN TỤC $watchedMinutes PHÚT • ${appName.uppercase()}",
+                "WATCHED $watchedMinutes MIN STRAIGHT • ${appName.uppercase()}"
+            )
         }
 
         binding.tvWarningTitle.text = customTitle?.takeIf { it.isNotBlank() }
-            ?: if (isMom) cfg.momTitle else cfg.dadTitle
+            ?: if (TvStrings.isEn()) {
+                if (isMom) "Mom sees you've watched long enough!" else "Time to pause, Dad is reminding you!"
+            } else {
+                if (isMom) cfg.momTitle else cfg.dadTitle
+            }
         binding.tvWarningMessage.text = customMessage?.takeIf { it.isNotBlank() }
-            ?: if (isMom) cfg.momMessage else cfg.dadMessage
+            ?: if (TvStrings.isEn()) {
+                if (isMom) "Time to rest your eyes, drink some water, and finish your homework before Mom checks!"
+                else "You've been watching for a while — take an eye break and finish your homework first!"
+            } else {
+                if (isMom) cfg.momMessage else cfg.dadMessage
+            }
         binding.btnGoStudy.text = if (isUrgentEscalation) {
-            "Con tắt $deviceWord ngay bây giờ"
+            TvStrings.t("Con tắt $deviceWord ngay bây giờ", "Turn off $deviceWord right now")
         } else {
-            "Con tắt $deviceWord đi học bài ngay"
+            TvStrings.t("Con tắt $deviceWord đi học bài ngay", "Turn off $deviceWord & go study")
         }
 
         // Visual daily watch-time progress bar
@@ -382,12 +404,18 @@ class VideoWarningActivity : AppCompatActivity() {
             val totalMin = (usedTodayMin + remMin).coerceAtLeast(1)
             val pct = ((usedTodayMin * 100) / totalMin).coerceIn(5, 100)
             binding.pbWatchProgress.progress = pct
-            binding.tvWarningMeta.text = "Thời gian xem hôm nay: $usedTodayMin / $totalMin phút (Còn lại ${remMin} phút)"
+            binding.tvWarningMeta.text = TvStrings.t(
+                "Thời gian xem hôm nay: $usedTodayMin / $totalMin phút (Còn lại ${remMin} phút)",
+                "Screen time today: $usedTodayMin / $totalMin min (${remMin} min left)"
+            )
         } else {
             val softCap = (cfg.intervalMinutes * 2).coerceAtLeast(30)
             val pct = ((usedTodayMin * 100) / softCap).coerceIn(10, 100)
             binding.pbWatchProgress.progress = pct
-            binding.tvWarningMeta.text = "$appName • Đã xem liên tục ${watchedMinutes}p (Tổng hôm nay: ${usedTodayMin}p)"
+            binding.tvWarningMeta.text = TvStrings.t(
+                "$appName • Đã xem liên tục ${watchedMinutes}p (Tổng hôm nay: ${usedTodayMin}p)",
+                "$appName • Continuous ${watchedMinutes}m (Today total: ${usedTodayMin}m)"
+            )
         }
 
         // Render Dad or Mom 3:4 portrait photo if PHOTO mode, else expressive preset emoji
@@ -413,7 +441,8 @@ class VideoWarningActivity : AppCompatActivity() {
         }
 
         startSubtlePulseAnimation()
-        val cdSec = if (isTestPreview) minOf(cfg.countdownSeconds, 5)
+        val cdSec = if (requirePinToDismiss) 0
+        else if (isTestPreview) minOf(cfg.countdownSeconds, 5)
         else if (isUrgentEscalation) (cfg.countdownSeconds + 2).coerceAtMost(30)
         else cfg.countdownSeconds
         startDismissCountdown(cdSec, parentWord, palette)
@@ -450,34 +479,63 @@ class VideoWarningActivity : AppCompatActivity() {
         }
 
         binding.btnContinueWatch.setOnClickListener {
-            if (!dismissUnlocked) return@setOnClickListener
-            if (!isTestPreview && !actionLogged) {
-                actionLogged = true
-                PolicyRepository.recordVideoWarningAction(
-                    packageName = targetPackage,
-                    appName = appName,
-                    watchedMinutes = watchedMinutes,
-                    choseStudy = false
+            requestRemoteDismiss()
+        }
+    }
+
+    private fun completeDismissAndContinue() {
+        if (!isTestPreview && !actionLogged) {
+            actionLogged = true
+            PolicyRepository.recordVideoWarningAction(
+                packageName = targetPackage,
+                appName = appName,
+                watchedMinutes = watchedMinutes,
+                choseStudy = false
+            )
+        }
+        AppMonitorAccessibilityService.instance?.cancelPendingAutoLock()
+        val shouldResume = didPauseMedia
+        didPauseMedia = false
+        finish()
+        if (shouldResume) {
+            WarningOverlayManager.resumePausedMedia(applicationContext)
+        }
+    }
+
+    private fun requestRemoteDismiss() {
+        if (requirePinToDismiss) {
+            if (pinPrompt?.isShowing != true) {
+                val helper = OverlayPinPromptHelper(
+                    context = this,
+                    host = binding.rootWarningBackdrop,
+                    onVerified = { completeDismissAndContinue() },
+                    onCancelled = {
+                        if (!DeviceProfile.isTablet(this)) binding.btnGoStudy.requestFocus()
+                    }
                 )
+                pinPrompt = helper
+                helper.show()
             }
-            AppMonitorAccessibilityService.instance?.cancelPendingAutoLock()
-            val shouldResume = didPauseMedia
-            didPauseMedia = false
-            finish()
-            if (shouldResume) {
-                WarningOverlayManager.resumePausedMedia(applicationContext)
-            }
+        } else if (dismissUnlocked) {
+            completeDismissAndContinue()
         }
     }
 
     private fun startDismissCountdown(seconds: Int, parentWord: String, palette: ThemeColors) {
         countDownTimer?.cancel()
         val safeSec = seconds.coerceIn(0, 30)
-        if (safeSec == 0) {
+        val unlockBtn = {
             dismissUnlocked = true
             binding.btnContinueWatch.isEnabled = true
             binding.btnContinueWatch.setTextColor(palette.btn2TextUnlocked)
-            binding.btnContinueWatch.text = if (isTestPreview) "Đóng xem thử" else "▶ Tắt lời $parentWord & tiếp tục"
+            binding.btnContinueWatch.text = when {
+                isTestPreview -> TvStrings.t("Đóng xem thử", "Close preview")
+                requirePinToDismiss -> TvStrings.t("🔒 Nhập PIN để tắt & tiếp tục", "🔒 Enter PIN to dismiss")
+                else -> TvStrings.t("▶ Tắt lời $parentWord & tiếp tục", "▶ Dismiss & continue")
+            }
+        }
+        if (safeSec == 0) {
+            unlockBtn()
             return
         }
         dismissUnlocked = false
@@ -487,14 +545,14 @@ class VideoWarningActivity : AppCompatActivity() {
         countDownTimer = object : CountDownTimer(safeSec * 1000L, 1000L) {
             override fun onTick(millisUntilFinished: Long) {
                 val rem = ((millisUntilFinished + 999L) / 1000L).toInt().coerceAtLeast(1)
-                binding.btnContinueWatch.text = "Đọc lời $parentWord (${rem}s)..."
+                binding.btnContinueWatch.text = TvStrings.t(
+                    "Đọc lời $parentWord (${rem}s)...",
+                    "Read $parentWord's note (${rem}s)..."
+                )
             }
 
             override fun onFinish() {
-                dismissUnlocked = true
-                binding.btnContinueWatch.isEnabled = true
-                binding.btnContinueWatch.setTextColor(palette.btn2TextUnlocked)
-                binding.btnContinueWatch.text = if (isTestPreview) "Đóng xem thử" else "▶ Tắt lời $parentWord & tiếp tục"
+                unlockBtn()
             }
         }.start()
     }
@@ -520,22 +578,23 @@ class VideoWarningActivity : AppCompatActivity() {
         }
     }
 
-    override fun onKeyDown(keyCode: Int, event: KeyEvent?): Boolean {
-        if (keyCode == KeyEvent.KEYCODE_BACK) {
-            if (!dismissUnlocked) return true
-            AppMonitorAccessibilityService.instance?.cancelPendingAutoLock()
-            val shouldResume = didPauseMedia
-            didPauseMedia = false
-            finish()
-            if (shouldResume) {
-                WarningOverlayManager.resumePausedMedia(applicationContext)
+    override fun dispatchKeyEvent(event: KeyEvent): Boolean {
+        if (pinPrompt?.isShowing == true) {
+            if (pinPrompt?.handleDispatchKeyEvent(event) == true) return true
+            return super.dispatchKeyEvent(event)
+        }
+        if (event.keyCode == KeyEvent.KEYCODE_BACK || event.keyCode == KeyEvent.KEYCODE_ESCAPE) {
+            if (event.action == KeyEvent.ACTION_DOWN) {
+                requestRemoteDismiss()
             }
             return true
         }
-        return super.onKeyDown(keyCode, event)
+        return super.dispatchKeyEvent(event)
     }
 
     override fun onDestroy() {
+        pinPrompt?.dismiss(cancelled = false)
+        pinPrompt = null
         countDownTimer?.cancel()
         pulseAnimator?.cancel()
         AppMonitorAccessibilityService.instance?.cancelPendingAutoLock()

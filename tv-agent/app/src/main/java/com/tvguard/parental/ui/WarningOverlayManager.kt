@@ -37,6 +37,7 @@ import com.tvguard.parental.databinding.ActivityVideoWarningBinding
 import com.tvguard.parental.service.AppMonitorAccessibilityService
 import com.tvguard.parental.service.MediaContentMonitorService
 import com.tvguard.parental.util.DeviceProfile
+import com.tvguard.parental.util.TvStrings
 
 /**
  * Phase 9: Bulletproof WindowManager Overlay for Parent Warnings (TV & Tablet).
@@ -100,9 +101,29 @@ object WarningOverlayManager {
     private var countDownTimer: CountDownTimer? = null
     private var autoLockTimer: CountDownTimer? = null
     private var pulseAnimator: ObjectAnimator? = null
+    private var pinPrompt: OverlayPinPromptHelper? = null
     private var dismissUnlocked = false
     private var actionLogged = false
     private var didPauseMedia = false
+
+    private const val DEFAULT_DAD_TITLE_VI = "Con dừng xem nhé, Bố nhắc đấy!"
+    private const val DEFAULT_MOM_TITLE_VI = "Mẹ thấy con xem hơi lâu rồi đấy!"
+
+    private fun resolveLocalizedWarningText(raw: String, isMom: Boolean, isTitle: Boolean): String {
+        if (!TvStrings.isEn()) return raw
+        if (isTitle) {
+            if (raw.trim() == DEFAULT_DAD_TITLE_VI) return "Time to pause, Dad is reminding you!"
+            if (raw.trim() == DEFAULT_MOM_TITLE_VI) return "Mom sees you've watched long enough!"
+        } else {
+            if (raw.contains("Xem 15 phút rồi") || raw.contains("đứng dậy nghỉ mắt")) {
+                return "You've been watching for a while — take an eye break and finish your homework, then Dad will reward extra weekend time!"
+            }
+            if (raw.contains("Dán mắt vào màn hình")) {
+                return "Time to rest your eyes, drink some water, and finish your homework before Mom checks!"
+            }
+        }
+        return raw
+    }
 
     fun showBestAvailable(context: Context, req: WarningRequest, onResult: ((LaunchResult) -> Unit)? = null) {
         val appCtx = context.applicationContext
@@ -183,6 +204,8 @@ object WarningOverlayManager {
         autoLockTimer = null
         pulseAnimator?.cancel()
         pulseAnimator = null
+        pinPrompt?.dismiss(cancelled = false)
+        pinPrompt = null
         AppMonitorAccessibilityService.instance?.cancelPendingAutoLock()
         activeRootView?.let { v ->
             runCatching { activeWindowManager?.removeViewImmediate(v) }
@@ -245,41 +268,54 @@ object WarningOverlayManager {
             applyTheme(themedCtx, binding, palette)
 
             val isMom = activeSpeaker == "MOM"
-            val parentWord = if (isMom) "Mẹ" else "Bố"
-            val deviceWord = if (DeviceProfile.isTablet(appCtx)) "máy" else "TV"
+            val parentWord = if (isMom) TvStrings.t("Mẹ", "Mom") else TvStrings.t("Bố", "Dad")
+            val deviceWord = if (DeviceProfile.isTablet(appCtx)) TvStrings.t("máy", "tablet") else "TV"
+            val requirePinToDismiss = !req.isTestPreview && PolicyRepository.getOverlayDismissMode() != "REMOTE_DIRECT"
 
             binding.tvSpeakerBadge.text = when {
-                req.isInstantNotice && isMom -> "MẸ GỬI LỜI NHẮN KHẨN"
-                req.isInstantNotice -> "BỐ GỬI LỜI NHẮN KHẨN"
-                isUrgent && isMom -> "MẸ NHẮC LẦN CUỐI"
-                isUrgent -> "BỐ NHẮC LẦN CUỐI"
-                isMom -> "MẸ ĐANG NHẮC CON"
-                else -> "BỐ ĐANG NHẮC CON"
+                req.isInstantNotice && isMom -> TvStrings.t("MẸ GỬI LỜI NHẮN KHẨN", "URGENT MESSAGE FROM MOM")
+                req.isInstantNotice -> TvStrings.t("BỐ GỬI LỜI NHẮN KHẨN", "URGENT MESSAGE FROM DAD")
+                isUrgent && isMom -> TvStrings.t("MẸ NHẮC LẦN CUỐI", "MOM'S FINAL REMINDER")
+                isUrgent -> TvStrings.t("BỐ NHẮC LẦN CUỐI", "DAD'S FINAL REMINDER")
+                isMom -> TvStrings.t("MẸ ĐANG NHẮC CON", "MOM'S REMINDER")
+                else -> TvStrings.t("BỐ ĐANG NHẮC CON", "DAD'S REMINDER")
             }
             binding.tvSpeakerSub.text = when {
-                req.isTestPreview -> "Xem thử từ điện thoại phụ huynh"
-                req.isInstantNotice -> "Lời nhắn trực tiếp từ điện thoại $parentWord"
-                else -> "Âm thanh & video đã được tự động tạm dừng"
+                req.isTestPreview -> TvStrings.t("Xem thử từ điện thoại phụ huynh", "Preview from parent phone")
+                req.isInstantNotice -> TvStrings.t("Lời nhắn trực tiếp từ điện thoại $parentWord", "Direct message from $parentWord's phone")
+                else -> TvStrings.t("Âm thanh & video đã được tự động tạm dừng", "Audio & video automatically paused")
             }
 
-            val scopeLabel = req.appName.ifBlank { if (DeviceProfile.isTablet(appCtx)) "TOÀN BỘ TABLET" else "TOÀN BỘ TV" }
+            val scopeLabel = req.appName.ifBlank {
+                if (DeviceProfile.isTablet(appCtx)) TvStrings.t("TOÀN BỘ TABLET", "WHOLE TABLET")
+                else TvStrings.t("TOÀN BỘ TV", "WHOLE TV")
+            }
             binding.tvWarningPill.text = when {
-                req.isInstantNotice -> "📣 LỜI NHẮN TRỰC TIẾP TỪ ${parentWord.uppercase()}"
-                req.isTestPreview -> "XEM THỬ CẢNH BÁO • MỖI ${cfg.intervalMinutes} PHÚT"
+                req.isInstantNotice -> TvStrings.t("📣 LỜI NHẮN TRỰC TIẾP TỪ ${parentWord.uppercase()}", "📣 DIRECT MESSAGE FROM ${parentWord.uppercase()}")
+                req.isTestPreview -> TvStrings.t("XEM THỬ CẢNH BÁO • MỖI ${cfg.intervalMinutes} PHÚT", "REMINDER PREVIEW • EVERY ${cfg.intervalMinutes} MIN")
                 isUrgent && remainingSec != null ->
-                    "CẢNH BÁO LẦN ${req.warningNumber} • CHỈ CÒN ${(remainingSec / 60L).coerceAtLeast(1)} PHÚT"
-                isUrgent -> "CẢNH BÁO LẦN ${req.warningNumber} • ĐÃ DÙNG ${req.watchedMinutes} PHÚT"
-                else -> "ĐÃ DÙNG LIÊN TỤC ${req.watchedMinutes} PHÚT • ${scopeLabel.uppercase()}"
+                    TvStrings.t(
+                        "CẢNH BÁO LẦN ${req.warningNumber} • CHỈ CÒN ${(remainingSec / 60L).coerceAtLeast(1)} PHÚT",
+                        "REMINDER #${req.warningNumber} • ONLY ${(remainingSec / 60L).coerceAtLeast(1)} MIN LEFT"
+                    )
+                isUrgent -> TvStrings.t(
+                    "CẢNH BÁO LẦN ${req.warningNumber} • ĐÃ DÙNG ${req.watchedMinutes} PHÚT",
+                    "REMINDER #${req.warningNumber} • USED ${req.watchedMinutes} MIN"
+                )
+                else -> TvStrings.t(
+                    "ĐÃ DÙNG LIÊN TỤC ${req.watchedMinutes} PHÚT • ${scopeLabel.uppercase()}",
+                    "WATCHED ${req.watchedMinutes} MIN STRAIGHT • ${scopeLabel.uppercase()}"
+                )
             }
 
             binding.tvWarningTitle.text = req.customTitle?.takeIf { it.isNotBlank() }
-                ?: if (isMom) cfg.momTitle else cfg.dadTitle
+                ?: resolveLocalizedWarningText(if (isMom) cfg.momTitle else cfg.dadTitle, isMom, isTitle = true)
             binding.tvWarningMessage.text = req.customMessage?.takeIf { it.isNotBlank() }
-                ?: if (isMom) cfg.momMessage else cfg.dadMessage
+                ?: resolveLocalizedWarningText(if (isMom) cfg.momMessage else cfg.dadMessage, isMom, isTitle = false)
             binding.btnGoStudy.text = if (isUrgent) {
-                "Con tắt $deviceWord ngay bây giờ"
+                TvStrings.t("Con tắt $deviceWord ngay bây giờ", "Turn off $deviceWord right now")
             } else {
-                "Con tắt $deviceWord đi học bài ngay"
+                TvStrings.t("Con tắt $deviceWord đi học bài ngay", "Turn off $deviceWord & go study")
             }
 
             if (remainingSec != null) {
@@ -287,12 +323,18 @@ object WarningOverlayManager {
                 val totalMin = (usedTodayMin + remMin).coerceAtLeast(1)
                 val pct = ((usedTodayMin * 100) / totalMin).coerceIn(5, 100)
                 binding.pbWatchProgress.progress = pct
-                binding.tvWarningMeta.text = "Thời gian xem hôm nay: $usedTodayMin / $totalMin phút (Còn lại ${remMin} phút)"
+                binding.tvWarningMeta.text = TvStrings.t(
+                    "Thời gian xem hôm nay: $usedTodayMin / $totalMin phút (Còn lại ${remMin} phút)",
+                    "Screen time today: $usedTodayMin / $totalMin min (${remMin} min left)"
+                )
             } else {
                 val softCap = (cfg.intervalMinutes * 2).coerceAtLeast(30)
                 val pct = ((usedTodayMin * 100) / softCap).coerceIn(10, 100)
                 binding.pbWatchProgress.progress = pct
-                binding.tvWarningMeta.text = "$scopeLabel • Đã dùng liên tục ${req.watchedMinutes}p (Tổng hôm nay: ${usedTodayMin}p)"
+                binding.tvWarningMeta.text = TvStrings.t(
+                    "$scopeLabel • Đã dùng liên tục ${req.watchedMinutes}p (Tổng hôm nay: ${usedTodayMin}p)",
+                    "$scopeLabel • Continuous ${req.watchedMinutes}m (Today total: ${usedTodayMin}m)"
+                )
             }
 
             val bmp = if (!cfg.avatarMode.equals("PRESET", ignoreCase = true)) {
@@ -337,8 +379,9 @@ object WarningOverlayManager {
                 }
             }
 
-            binding.btnContinueWatch.setOnClickListener {
-                if (!dismissUnlocked) return@setOnClickListener
+            // Host FrameLayout intercepts ALL remote keys (BACK / ESCAPE / PIN keypad) even when child buttons are focused!
+            lateinit var overlayHost: FrameLayout
+            val finishDismissAndContinue = {
                 if (!req.isTestPreview && !actionLogged) {
                     actionLogged = true
                     PolicyRepository.recordVideoWarningAction(
@@ -348,19 +391,51 @@ object WarningOverlayManager {
                         choseStudy = false
                     )
                 }
-                // Dismiss parent overlay ONLY — keep the running app alive and resume paused media!
                 dismissOnMain(resumeMedia = true)
             }
-
-            // Intercept Back key during mandatory countdown; once unlocked, Back closes & continues app
-            binding.root.isFocusableInTouchMode = true
-            binding.root.setOnKeyListener { _, keyCode, event ->
-                if (keyCode == KeyEvent.KEYCODE_BACK && event.action == KeyEvent.ACTION_DOWN) {
-                    if (!dismissUnlocked) return@setOnKeyListener true
-                    dismissOnMain(resumeMedia = true)
-                    return@setOnKeyListener true
+            val requestRemoteDismiss = {
+                if (requirePinToDismiss) {
+                    if (pinPrompt?.isShowing != true) {
+                        val helper = OverlayPinPromptHelper(
+                            context = themedCtx,
+                            host = overlayHost,
+                            onVerified = { finishDismissAndContinue() },
+                            onCancelled = {
+                                if (!DeviceProfile.isTablet(appCtx)) {
+                                    binding.btnGoStudy.requestFocus()
+                                }
+                            }
+                        )
+                        pinPrompt = helper
+                        helper.show()
+                    }
+                } else if (dismissUnlocked) {
+                    finishDismissAndContinue()
                 }
-                false
+            }
+
+            overlayHost = object : FrameLayout(themedCtx) {
+                override fun dispatchKeyEvent(event: KeyEvent): Boolean {
+                    if (pinPrompt?.isShowing == true) {
+                        if (pinPrompt?.handleDispatchKeyEvent(event) == true) return true
+                        return super.dispatchKeyEvent(event)
+                    }
+                    if (event.keyCode == KeyEvent.KEYCODE_BACK || event.keyCode == KeyEvent.KEYCODE_ESCAPE) {
+                        if (event.action == KeyEvent.ACTION_DOWN) {
+                            requestRemoteDismiss()
+                        }
+                        return true
+                    }
+                    return super.dispatchKeyEvent(event)
+                }
+            }
+            overlayHost.addView(
+                binding.root,
+                FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT)
+            )
+
+            binding.btnContinueWatch.setOnClickListener {
+                requestRemoteDismiss()
             }
 
             val windowType = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
@@ -383,9 +458,9 @@ object WarningOverlayManager {
                 dimAmount = 0.72f
             }
 
-            wm.addView(binding.root, lp)
+            wm.addView(overlayHost, lp)
             activeWindowManager = wm
-            activeRootView = binding.root
+            activeRootView = overlayHost
             isOverlayShowing = true
             PolicyRepository.setWarningOverlayVisible(true)
 
@@ -395,14 +470,15 @@ object WarningOverlayManager {
 
             startSubtlePulse(binding)
             val cdSec = when {
+                requirePinToDismiss -> 0 // Parent with PIN can dismiss right away via Remote!
                 req.isTestPreview -> minOf(cfg.countdownSeconds, 3)
                 req.isInstantNotice -> minOf(cfg.countdownSeconds, 5)
                 isUrgent -> (cfg.countdownSeconds + 2).coerceAtMost(30)
                 else -> cfg.countdownSeconds
             }.coerceIn(0, 30)
-            startCountdown(binding, cdSec, autoLockSec, parentWord, req.isTestPreview, req.isInstantNotice, palette)
+            startCountdown(binding, cdSec, autoLockSec, parentWord, req.isTestPreview, requirePinToDismiss, palette)
 
-            binding.root.post {
+            overlayHost.post {
                 if (!DeviceProfile.isTablet(appCtx)) {
                     binding.btnGoStudy.requestFocus()
                 }
@@ -643,7 +719,7 @@ object WarningOverlayManager {
         autoLockSec: Int,
         parentWord: String,
         isTestPreview: Boolean,
-        isInstantNotice: Boolean,
+        requirePinToDismiss: Boolean,
         palette: ThemeColors
     ) {
         countDownTimer?.cancel()
@@ -655,8 +731,9 @@ object WarningOverlayManager {
             binding.btnContinueWatch.isEnabled = true
             binding.btnContinueWatch.setTextColor(palette.btn2TextUnlocked)
             binding.btnContinueWatch.text = when {
-                isTestPreview -> "Đóng xem thử"
-                else -> "▶ Tắt lời $parentWord & tiếp tục"
+                isTestPreview -> TvStrings.t("Đóng xem thử", "Close preview")
+                requirePinToDismiss -> TvStrings.t("🔒 Nhập PIN để tắt & tiếp tục", "🔒 Enter PIN to dismiss")
+                else -> TvStrings.t("▶ Tắt lời $parentWord & tiếp tục", "▶ Dismiss & continue")
             }
         }
 
@@ -670,7 +747,10 @@ object WarningOverlayManager {
             countDownTimer = object : CountDownTimer(safeSec * 1000L, 1000L) {
                 override fun onTick(millisUntilFinished: Long) {
                     val rem = ((millisUntilFinished + 999L) / 1000L).toInt().coerceAtLeast(1)
-                    binding.btnContinueWatch.text = "Đọc lời $parentWord (${rem}s)..."
+                    binding.btnContinueWatch.text = TvStrings.t(
+                        "Đọc lời $parentWord (${rem}s)...",
+                        "Read $parentWord's note (${rem}s)..."
+                    )
                 }
 
                 override fun onFinish() {
@@ -684,7 +764,10 @@ object WarningOverlayManager {
             autoLockTimer = object : CountDownTimer(autoLockSec * 1000L, 1000L) {
                 override fun onTick(millisUntilFinished: Long) {
                     val rem = ((millisUntilFinished + 999L) / 1000L).toInt().coerceAtLeast(1)
-                    binding.tvSpeakerSub.text = "⏳ Tự khóa máy sau ${rem}s nếu chưa đóng"
+                    binding.tvSpeakerSub.text = TvStrings.t(
+                        "⏳ Tự khóa máy sau ${rem}s nếu chưa đóng",
+                        "⏳ Auto-locking in ${rem}s unless dismissed"
+                    )
                 }
 
                 override fun onFinish() {

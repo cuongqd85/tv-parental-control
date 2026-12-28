@@ -17,8 +17,8 @@
 
 ## 2. Trạng thái Phiên bản Hiện tại
 
-- **Web 4G PWA (`parent-web`):** `v9.9.0` (`tvguard-pwa-v23`, AI đa nhà cung cấp Groq/Gemini/OpenRouter tự dò model sống + kho Key dùng chung + cảnh báo hết quota & hướng dẫn tự thêm, đọc ảnh Zalo + tự dọn bài theo ngày đi học T2–T5/T6–CN + ngăn Bài cũ 7 ngày)
-- **Android TV & Tablet Agent (`tv-agent`):** `v9.9.0-smart-guard` (`versionCode = 20`, hiển thị TV tương phản cao, hiện đầy đủ bài cô giao có tự động cuộn mượt, tự lọc hết hạn theo ngày thực tế, Lịch học thêm & Đồng phục)
+- **Web 4G PWA (`parent-web`):** `v10.0.0` (`tvguard-pwa-v25`, hỗ trợ song ngữ Việt–Anh `VI/EN`, cấu hình tắt thông báo bằng Remote TV `PIN / Trực tiếp`, AI đa nhà cung cấp Groq/Gemini/OpenRouter, đọc ảnh Zalo + tự dọn bài theo ngày đi học)
+- **Android TV & Tablet Agent (`tv-agent`):** `v10.0.0-smart-guard` (`versionCode = 21`, tắt thông báo/bảng học tập bằng Remote TV qua mã PIN phụ huynh hoặc cài trực tiếp trên TV, hỗ trợ song ngữ Việt–Anh `TvStrings` + `values-en`)
 - **GitHub Public & Landing Page:** `https://github.com/cuongqd85/tv-parental-control` • `https://cuongqd85.github.io/tv-parental-control/`
 - **Firebase Project:** `tv-control-e1d8e` — Hosting: `https://tv-control-e1d8e.web.app` — RTDB Singapore (`asia-southeast1`, gói Spark 0đ)
 

@@ -1,5 +1,6 @@
 import React, { useMemo, useState } from 'react';
 import { classifyApp, fmtDuration, fmtShortDuration, minToTime, timeToMin } from '../utils/helpers';
+import { useI18n } from '../i18n';
 
 const QUICK_SLOT_PRESETS = [
   { label: '🍚 Ăn cơm', start: '18:00', end: '19:00' },
@@ -69,6 +70,7 @@ export default function ControlTab({
   onGoTab,
   notify
 }) {
+  const { t } = useI18n();
   const [editScheduleOpen, setEditScheduleOpen] = useState(false);
   const [newSlotLabel, setNewSlotLabel] = useState('Học bài tối');
   const [newSlotStart, setNewSlotStart] = useState('19:00');
@@ -133,11 +135,11 @@ export default function ControlTab({
   };
 
   const scheduleSummary = () => {
-    if (!bedEnabled) return 'Đang tắt — bật để tự khóa theo khung giờ';
+    if (!bedEnabled) return t('Đang tắt — bật để tự khóa theo khung giờ', 'Off — toggle to auto-lock by schedule');
     const base = bedMode === 'CUSTOM_DAYS'
-      ? '🗓️ Lịch riêng từng ngày (T2–CN)'
+      ? t('🗓️ Lịch riêng từng ngày (T2–CN)', '🗓️ Custom per-day schedule (Mon–Sun)')
       : bedMode === 'WEEKEND' || bedWeekendEnabled
-        ? `🌙 T2–6: ${bedStart}→${bedEnd} • T7–CN: ${bedWeekendStart}→${bedWeekendEnd}`
+        ? t(`🌙 T2–6: ${bedStart}→${bedEnd} • T7–CN: ${bedWeekendStart}→${bedWeekendEnd}`, `🌙 Mon–Fri: ${bedStart}→${bedEnd} • Sat–Sun: ${bedWeekendStart}→${bedWeekendEnd}`)
         : `🌙 ${bedStart}→${bedEnd}`;
     const extra = bedExtraSlots.length > 0
       ? ' • ' + bedExtraSlots.map((s) => `${minToTime(s.startMinutes)}→${minToTime(s.endMinutes)}`).join(' • ')
@@ -216,27 +218,27 @@ export default function ControlTab({
       <div className="card compact-card">
         <div className="status-split" style={{ marginBottom: 10 }}>
           <div className="status-col">
-            <div className="stat-label">Đang mở ({selectedIcon} {selectedTypeLabel})</div>
+            <div className="stat-label">{t('Đang mở', 'Now Open')} ({selectedIcon} {selectedTypeLabel})</div>
             <div className="stat-val cyan" style={{ fontSize: 15 }}>
               {presence.online
-                ? (tvState?.currentForegroundName || tvState?.currentForegroundPackage || 'Màn hình chính')
-                : 'Đang tắt / Offline'}
+                ? (tvState?.currentForegroundName || tvState?.currentForegroundPackage || t('Màn hình chính', 'Home Screen'))
+                : t('Đang tắt / Offline', 'Off / Offline')}
             </div>
           </div>
           <div className="status-col right">
-            <div className="stat-label">Đã dùng hôm nay</div>
+            <div className="stat-label">{t('Đã dùng hôm nay', 'Used Today')}</div>
             <div className="stat-val" style={{ fontSize: 15 }}>{fmtDuration(devUsedSec)}</div>
           </div>
         </div>
 
         <div className="quick-tiles-3">
           {isLockedNow ? (
-            <button className="qtile ok" onClick={() => { onSendCommand({ type: 'UNLOCK_NOW', minutes: 15 }); notify('🔓 Đang mở khóa +15p...'); }}>
-              <span className="qtile-ic">🔓</span><b>Mở khóa</b><small>+15 phút</small>
+            <button className="qtile ok" onClick={() => { onSendCommand({ type: 'UNLOCK_NOW', minutes: 15 }); notify(t('🔓 Đang mở khóa +15p...', '🔓 Unlocking +15m...')); }}>
+              <span className="qtile-ic">🔓</span><b>{t('Mở khóa', 'Unlock')}</b><small>{t('+15 phút', '+15 min')}</small>
             </button>
           ) : (
-            <button className="qtile danger" onClick={() => { onSendCommand({ type: 'LOCK_NOW' }); notify(`⛔ Đang khóa ${selectedTypeLabel}...`); }}>
-              <span className="qtile-ic">⛔</span><b>Khóa ngay</b><small>Toàn màn hình</small>
+            <button className="qtile danger" onClick={() => { onSendCommand({ type: 'LOCK_NOW' }); notify(t(`⛔ Đang khóa ${selectedTypeLabel}...`, `⛔ Locking ${selectedTypeLabel}...`)); }}>
+              <span className="qtile-ic">⛔</span><b>{t('Khóa ngay', 'Lock Now')}</b><small>{t('Toàn màn hình', 'Full screen')}</small>
             </button>
           )}
 
@@ -245,12 +247,12 @@ export default function ControlTab({
             onClick={() => {
               const next = !isStudyActive;
               onSendCommand({ type: 'STUDY_MODE', enabled: next, durationMinutes: next ? 60 : 0 });
-              notify(next ? '📚 Đã bật Giờ học (60p)!' : '✅ Đã tắt Giờ học!');
+              notify(next ? t('📚 Đã bật Giờ học (60p)!', '📚 Study Mode ON (60m)!') : t('✅ Đã tắt Giờ học!', '✅ Study Mode OFF!'));
             }}
           >
             <span className="qtile-ic">{isStudyActive ? '✅' : '📚'}</span>
-            <b>{isStudyActive ? 'Tắt Giờ học' : 'Giờ học'}</b>
-            <small>{isStudyActive ? (studyRemainMin > 0 ? `Còn ${studyRemainMin}p` : 'Đang bật') : '60p chỉ học'}</small>
+            <b>{isStudyActive ? t('Tắt Giờ học', 'End Study') : t('Giờ học', 'Study Mode')}</b>
+            <small>{isStudyActive ? (studyRemainMin > 0 ? t(`Còn ${studyRemainMin}p`, `${studyRemainMin}m left`) : t('Đang bật', 'Active')) : t('60p chỉ học', '60m study only')}</small>
           </button>
 
           <button
@@ -258,12 +260,12 @@ export default function ControlTab({
             onClick={() => {
               const nextLock = !isEntertainmentLocked;
               onSendCommand({ type: 'MEDIA_LOCK', lock: nextLock });
-              notify(nextLock ? '🌙 Đã khóa app giải trí!' : '✅ Đã mở app giải trí!');
+              notify(nextLock ? t('🌙 Đã khóa app giải trí!', '🌙 Entertainment apps locked!') : t('✅ Đã mở app giải trí!', '✅ Entertainment apps unlocked!'));
             }}
           >
             <span className="qtile-ic">{isEntertainmentLocked ? '✅' : '🌙'}</span>
-            <b>{isEntertainmentLocked ? 'Mở giải trí' : 'Khóa giải trí'}</b>
-            <small>{isEntertainmentLocked ? 'Bỏ chặn hết' : 'YouTube, Game'}</small>
+            <b>{isEntertainmentLocked ? t('Mở giải trí', 'Allow Fun') : t('Khóa giải trí', 'Lock Fun')}</b>
+            <small>{isEntertainmentLocked ? t('Bỏ chặn hết', 'Unblock all') : 'YouTube, Games'}</small>
           </button>
         </div>
 
@@ -316,16 +318,16 @@ export default function ControlTab({
             <div className="etivi-ic ic-green">📚</div>
             <div className="etivi-row-main">
               <div className="etivi-row-title">
-                Nhắc lịch học trên {selectedTypeLabel}
-                <span className="badge green">{(studyBoard.children || []).length} bé</span>
+                {t(`Nhắc lịch học trên ${selectedTypeLabel}`, `Study Board on ${selectedTypeLabel}`)}
+                <span className="badge green">{(studyBoard.children || []).length} {t('bé', 'kids')}</span>
               </div>
               <div className="etivi-row-sub">
                 {studyBoard.tvDisplay?.layoutMode === 'all_grid'
-                  ? `Hiện tất cả ${(studyBoard.children || []).length} bé cùng lúc`
-                  : `Xoay vòng từng bé`}
+                  ? t(`Hiện tất cả ${(studyBoard.children || []).length} bé cùng lúc`, `Showing all ${(studyBoard.children || []).length} kids at once`)
+                  : t('Xoay vòng từng bé', 'Rotating per child')}
                 {studyBoard.tvDisplay?.intervalMinutes > 0
-                  ? ` • Nhắc mỗi ${studyBoard.tvDisplay.intervalMinutes}p xem`
-                  : ' • Chiếu theo yêu cầu'}
+                  ? t(` • Nhắc mỗi ${studyBoard.tvDisplay.intervalMinutes}p xem`, ` • Every ${studyBoard.tvDisplay.intervalMinutes}m`)
+                  : t(' • Chiếu theo yêu cầu', ' • On demand')}
               </div>
             </div>
             <button
@@ -337,10 +339,10 @@ export default function ControlTab({
                   type: 'SHOW_STUDY_BOARD',
                   layoutMode: studyBoard.tvDisplay?.layoutMode || 'all_grid'
                 });
-                notify(`📺 Đã chiếu bảng lịch học lên ${selectedTypeLabel}!`);
+                notify(t(`📺 Đã chiếu bảng lịch học lên ${selectedTypeLabel}!`, `📺 Study Board sent to ${selectedTypeLabel}!`));
               }}
             >
-              📺 Chiếu
+              📺 {t('Chiếu', 'Show')}
             </button>
           </div>
         </div>
@@ -350,15 +352,15 @@ export default function ControlTab({
       <div className="card compact-card">
         <div className="row" style={{ justifyContent: 'space-between', marginBottom: 8 }}>
           <div>
-            <b style={{ fontSize: 14.5 }}>⏱️ Cho xem không chặn / Giới hạn ngày ({selectedTypeLabel})</b>
+            <b style={{ fontSize: 14.5 }}>⏱️ {t(`Cho xem không chặn / Giới hạn ngày (${selectedTypeLabel})`, `Daily Screen Time Limit (${selectedTypeLabel})`)}</b>
             <div style={{ fontSize: 11.5, color: 'var(--muted)' }}>
               {devTotalAllowedMin > 0
-                ? <>Đã dùng <b style={{ color: 'var(--text)' }}>{fmtDuration(devUsedSec)}</b> / {devTotalAllowedMin}p ({devPct}%)</>
-                : 'Đang mở Tự do (không giới hạn thời gian cả máy)'}
+                ? <>{t('Đã dùng', 'Used')} <b style={{ color: 'var(--text)' }}>{fmtDuration(devUsedSec)}</b> / {devTotalAllowedMin}{t('p', 'm')} ({devPct}%)</>
+                : t('Đang mở Tự do (không giới hạn thời gian cả máy)', 'Unlimited (no daily whole-device cap)')}
             </div>
           </div>
           {devTotalAllowedMin > 0 && (
-            <button className="sm ok" style={{ padding: '5px 9px' }} onClick={() => onGrantDeviceBonus(15)}>+15p</button>
+            <button className="sm ok" style={{ padding: '5px 9px' }} onClick={() => onGrantDeviceBonus(15)}>+15{t('p', 'm')}</button>
           )}
         </div>
 
@@ -423,14 +425,14 @@ export default function ControlTab({
       <div className="card compact-card" style={{ borderColor: bedEnabled ? 'rgba(99,102,241,.5)' : 'var(--border)' }}>
         <div className="row" style={{ justifyContent: 'space-between', marginBottom: 6 }}>
           <div style={{ flex: 1, minWidth: 160 }}>
-            <b style={{ fontSize: 14.5 }}>🌙 Khung giờ cấm xem</b>
+            <b style={{ fontSize: 14.5 }}>🌙 {t('Khung giờ cấm xem', 'Quiet Hours / Bedtime Schedule')}</b>
             <div style={{ fontSize: 12, color: bedEnabled ? '#c4b5fd' : 'var(--muted)', marginTop: 2 }}>
               {scheduleSummary()}
             </div>
           </div>
           <div className="row" style={{ gap: 8 }}>
             <button className="sm ghost" style={{ padding: '5px 9px' }} onClick={() => setEditScheduleOpen(!editScheduleOpen)}>
-              {editScheduleOpen ? '▴ Đóng' : '✏️ Chọn giờ'}
+              {editScheduleOpen ? t('▴ Đóng', '▴ Close') : t('✏️ Chọn giờ', '✏️ Edit')}
             </button>
             <label className="switch sm">
               <input type="checkbox" checked={bedEnabled} onChange={(e) => onToggleBedtimeEnabled(e.target.checked)} />

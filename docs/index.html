@@ -3,8 +3,8 @@
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
-  <title>TV Guard v9.7.0 — Quản Lý Android TV &amp; Tablet Cho Gia Đình (Miễn Phí 100%)</title>
-  <meta name="description" content="Ứng dụng miễn phí, không quảng cáo giúp phụ huynh quản lý Android TV & Tablet: Zalo/Facebook chỉ nhắn gọi, lịch từng ngày T2-CN, lọc YouTube Shorts, chọn 4 chế độ cài đặt." />
+  <title>TV Guard v10.0.0 — Smart Android TV &amp; Tablet Parental Control &amp; Study Board (100% Free)</title>
+  <meta name="description" content="Free, ad-free Android TV & Tablet parental control + AI Multi-Child Study Board: AI photo timetable scanner, teacher notes on TV, remote PIN dismiss, YouTube Shorts filter, Zalo/FB safe mode. Vietnamese & English." />
   <style>
     :root {
       --bg: #090e1a;
@@ -29,6 +29,16 @@
     }
     a { color: inherit; }
     .wrap { max-width: 1020px; margin: 0 auto; padding: 18px 16px 64px; }
+    .top-lang-bar {
+      display: flex; justify-content: flex-end; gap: 6px; margin-bottom: 10px;
+    }
+    .lang-pill {
+      padding: 6px 12px; border-radius: 999px; font-size: 12.5px; font-weight: 700;
+      background: var(--card); color: var(--muted); border: 1px solid var(--border); cursor: pointer;
+    }
+    .lang-pill.active {
+      background: linear-gradient(135deg, #4f46e5, #0284c7); color: #fff; border-color: #38bdf8;
+    }
     .hero {
       text-align: center;
       padding: 28px 18px;
@@ -44,7 +54,7 @@
       margin-bottom: 10px;
     }
     .hero h1 { margin: 0 0 10px; font-size: clamp(24px, 4.5vw, 38px); line-height: 1.2; }
-    .hero p { max-width: 700px; margin: 0 auto 18px; color: var(--muted); font-size: 15px; }
+    .hero p { max-width: 740px; margin: 0 auto 18px; color: var(--muted); font-size: 15px; }
     .cta-row { display: flex; gap: 10px; justify-content: center; flex-wrap: wrap; }
     .btn {
       display: inline-flex; align-items: center; justify-content: center; gap: 7px;
@@ -76,10 +86,13 @@
     .feat-card {
       background: var(--card); border: 1px solid var(--border); border-radius: 13px; padding: 13px;
     }
+    .feat-card.highlight {
+      border-color: rgba(56,189,248,.55);
+      background: linear-gradient(155deg, rgba(23,34,59,.96), rgba(14,116,144,.22));
+    }
     .feat-card b { display: block; font-size: 14.5px; margin-bottom: 4px; }
     .feat-card span { font-size: 12.5px; color: var(--muted); }
 
-    /* Interactive 4-Mode Selector */
     .mode-tabs {
       display: grid; grid-template-columns: repeat(4, 1fr); gap: 8px; margin-bottom: 14px;
     }
@@ -129,172 +142,224 @@
 </head>
 <body>
   <div class="wrap">
-    <!-- Hero -->
+    <div class="top-lang-bar">
+      <button type="button" class="lang-pill active" id="btnLangVi">🇻🇳 Tiếng Việt</button>
+      <button type="button" class="lang-pill" id="btnLangEn">🇬🇧 English</button>
+    </div>
+
     <header class="hero">
-      <div class="pill">🛡️ TV Guard v9.7.0 • Miễn phí 100% • Không quảng cáo</div>
-      <h1>Quản Lý Android TV &amp; Tablet Nhẹ Nhàng Cho Gia Đình</h1>
-      <p>
-        Đồng bộ TV (TCL, Sony, Xiaomi, Google TV) và Máy tính bảng trên 1 điện thoại:
-        <b>Zalo/Facebook chỉ Nhắn &amp; Gọi</b>, lịch cấm từng ngày <b>T2–CN</b>, lọc <b>YouTube Shorts</b>,
-        và <b>tự chọn 1 trong 4 hình thức cài đặt 0đ</b>.
-      </p>
+      <div class="pill" data-vi="🛡️ TV Guard v10.0.0 • Miễn phí 100% • Không quảng cáo • Song ngữ Việt–Anh" data-en="🛡️ TV Guard v10.0.0 • 100% Free • Ad-Free • Bilingual VI / EN"></div>
+      <h1 data-vi="Quản Lý Con Cái, Thời Khóa Biểu AI &amp; Lời Dặn Thầy Cô Trên Android TV" data-en="Smart Kids Screen-Time, AI Timetable &amp; Teacher Notes on Android TV"></h1>
+      <p data-vi="Đồng bộ Android TV (TCL, Sony, Xiaomi, Google TV) &amp; Tablet trên 1 điện thoại: <b>chụp ảnh TKB tự động lên lịch nhiều bé</b>, <b>chiếu lời dặn thầy cô từ Zalo lên TV</b>, <b>tắt thông báo trên Remote TV bằng PIN hoặc cài trực tiếp</b>, lọc YouTube Shorts &amp; Zalo/FB an toàn." data-en="Manage Android TV (TCL, Sony, Xiaomi, Google TV) &amp; Kids Tablets from one phone: <b>AI photo timetable scanner for multiple kids</b>, <b>teacher homework board on TV</b>, <b>remote PIN or direct dismiss on TV</b>, YouTube Shorts filter &amp; Safe Social mode."></p>
       <div class="cta-row">
-        <a class="btn primary" href="https://github.com/cuongqd85/tv-parental-control/releases/latest/download/TVGuard-v9.7.0-community-release.apk">📱 Tải File APK Sạch (v9.7.0)</a>
-        <a class="btn cyan" href="https://github.com/cuongqd85/tv-parental-control/releases/latest/download/TVGuard-AllInOne-Setup-v9.7.0.zip">📦 Bộ Cài 1-Click Windows (ZIP)</a>
-        <a class="btn amber" href="https://cuongqd85.github.io/support-hub?ref=control-children&theme=dark" target="_blank" rel="noopener">☕ Mời Cà Phê</a>
-        <a class="btn ghost" href="#chon-che-do">🧭 Chọn Chế Độ Cài</a>
+        <a class="btn primary" href="https://github.com/cuongqd85/tv-parental-control/releases/latest" data-vi="📱 Tải APK &amp; Bản Mới Nhất (v10.0.0)" data-en="📱 Download Latest APK (v10.0.0)"></a>
+        <a class="btn cyan" href="https://tv-control-e1d8e.web.app/" target="_blank" rel="noopener" data-vi="🌐 Mở Web Điều Khiển 4G" data-en="🌐 Open 4G Parent Web"></a>
+        <a class="btn amber" href="https://cuongqd85.github.io/support-hub?ref=control-children&theme=dark" target="_blank" rel="noopener" data-vi="☕ Mời Cà Phê" data-en="☕ Buy Me a Coffee"></a>
+        <a class="btn ghost" href="#chon-che-do" data-vi="🧭 Hướng Dẫn Cài Đặt" data-en="🧭 Setup Guide"></a>
       </div>
     </header>
 
-    <!-- Visual Feature Tour -->
     <section class="section">
-      <h2>✨ Tổng quan hệ sinh thái &amp; Tính năng nổi bật</h2>
-      <p class="sub">Toàn bộ ảnh minh họa đã ẩn/làm mờ thông tin riêng tư — sẵn sàng chia sẻ cho bạn bè &amp; cộng đồng phụ huynh.</p>
+      <h2 data-vi="✨ Tính năng nổi bật cho gia đình (v10.0.0)" data-en="✨ Key Family Features (v10.0.0)"></h2>
+      <p class="sub" data-vi="Hỗ trợ không giới hạn số bé trong nhà, đồng bộ song ngữ Tiếng Việt &amp; English trên cả Web phụ huynh lẫn màn hình TV." data-en="Unlimited child profiles, full English &amp; Vietnamese support across Parent Web and Android TV / Tablet."></p>
 
-      <img class="showcase-img" src="./images/01-ecosystem.jpg" alt="Tổng quan hệ sinh thái TV Guard cho TV và Tablet" />
+      <img class="showcase-img" src="./images/01-ecosystem.jpg" alt="TV Guard Ecosystem for Android TV and Tablet" />
 
       <div class="feat-grid" style="margin-bottom: 16px">
-        <div class="feat-card">
-          <b>💬 Zalo, Facebook &amp; Messenger 3 chế độ</b>
-          <span>Chọn <code>Tự do</code>, <code>Chỉ Nhắn &amp; Gọi / Chặn Reels</code> hoặc <code>Khóa hẳn</code> — cho bé liên lạc với bố mẹ mà không xem Zalo Video, Reels, Watch, Game.</span>
+        <div class="feat-card highlight">
+          <b data-vi="📷 Tự động lên Thời khóa biểu bằng AI" data-en="📷 AI Automatic Timetable Scanner"></b>
+          <span data-vi="Chụp 1 ảnh Thời khóa biểu giấy hoặc lịch học thêm → AI (Groq/Gemini/OpenRouter miễn phí) tự tách lịch T2–CN cho từng bé &amp; tự nhắc đồ dùng, đồng phục cần soạn tối nay." data-en="Snap a photo of your child's school timetable or extra classes → Free AI (Groq/Gemini/OpenRouter) extracts Mon–Sun classes &amp; auto-generates tonight's packing &amp; uniform checklist."></span>
+        </div>
+        <div class="feat-card highlight">
+          <b data-vi="💬 Lời dặn Thầy Cô trên màn hình TV" data-en="💬 Teacher Notes &amp; Homework on TV"></b>
+          <span data-vi="Dán chữ hoặc chụp ảnh tin nhắn Zalo cô giáo → tự chiếu nổi bật trên TV cho cả nhà xem. Tự dọn bài hết hạn theo lịch học (T2–T5 giữ đến hôm sau, cuối tuần giữ đến T2)." data-en="Paste or screenshot teacher messages → displayed clearly on the living-room TV with auto-scroll. Auto-archives expired homework based on school calendar (weekend notes stay until Monday)."></span>
+        </div>
+        <div class="feat-card highlight">
+          <b data-vi="🎮 Tắt thông báo bằng Remote TV (PIN / Trực tiếp)" data-en="🎮 Dismiss TV Notices via Remote (PIN or Direct)"></b>
+          <span data-vi="Khi thông báo hoặc bảng học tập nổi lên TV, bố mẹ có thể tắt ngay bằng điều khiển TV qua mã PIN phụ huynh — hoặc bật chế độ tắt trực tiếp ngay trong Cài đặt TV." data-en="Dismiss reminders or the Study Board directly from your TV remote using Parent PIN — or toggle Direct Remote Dismiss directly in TV settings or Parent Web."></span>
         </div>
         <div class="feat-card">
-          <b>⏱️ Tự do / Hạn mức + Ảnh lời Bố Mẹ</b>
-          <span>Chọn 1 chạm <code>Tự do | 30p–120p</code> toàn máy hoặc hạn mức chung TV + Tablet. Ảnh &amp; lời nhắc Bố/Mẹ tự hiện dịu nhẹ đúng lúc hết giờ.</span>
+          <b data-vi="⏱️ Quản lý giờ xem &amp; Ảnh lời Bố Mẹ" data-en="⏱️ Screen-Time Limits &amp; Parent Reminders"></b>
+          <span data-vi="Đặt tổng giờ chung TV + Tablet, lịch cấm từng ngày T2–CN, khung giờ ăn cơm/học tối, kèm ảnh chân dung &amp; lời nhắc dịu nhẹ của Bố/Mẹ." data-en="Shared TV + Tablet daily budget, per-day Mon–Sun quiet hours, study mode, and gentle Mom/Dad portrait reminders."></span>
         </div>
         <div class="feat-card">
-          <b>🌙 Lịch cấm từng ngày (T2 → CN) + Khung phụ</b>
-          <span>Đặt giờ riêng cho từng thứ trong tuần và thêm khung giờ <i>Ăn cơm, Học tối, Ngủ trưa</i>.</span>
+          <b data-vi="🛡️ Lọc YouTube Shorts &amp; Zalo/FB An Toàn" data-en="🛡️ YouTube Shorts Filter &amp; Safe Social"></b>
+          <span data-vi="Chặn YouTube Shorts ≤ 65s, chặn/chọn lọc kênh, và cho phép Zalo/Facebook/Messenger chỉ Nhắn &amp; Gọi (chặn Reels, Watch, Video, Game)." data-en="Block YouTube Shorts, whitelist/blacklist channels, view 50-video watch logs, and allow chat/calls only on messaging apps while blocking Reels &amp; games."></span>
         </div>
         <div class="feat-card">
-          <b>🔐 Khóa chống nhìn lén TV &amp; Tablet</b>
-          <span>Vòng tròn D-Pad kín trên TV, bàn phím PIN xáo trộn ngẫu nhiên trên Tablet + đổi nhanh PIN ngẫu nhiên 1 chạm.</span>
-        </div>
-        <div class="feat-card">
-          <b>🛡️ Lọc YouTube Shorts &amp; Chặn Kênh</b>
-          <span>Chặn video ngắn ≤ 65s, Blacklist/Whitelist kênh độc lập và xem nhật ký 50 video gần nhất.</span>
-        </div>
-        <div class="feat-card">
-          <b>🔔 Báo đồng thời Bố &amp; Mẹ + Tự động cập nhật</b>
-          <span>Cả 2 điện thoại nhận báo khi mở máy (<code>ntfy</code> 0đ). App TV/Tablet <b>tự động kiểm tra GitHub Releases</b> và hiện nút Cập nhật ngay khi có bản mới!</span>
+          <b data-vi="🌐 Song ngữ Việt–Anh &amp; Auto-OTA" data-en="🌐 Bilingual VI/EN &amp; 1-Tap Auto-OTA"></b>
+          <span data-vi="Chuyển đổi 1 chạm Tiếng Việt / English trên Web &amp; TV. Tự động kiểm tra bản cập nhật mới từ GitHub Releases." data-en="1-tap Vietnamese / English toggle synced between Parent Web and TV. Automatic updates via GitHub Releases."></span>
         </div>
       </div>
 
       <div class="img-2col">
-        <img class="showcase-img" style="margin:0" src="./images/02-lock-screens.jpg" alt="Màn hình khóa chống nhìn lén trên TV và Tablet" />
-        <img class="showcase-img" style="margin:0" src="./images/03-parent-dashboard.jpg" alt="Giao diện điều khiển phụ huynh 4 tab di động" />
+        <img class="showcase-img" style="margin:0" src="./images/02-lock-screens.jpg" alt="Stealth PIN Lock on TV and Tablet" />
+        <img class="showcase-img" style="margin:0" src="./images/03-parent-dashboard.jpg" alt="Parent Web 4G Mobile Dashboard" />
       </div>
     </section>
 
-    <!-- Interactive 4-Mode Installer Picker -->
     <section class="section" id="chon-che-do">
-      <h2>🧭 Tự chọn hình thức cài đặt phù hợp với gia đình bạn</h2>
-      <p class="sub">Chạm vào 1 trong 4 phương án bên dưới để xem hướng dẫn cài đặt chi tiết (tất cả đã tích hợp sẵn trong <code>TVGuard-Setup.bat</code>):</p>
+      <h2 data-vi="🧭 4 Chế độ cài đặt linh hoạt (0đ)" data-en="🧭 4 Flexible Free Setup Modes"></h2>
+      <p class="sub" data-vi="Chọn phương án phù hợp với gia đình bạn (tích hợp sẵn trong bộ cài 1-Click <code>TVGuard-Setup.bat</code>):" data-en="Pick the setup mode that fits your home (all bundled in <code>TVGuard-Setup.bat</code>):"></p>
 
-      <img class="showcase-img" src="./images/04-four-modes.jpg" alt="4 hướng triển khai linh hoạt cho gia đình" />
+      <img class="showcase-img" src="./images/04-four-modes.jpg" alt="4 Setup Modes" />
 
       <div class="mode-tabs" id="modeTabs">
         <button type="button" class="mode-tab active" data-mode="lan">
-          <span class="m-badge">0Đ • NHANH NHẤT</span>
-          <b>1. Wi-Fi LAN tại nhà</b>
-          <small>Không cần tài khoản, mở là dùng</small>
+          <span class="m-badge" data-vi="0Đ • NHANH NHẤT" data-en="FREE • FASTEST"></span>
+          <b data-vi="1. Wi-Fi LAN tại nhà" data-en="1. Home Wi-Fi LAN"></b>
+          <small data-vi="Không cần tài khoản, mở là dùng" data-en="No account needed, instant setup"></small>
         </button>
         <button type="button" class="mode-tab" data-mode="byoc">
-          <span class="m-badge" style="background:rgba(56,189,248,.2);color:var(--cyan)">0Đ • 4G RIÊNG</span>
-          <b>2. Cloud 4G Riêng (BYOC)</b>
-          <small>Firebase Free riêng + QR 1-Click</small>
+          <span class="m-badge" style="background:rgba(56,189,248,.2);color:var(--cyan)" data-vi="0Đ • 4G RIÊNG" data-en="FREE • PRIVATE 4G"></span>
+          <b data-vi="2. Cloud 4G Riêng (BYOC)" data-en="2. Private Cloud 4G (BYOC)"></b>
+          <small data-vi="Firebase Free riêng + QR 1-Click" data-en="Your own free Firebase + 1-Click QR"></small>
         </button>
         <button type="button" class="mode-tab" data-mode="tailscale">
-          <span class="m-badge" style="background:rgba(168,85,247,.22);color:#d8b4fe">0Đ • 4G DỄ NHẤT</span>
-          <b>3. Tailscale VPN 4G</b>
-          <small>Chỉ cài app &amp; đăng nhập Gmail</small>
+          <span class="m-badge" style="background:rgba(168,85,247,.22);color:#d8b4fe" data-vi="0Đ • 4G DỄ NHẤT" data-en="FREE • EASIEST 4G"></span>
+          <b data-vi="3. Tailscale VPN 4G" data-en="3. Tailscale VPN 4G"></b>
+          <small data-vi="Chỉ cài app &amp; đăng nhập Gmail" data-en="Install app &amp; sign in with Gmail"></small>
         </button>
         <button type="button" class="mode-tab" data-mode="managed">
-          <span class="m-badge" style="background:rgba(245,158,11,.2);color:#fcd34d">MỞ LÀ DÙNG</span>
-          <b>4. Cloud 4G Sẵn</b>
-          <small>Không cần cấu hình kỹ thuật</small>
+          <span class="m-badge" style="background:rgba(245,158,11,.2);color:#fcd34d" data-vi="MỞ LÀ DÙNG" data-en="READY TO USE"></span>
+          <b data-vi="4. Cloud 4G Sẵn" data-en="4. Managed 4G Cloud"></b>
+          <small data-vi="Quét QR ghép nối trong 30 giây" data-en="Scan QR &amp; pair in 30 seconds"></small>
         </button>
       </div>
 
       <div class="mode-detail" id="modeDetail"></div>
     </section>
 
-    <!-- 3-Step Setup + Coffee -->
     <section class="section">
-      <h2>📦 Quy trình cài đặt 3 bước (Đã đóng gói sẵn)</h2>
-      <p class="sub">Tải bộ đóng gói từ GitHub Releases — giải nén và nhấp đúp <code>TVGuard-Setup.bat</code> trên Windows là xong.</p>
-      <img class="showcase-img" src="./images/05-setup-coffee.jpg" alt="Quy trình cài đặt 3 bước và Mời tác giả cà phê" />
+      <h2 data-vi="📦 Quy trình cài đặt 3 bước (Đã đóng gói sẵn)" data-en="📦 3-Step Setup (All-in-One Package)"></h2>
+      <p class="sub" data-vi="Tải bộ cài từ GitHub Releases — giải nén và chạy <code>TVGuard-Setup.bat</code> trên Windows (hoặc cài trực tiếp APK lên TV/Tablet)." data-en="Download from GitHub Releases — unzip &amp; run <code>TVGuard-Setup.bat</code> on Windows (or sideload the APK directly onto Android TV / Tablet)."></p>
+      <img class="showcase-img" src="./images/05-setup-coffee.jpg" alt="3-Step Setup and Support" />
     </section>
 
     <section class="coffee-box">
       <div style="flex:1; min-width:240px">
-        <b style="font-size:17px; color:#fde68a; display:block; margin-bottom:4px">☕ Mời tác giả một ly cà phê (Support Hub — MrC)</b>
-        <div style="font-size:13.5px; color:#cbd5e1">
-          TV Guard hoàn toàn miễn phí &amp; không quảng cáo. Mọi sự ủng hộ tùy tâm (VietQR 0% phí / Ko-fi / PayPal / GitHub Sponsors) đều là động lực để duy trì cập nhật cho các dòng Android TV &amp; Tablet mới!
-        </div>
+        <b style="font-size:17px; color:#fde68a; display:block; margin-bottom:4px" data-vi="☕ Mời tác giả một ly cà phê (Support Hub — MrC)" data-en="☕ Buy the Developer a Coffee (Support Hub — MrC)"></b>
+        <div style="font-size:13.5px; color:#cbd5e1" data-vi="TV Guard hoàn toàn miễn phí &amp; không quảng cáo. Mọi sự ủng hộ tùy tâm giúp duy trì cập nhật cho các dòng Android TV &amp; Tablet mới!" data-en="TV Guard is 100% free &amp; ad-free. Optional support via VietQR, Ko-fi, PayPal, or GitHub Sponsors keeps updates coming for new Android TVs &amp; Tablets!"></div>
       </div>
       <div class="cta-row">
-        <a class="btn amber" href="https://cuongqd85.github.io/support-hub?ref=control-children&theme=dark" target="_blank" rel="noopener">🏦 VietQR / Support Hub ↗</a>
-        <a class="btn cyan" href="https://ko-fi.com/mrcqd85" target="_blank" rel="noopener">💙 Ko-fi (Quốc tế)</a>
+        <a class="btn amber" href="https://cuongqd85.github.io/support-hub?ref=control-children&theme=dark" target="_blank" rel="noopener" data-vi="🏦 VietQR / Support Hub ↗" data-en="🏦 Support Hub ↗"></a>
+        <a class="btn cyan" href="https://ko-fi.com/mrcqd85" target="_blank" rel="noopener" data-vi="💙 Ko-fi (Quốc tế)" data-en="💙 Ko-fi (Global)"></a>
       </div>
     </section>
 
     <footer>
-      TV Guard v9.7.0 • Mã nguồn mở (<a href="https://github.com/cuongqd85/tv-parental-control/blob/main/LICENSE">MIT License</a>) •
-      <a href="https://github.com/cuongqd85/tv-parental-control/blob/main/PRIVACY_POLICY.md">Chính sách Quyền Riêng Tư</a> •
-      Offline-First &amp; Không thu thập dữ liệu trẻ em
+      TV Guard v10.0.0 • Open Source (<a href="https://github.com/cuongqd85/tv-parental-control/blob/main/LICENSE">MIT License</a>) •
+      <a href="https://github.com/cuongqd85/tv-parental-control/blob/main/PRIVACY_POLICY.md">Privacy Policy</a> •
+      Offline-First &amp; Zero Child Data Collection
     </footer>
   </div>
 
   <script>
     const MODES = {
       lan: {
-        title: '🏠 Phương án 1: Wi-Fi LAN tại nhà (Miễn phí 100% • Không cần tài khoản)',
-        steps: [
-          'Tải file <code>TVGuard-AllInOne-Setup-v9.7.0.zip</code> từ GitHub Releases và giải nén.',
-          'Chạy <code>TVGuard-Setup.bat</code> → Quét mạng LAN (hoặc cắm USB với Tablet) → bấm <b>Cài APK &amp; Cấp Toàn Bộ Quyền (1-Click)</b>.',
-          'Chọn thẻ <b>1. Wi-Fi LAN tại nhà</b> trên Tool → dùng camera điện thoại quét Mã QR <code>http://&lt;IP-TV&gt;:8787</code> là điều khiển ngay (độ trễ ~0ms, riêng tư tuyệt đối).'
-        ]
+        vi: {
+          title: '🏠 Phương án 1: Wi-Fi LAN tại nhà (Miễn phí 100% • Không cần tài khoản)',
+          steps: [
+            'Tải bộ cài <code>TVGuard-AllInOne-Setup</code> từ GitHub Releases và giải nén.',
+            'Chạy <code>TVGuard-Setup.bat</code> → Quét mạng LAN (hoặc cắm USB với Tablet) → bấm <b>Cài APK &amp; Cấp Toàn Bộ Quyền (1-Click)</b>.',
+            'Chọn thẻ <b>1. Wi-Fi LAN</b> → dùng camera điện thoại quét QR <code>http://&lt;IP-TV&gt;:8787</code> là điều khiển ngay.'
+          ]
+        },
+        en: {
+          title: '🏠 Mode 1: Home Wi-Fi LAN (100% Free • Zero Account Needed)',
+          steps: [
+            'Download <code>TVGuard-AllInOne-Setup</code> from GitHub Releases and unzip.',
+            'Run <code>TVGuard-Setup.bat</code> → Scan LAN (or connect Tablet via USB) → click <b>1-Click Install APK &amp; Grant Permissions</b>.',
+            'Open tab <b>1. Home Wi-Fi LAN</b> → scan the QR code <code>http://&lt;TV-IP&gt;:8787</code> from your phone to control instantly.'
+          ]
+        }
       },
       byoc: {
-        title: '☁️ Phương án 2: Cloud 4G Riêng BYOC (0đ mãi mãi • Điều khiển 4G mượt qua PWA)',
-        steps: [
-          'Cài APK lên TV/Tablet bằng <b>Bước 1</b> trong <code>TVGuard-Setup.bat</code>.',
-          'Chọn thẻ <b>2. Cloud 4G Riêng (BYOC)</b> → bấm <b>Đăng nhập Google (Firebase Spark Free)</b> → bấm <b>⚡ Tự động dựng RTDB + Rules + Lấy Config</b>.',
-          'Bấm <b>📡 Bơm Config xuống TV/Tablet</b> → bấm <b>✨ Tạo Mã QR 1-Click</b> → quét bằng điện thoại là tự nạp Cloud riêng và ghép nối ngay (không cần tạo Git hay deploy web!).'
-        ]
+        vi: {
+          title: '☁️ Phương án 2: Cloud 4G Riêng BYOC (0đ mãi mãi • Điều khiển 4G mượt qua PWA)',
+          steps: [
+            'Cài APK lên TV/Tablet bằng Bước 1 trong <code>TVGuard-Setup.bat</code>.',
+            'Chọn thẻ <b>2. Cloud 4G Riêng (BYOC)</b> → Đăng nhập Firebase Spark Free → Tự động dựng RTDB + Rules.',
+            'Bấm <b>Bơm Config xuống TV/Tablet</b> → quét QR 1-Click trên điện thoại để nạp Cloud riêng và ghép nối ngay.'
+          ]
+        },
+        en: {
+          title: '☁️ Mode 2: Private 4G Cloud BYOC (Free Forever • Your Own Firebase)',
+          steps: [
+            'Install the APK on TV/Tablet using Step 1 in <code>TVGuard-Setup.bat</code>.',
+            'Pick tab <b>2. Private 4G Cloud (BYOC)</b> → Sign in with your free Firebase Spark project → auto-provision RTDB &amp; rules.',
+            'Push config to TV/Tablet and scan the 1-Click QR from your phone to pair immediately.'
+          ]
+        }
       },
       tailscale: {
-        title: '🔐 Phương án 3: Tailscale VPN 4G (Dễ nhất cho 4G • 0đ • Không cần Cloud hay Telegram)',
-        steps: [
-          'Cài APK TV Guard lên TV/Tablet qua <code>TVGuard-Setup.bat</code>.',
-          'Cài app <b>Tailscale</b> miễn phí trên TV/Tablet và điện thoại → đăng nhập <b>chung 1 tài khoản Gmail</b> và gạt bật VPN.',
-          'Trong thẻ <b>3. Tailscale VPN 4G</b> của <code>TVGuard-Setup.bat</code>, bấm <b>🔍 Kiểm tra Tailscale &amp; Lấy IP 100.x</b> → quét QR trên điện thoại để điều khiển qua 4G/5G mọi lúc.'
-        ]
+        vi: {
+          title: '🔐 Phương án 3: Tailscale VPN 4G (Dễ nhất cho 4G • 0đ)',
+          steps: [
+            'Cài APK TV Guard lên TV/Tablet qua <code>TVGuard-Setup.bat</code>.',
+            'Cài app <b>Tailscale</b> miễn phí trên TV/Tablet và điện thoại → đăng nhập chung 1 tài khoản Gmail.',
+            'Lấy IP 100.x trong <code>TVGuard-Setup.bat</code> và quét QR trên điện thoại để điều khiển qua 4G/5G mọi lúc.'
+          ]
+        },
+        en: {
+          title: '🔐 Mode 3: Tailscale VPN 4G (Easiest Remote 4G • Free)',
+          steps: [
+            'Install TV Guard APK on your Android TV / Tablet.',
+            'Install the free <b>Tailscale</b> app on both TV/Tablet and parent phones using the same Google account.',
+            'Scan the Tailscale 100.x QR code to control your TV from anywhere over 4G/5G.'
+          ]
+        }
       },
       managed: {
-        title: '🚀 Phương án 4: Cloud 4G Quản lý sẵn (Mở là dùng ngay + Thông báo 2 máy Bố &amp; Mẹ)',
-        steps: [
-          'Cài APK lên TV/Tablet và bật kết nối Cloud 4G để lấy <b>Mã ghép nối 6 ký tự</b>.',
-          'Mở link Web PWA quản lý trên điện thoại Bố và Mẹ → <b>Thêm vào màn hình chính (PWA)</b> → đăng nhập chung 1 tài khoản và nhập Mã 6 ký tự.',
-          'Tùy chọn bật thêm app <b>ntfy</b> miễn phí trong tab Cài đặt để cả 2 điện thoại đổ chuông ngay cả khi khóa màn hình.'
-        ]
+        vi: {
+          title: '🚀 Phương án 4: Cloud 4G Sẵn (Mở là dùng ngay + Bảng học tập AI)',
+          steps: [
+            'Cài APK lên TV/Tablet và mở <b>Ghép nối 4G (QR)</b> để lấy Mã 6 ký tự.',
+            'Mở <a href="https://tv-control-e1d8e.web.app/" target="_blank">tv-control-e1d8e.web.app</a> trên điện thoại Bố &amp; Mẹ → Thêm vào màn hình chính (PWA) → nhập Mã 6 ký tự.',
+            'Vào tab <b>📚 Học tập</b> để chụp ảnh Thời khóa biểu &amp; dán lời dặn cô giáo chiếu thẳng lên TV!'
+          ]
+        },
+        en: {
+          title: '🚀 Mode 4: Managed 4G Cloud (Instant Pairing + AI Study Board)',
+          steps: [
+            'Install TV Guard APK on TV/Tablet and open <b>Pair 4G QR</b> to get your 6-character code.',
+            'Open <a href="https://tv-control-e1d8e.web.app/" target="_blank">tv-control-e1d8e.web.app</a> on Mom &amp; Dad phones → Add to Home Screen (PWA) → switch to <b>EN</b> and enter the 6-character code.',
+            'Open the <b>📚 Study</b> tab to scan your kids\' timetable photos &amp; display teacher notes right on the TV!'
+          ]
+        }
       }
     };
 
+    let currentLang = (navigator.language || 'vi').toLowerCase().startsWith('vi') ? 'vi' : 'en';
+    let currentMode = 'lan';
     const detail = document.getElementById('modeDetail');
+
+    function applyLang(lang) {
+      currentLang = lang === 'en' ? 'en' : 'vi';
+      document.documentElement.lang = currentLang;
+      document.getElementById('btnLangVi').classList.toggle('active', currentLang === 'vi');
+      document.getElementById('btnLangEn').classList.toggle('active', currentLang === 'en');
+      document.querySelectorAll('[data-vi]').forEach(el => {
+        el.innerHTML = el.getAttribute(currentLang === 'en' ? 'data-en' : 'data-vi');
+      });
+      renderMode(currentMode);
+    }
+
     function renderMode(key) {
-      const m = MODES[key] || MODES.lan;
+      currentMode = key;
+      const m = (MODES[key] || MODES.lan)[currentLang];
       detail.innerHTML = `
         <h3>${m.title}</h3>
         <ol>${m.steps.map(s => `<li>${s}</li>`).join('')}</ol>
         <div class="cta-row" style="justify-content:flex-start">
-          <a class="btn primary" style="padding:8px 14px;font-size:13px" href="https://github.com/cuongqd85/tv-parental-control/releases" target="_blank" rel="noopener">📦 Tải Bộ Cài Đặt 1-Click</a>
-          <a class="btn ghost" style="padding:8px 14px;font-size:13px" href="https://github.com/cuongqd85/tv-parental-control/blob/main/HUONG_DAN_TRUC_QUAN.md" target="_blank" rel="noopener">📖 Xem Hướng Dẫn Đầy Đủ</a>
+          <a class="btn primary" style="padding:8px 14px;font-size:13px" href="https://github.com/cuongqd85/tv-parental-control/releases" target="_blank" rel="noopener">${currentLang === 'en' ? '📦 Download Releases' : '📦 Tải Bộ Cài Đặt 1-Click'}</a>
+          <a class="btn ghost" style="padding:8px 14px;font-size:13px" href="https://github.com/cuongqd85/tv-parental-control/blob/main/HUONG_DAN_TRUC_QUAN.md" target="_blank" rel="noopener">${currentLang === 'en' ? '📖 Full Visual Guide' : '📖 Xem Hướng Dẫn Đầy Đủ'}</a>
         </div>
       `;
     }
 
+    document.getElementById('btnLangVi').addEventListener('click', () => applyLang('vi'));
+    document.getElementById('btnLangEn').addEventListener('click', () => applyLang('en'));
     document.querySelectorAll('#modeTabs .mode-tab').forEach(btn => {
       btn.addEventListener('click', () => {
         document.querySelectorAll('#modeTabs .mode-tab').forEach(b => b.classList.remove('active'));
@@ -302,7 +367,7 @@
         renderMode(btn.dataset.mode);
       });
     });
-    renderMode('lan');
+    applyLang(currentLang);
   </script>
 </body>
 </html>

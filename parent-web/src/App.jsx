@@ -41,6 +41,7 @@ import SettingsTab from './components/SettingsTab';
 import AppDetailModal from './components/AppDetailModal';
 import DonatePopup, { openDonatePopup } from './components/DonatePopup';
 import { createDefaultStudyBoard, normalizeStudyBoard } from './utils/studyHelper';
+import { useI18n } from './i18n';
 
 function FirebaseSetupScreen({ onSaved }) {
   const [snippet, setSnippet] = useState('');
@@ -97,6 +98,7 @@ function FirebaseSetupScreen({ onSaved }) {
 }
 
 export default function App() {
+  const { lang, setLang, toggleLang, isEn, t } = useI18n();
   const [services] = useState(() => getFirebaseServices());
   const [user, setUser] = useState(null);
   const [authReady, setAuthReady] = useState(false);
@@ -752,6 +754,25 @@ export default function App() {
     notify(`${speaker === 'MOM' ? '👩' : '👨'} Đã gửi lệnh thử — chờ phản hồi từ thiết bị...`);
   };
 
+  const handleSwitchLanguage = async (nextLang) => {
+    const target = nextLang || (lang === 'vi' ? 'en' : 'vi');
+    setLang(target);
+    if (services && selectedDevId) {
+      await updateGlobalConfig({ language: target });
+    }
+    notify(target === 'en' ? '🌐 Switched to English (synced to TV)' : '🌐 Đã chuyển sang Tiếng Việt (đồng bộ TV)');
+  };
+
+  const handleSetOverlayDismissMode = async (mode) => {
+    const clean = mode === 'REMOTE_DIRECT' ? 'REMOTE_DIRECT' : 'PIN_REQUIRED';
+    await updateGlobalConfig({ overlayDismissMode: clean });
+    notify(
+      clean === 'REMOTE_DIRECT'
+        ? t('🎮 Đã cho phép tắt thông báo trực tiếp bằng điều khiển TV!', '🎮 Direct TV remote dismiss enabled!')
+        : t('🔒 Đã bật yêu cầu nhập mã PIN phụ huynh khi tắt thông báo trên TV!', '🔒 Parent PIN required to dismiss notifications on TV!')
+    );
+  };
+
   const handleToggleWarningEnabled = async (nextEnabled) => {
     setVwEnabled(nextEnabled);
     if (!services || !selectedDevId) return;
@@ -1147,21 +1168,22 @@ export default function App() {
           </div>
           <form onSubmit={handleAuth}>
             <div className="field"><label>Email phụ huynh</label><input type="email" required value={email} onChange={(e) => setEmail(e.target.value)} style={{ width: '100%' }} /></div>
-            <div className="field"><label>Mật khẩu</label><input type="password" required minLength={6} value={password} onChange={(e) => setPassword(e.target.value)} style={{ width: '100%' }} /></div>
+            <div className="field"><label>{t('Mật khẩu', 'Password')}</label><input type="password" required minLength={6} value={password} onChange={(e) => setPassword(e.target.value)} style={{ width: '100%' }} /></div>
             {authError && <div style={{ color: '#f87171', fontSize: 13, marginBottom: 10 }}>{authError}</div>}
-            <button className="primary" style={{ width: '100%', padding: 12 }} type="submit">{isRegister ? 'Tạo tài khoản' : 'Đăng nhập'}</button>
+            <button className="primary" style={{ width: '100%', padding: 12 }} type="submit">{isRegister ? t('Tạo tài khoản', 'Create Account') : t('Đăng nhập', 'Sign In')}</button>
           </form>
           <div className="row" style={{ justifyContent: 'space-between', marginTop: 12 }}>
-            <button className="sm ghost" onClick={() => setIsRegister(!isRegister)}>{isRegister ? 'Đăng nhập' : 'Đăng ký mới'}</button>
+            <button className="sm ghost" onClick={() => setIsRegister(!isRegister)}>{isRegister ? t('Đăng nhập', 'Sign In') : t('Đăng ký mới', 'Register')}</button>
             <div className="row" style={{ gap: 6 }}>
+              <button className="sm ghost" onClick={toggleLang}>{lang === 'vi' ? '🇬🇧 EN' : '🇻🇳 VI'}</button>
               {!isRegister && (
                 <button className="sm ghost" onClick={async () => {
-                  if (!email.trim()) return setAuthError('Nhập email trước rồi bấm Quên MK.');
-                  try { await sendPasswordResetEmail(services.auth, email.trim()); alert(`Đã gửi link đặt lại mật khẩu tới ${email.trim()}.`); }
-                  catch (err) { setAuthError(err?.message || 'Lỗi gửi email'); }
-                }}>Quên MK?</button>
+                  if (!email.trim()) return setAuthError(t('Nhập email trước rồi bấm Quên MK.', 'Enter your email first.'));
+                  try { await sendPasswordResetEmail(services.auth, email.trim()); alert(t(`Đã gửi link đặt lại mật khẩu tới ${email.trim()}.`, `Password reset link sent to ${email.trim()}.`)); }
+                  catch (err) { setAuthError(err?.message || t('Lỗi gửi email', 'Email error')); }
+                }}>{t('Quên MK?', 'Forgot?')}</button>
               )}
-              <button className="sm ghost" onClick={() => { clearFirebaseConfig(); window.location.reload(); }}>Đổi Firebase</button>
+              <button className="sm ghost" onClick={() => { clearFirebaseConfig(); window.location.reload(); }}>{t('Đổi Firebase', 'Switch Firebase')}</button>
             </div>
           </div>
         </div>
@@ -1212,11 +1234,11 @@ export default function App() {
               )}
             </div>
           </div>
-          <div className="row" style={{ gap: 6, flexWrap: 'nowrap' }}>
+          <div className="row" style={{ gap: 5, flexWrap: 'nowrap' }}>
             {selectedDevId && (
               <button
                 className={`bell-btn ${unreadAlerts > 0 ? 'has-unread' : ''}`}
-                title="Thông báo mở TV / Tablet"
+                title={t('Thông báo mở TV / Tablet', 'Device activity notifications')}
                 onClick={() => {
                   setNotifDrawerOpen((o) => !o);
                   setUnreadAlerts(0);
@@ -1228,16 +1250,24 @@ export default function App() {
             )}
             <button
               className="sm ghost"
+              style={{ padding: '5px 7px', fontSize: 11.5, fontWeight: 800 }}
+              title={t('Switch to English', 'Chuyển sang Tiếng Việt')}
+              onClick={() => handleSwitchLanguage()}
+            >
+              {lang === 'vi' ? 'EN' : 'VI'}
+            </button>
+            <button
+              className="sm ghost"
               style={{ padding: '5px 8px', fontSize: 13 }}
-              title={uiTheme === 'light' ? 'Đổi sang giao diện Tối' : 'Đổi sang giao diện Sáng gọn (E-Tivi)'}
-              onClick={() => setUiTheme((t) => (t === 'light' ? 'dark' : 'light'))}
+              title={uiTheme === 'light' ? t('Đổi sang giao diện Tối', 'Switch to Dark Mode') : t('Đổi sang giao diện Sáng gọn', 'Switch to Light Mode')}
+              onClick={() => setUiTheme((th) => (th === 'light' ? 'dark' : 'light'))}
             >
               {uiTheme === 'light' ? '🌙' : '☀️'}
             </button>
             <button
               className="sm"
               style={{ padding: '5px 9px', fontSize: 13, background: 'rgba(245,158,11,.18)', borderColor: 'rgba(251,191,36,.45)', color: '#fde68a' }}
-              title="Ủng hộ tác giả (Support Hub)"
+              title={t('Ủng hộ tác giả (Support Hub)', 'Support the author')}
               onClick={openDonatePopup}
             >
               ☕
@@ -1410,6 +1440,8 @@ export default function App() {
               isAdminOwner={user?.uid === 'HtpCdbDlNbPHQEqdlDe8nQmxBGP2'}
               onSavePersonalAiKeys={savePersonalAiKeys}
               onSaveSharedAiKeys={saveSharedAiKeys}
+              overlayDismissMode={tvState?.overlayDismissMode || 'PIN_REQUIRED'}
+              onSetOverlayDismissMode={handleSetOverlayDismissMode}
               onSendCommand={sendCommand}
               selectedTypeLabel={selectedTypeLabel}
               notify={notify}
@@ -1476,6 +1508,8 @@ export default function App() {
               onSaveVideoWarning={saveVideoWarning}
               onTestWarning={handleTestWarning}
               onDismissWarning={handleDismissWarning}
+              overlayDismissMode={tvState?.overlayDismissMode || 'PIN_REQUIRED'}
+              onSetOverlayDismissMode={handleSetOverlayDismissMode}
               cfEnabled={cfEnabled} setCfEnabled={setCfEnabled}
               cfBlockShorts={cfBlockShorts} setCfBlockShorts={setCfBlockShorts}
               cfShortMaxSec={cfShortMaxSec} setCfShortMaxSec={setCfShortMaxSec}
@@ -1523,6 +1557,9 @@ export default function App() {
               masterPin={masterPin} setMasterPin={setMasterPin}
               onSaveMaster={saveMaster}
               onUpdateGlobalConfig={updateGlobalConfig}
+              overlayDismissMode={tvState?.overlayDismissMode || 'PIN_REQUIRED'}
+              onSetOverlayDismissMode={handleSetOverlayDismissMode}
+              onSwitchLanguage={handleSwitchLanguage}
               pairNameInput={pairNameInput} setPairNameInput={setPairNameInput}
               pairCodeInput={pairCodeInput} setPairCodeInput={setPairCodeInput}
               onPairTv={handlePairTv}
@@ -1581,13 +1618,13 @@ export default function App() {
           )}
 
           {/* Clean 5-Tab Mobile Bottom Navigation Bar */}
-          <nav className="bottom-nav bottom-nav-5" aria-label="Điều hướng chính">
+          <nav className="bottom-nav bottom-nav-5" aria-label={t('Điều hướng chính', 'Main Navigation')}>
             {[
-              ['control', '🏠', 'Điều khiển'],
-              ['study', '📚', 'Học tập'],
-              ['apps', '📱', 'Ứng dụng'],
-              ['warning', '👨‍👩‍👧', 'Cảnh báo'],
-              ['settings', '⚙️', 'Cài đặt']
+              ['control', '🏠', t('Điều khiển', 'Home')],
+              ['study', '📚', t('Học tập', 'Study')],
+              ['apps', '📱', t('Ứng dụng', 'Apps')],
+              ['warning', '👨‍👩‍👧', t('Cảnh báo', 'Alerts')],
+              ['settings', '⚙️', t('Cài đặt', 'Settings')]
             ].map(([k, ic, lbl]) => (
               <button key={k} className={`bottom-nav-btn ${tab === k ? 'active' : ''}`} onClick={() => setTab(k)}>
                 <span className="bnav-icon">{ic}</span>

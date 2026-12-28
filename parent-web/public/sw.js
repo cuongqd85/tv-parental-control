@@ -1,4 +1,4 @@
-const CACHE_NAME = 'tvguard-pwa-v24';
+const CACHE_NAME = 'tvguard-pwa-v25';
 const SHELL_ASSETS = ['/', '/index.html', '/manifest.json', '/icon-192.png', '/icon.svg'];
 
 self.addEventListener('install', (event) => {

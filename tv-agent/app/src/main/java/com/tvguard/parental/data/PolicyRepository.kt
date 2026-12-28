@@ -931,8 +931,45 @@ object PolicyRepository {
             localServerEnabled = prefs.getBoolean("local_server_enabled", true),
             localServerPort = prefs.getInt("local_server_port", 8787),
             deviceId = prefs.getString("device_id", "") ?: "",
-            pairingCode = prefs.getString("pairing_code", "") ?: ""
+            pairingCode = prefs.getString("pairing_code", "") ?: "",
+            overlayDismissMode = prefs.getString("overlay_dismiss_mode", "PIN_REQUIRED") ?: "PIN_REQUIRED",
+            language = prefs.getString("app_language", "auto") ?: "auto"
         )
+    }
+
+    fun getOverlayDismissMode(): String {
+        if (!initialized) return "PIN_REQUIRED"
+        return when ((prefs.getString("overlay_dismiss_mode", "PIN_REQUIRED") ?: "PIN_REQUIRED").uppercase(Locale.ROOT)) {
+            "REMOTE_DIRECT" -> "REMOTE_DIRECT"
+            else -> "PIN_REQUIRED"
+        }
+    }
+
+    fun updateOverlayDismissMode(mode: String, fromRemote: Boolean = false) {
+        val clean = if (mode.equals("REMOTE_DIRECT", ignoreCase = true)) "REMOTE_DIRECT" else "PIN_REQUIRED"
+        prefs.edit().putString("overlay_dismiss_mode", clean).apply()
+        if (!fromRemote) lastLocalConfigChangeMs = System.currentTimeMillis()
+        notifyChanged()
+    }
+
+    fun getLanguage(): String {
+        if (!initialized) return "auto"
+        return when ((prefs.getString("app_language", "auto") ?: "auto").lowercase(Locale.ROOT)) {
+            "en" -> "en"
+            "vi" -> "vi"
+            else -> "auto"
+        }
+    }
+
+    fun updateLanguage(lang: String, fromRemote: Boolean = false) {
+        val clean = when (lang.lowercase(Locale.ROOT)) {
+            "en" -> "en"
+            "vi" -> "vi"
+            else -> "auto"
+        }
+        prefs.edit().putString("app_language", clean).apply()
+        if (!fromRemote) lastLocalConfigChangeMs = System.currentTimeMillis()
+        notifyChanged()
     }
 
     fun updateStudyMode(enabled: Boolean, durationMinutes: Int = 0, fromRemote: Boolean = false) {
@@ -1163,6 +1200,8 @@ object PolicyRepository {
         studyModeUntilMs: Long? = null,
         activeProfileName: String? = null,
         deviceDailyLimitMinutes: Int? = null,
+        overlayDismissMode: String? = null,
+        language: String? = null,
         remoteUpdatedAtMs: Long
     ) {
         val localAgeMs = System.currentTimeMillis() - lastLocalConfigChangeMs
@@ -1207,6 +1246,18 @@ object PolicyRepository {
         }
         if (activeProfileName != null) {
             editor.putString("active_profile_name", activeProfileName)
+        }
+        if (!overlayDismissMode.isNullOrBlank()) {
+            val clean = if (overlayDismissMode.equals("REMOTE_DIRECT", ignoreCase = true)) "REMOTE_DIRECT" else "PIN_REQUIRED"
+            editor.putString("overlay_dismiss_mode", clean)
+        }
+        if (!language.isNullOrBlank()) {
+            val cleanLang = when (language.lowercase(Locale.ROOT)) {
+                "en" -> "en"
+                "vi" -> "vi"
+                else -> "auto"
+            }
+            editor.putString("app_language", cleanLang)
         }
         editor.apply()
         notifyChanged()

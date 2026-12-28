@@ -9,17 +9,22 @@ $assetsDir = Join-Path $tvAgent "app\src\main\assets"
 $outDir = Join-Path $root "release\v$Version"
 $outApk = Join-Path $outDir "TVGuard-v$Version-community-release.apk"
 
-$gradleBat = "C:\Users\cuong\.gradle\wrapper\dists\gradle-9.3.1-bin\gradle-9.3.1\bin\gradle.bat"
-if (-not (Test-Path $gradleBat)) {
-    throw "Gradle 9.3.1 not found at $gradleBat"
+$gradleBat = @(
+    "C:\Users\cuong\.gradle\wrapper\dists\gradle-9.3.1-bin\gradle-9.3.1\bin\gradle.bat",
+    (Get-ChildItem "$env:USERPROFILE\.gradle\wrapper\dists" -Recurse -Filter "gradle.bat" -ErrorAction SilentlyContinue | Sort-Object FullName -Descending | Select-Object -First 1 -ExpandProperty FullName)
+) | Where-Object { $_ -and (Test-Path $_) } | Select-Object -First 1
+if (-not $gradleBat) {
+    throw "Gradle (>= 9.3.1) not found under $env:USERPROFILE\.gradle\wrapper\dists"
 }
 
 $jdkCandidates = @(
+    "$env:LOCALAPPDATA\Android\jdk-17",
     "C:\Users\cuong\AppData\Local\ai-chat-jdk17\jdk-17.0.21.1+2",
-    "C:\Users\cuong\.gemini\antigravity\scratch\jdk"
+    "C:\Users\cuong\.gemini\antigravity\scratch\jdk",
+    $env:JAVA_HOME
 )
-$javaHome = $jdkCandidates | Where-Object { Test-Path (Join-Path $_ "bin\java.exe") } | Select-Object -First 1
-if (-not $javaHome) { throw "No JDK found" }
+$javaHome = $jdkCandidates | Where-Object { $_ -and (Test-Path (Join-Path $_ "bin\java.exe")) } | Select-Object -First 1
+if (-not $javaHome) { throw "No JDK 17 found" }
 
 $privateAssets = @("firebase_config.json", "default_dad_portrait.jpg", "default_mom_portrait.jpg")
 $stashDir = Join-Path $env:TEMP ("tvguard_private_stash_" + [guid]::NewGuid().ToString("N"))

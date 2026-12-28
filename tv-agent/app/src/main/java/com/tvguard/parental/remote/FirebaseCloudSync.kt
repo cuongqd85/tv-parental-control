@@ -455,6 +455,8 @@ class FirebaseCloudSync(private val context: Context) {
                     ?: gSnap.child("studyModeUntilMs").getValue(Int::class.java)?.toLong()
                 val activeProfileName = gSnap.child("activeProfileName").getValue(String::class.java)
                 val deviceDailyLimitMinutes = gSnap.child("deviceDailyLimitMinutes").getValue(Int::class.java)
+                val overlayDismissMode = gSnap.child("overlayDismissMode").getValue(String::class.java)
+                val language = gSnap.child("language").getValue(String::class.java)
 
                 val bSnap = gSnap.child("bedtime")
                 val bedtime = if (bSnap.exists()) {
@@ -511,6 +513,8 @@ class FirebaseCloudSync(private val context: Context) {
                     studyModeUntilMs = studyModeUntilMs,
                     activeProfileName = activeProfileName,
                     deviceDailyLimitMinutes = deviceDailyLimitMinutes,
+                    overlayDismissMode = overlayDismissMode,
+                    language = language,
                     remoteUpdatedAtMs = remoteUpdatedAt
                 )
             }
@@ -981,6 +985,8 @@ class FirebaseCloudSync(private val context: Context) {
             put("studyModeEnabled", cfg.isStudyModeActive())
             put("studyModeUntilMs", cfg.studyModeUntilMs)
             put("activeProfileName", cfg.activeProfileName)
+            put("overlayDismissMode", cfg.overlayDismissMode)
+            put("language", cfg.language)
             put("masterAuthMode", cfg.masterAuth.mode.name)
             put("countedUsedSecondsToday", PolicyRepository.getCountedUsedSecondsToday())
             put("totalFamilyUsedSecondsToday", PolicyRepository.getTotalFamilyUsedSecondsToday())

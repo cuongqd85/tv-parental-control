@@ -7,6 +7,7 @@ import {
   VW_DAD_TEMPLATES,
   VW_MOM_TEMPLATES
 } from '../utils/helpers';
+import { useI18n } from '../i18n';
 
 export default function WarningFilterTab({
   subTab,
@@ -39,6 +40,8 @@ export default function WarningFilterTab({
   onSaveVideoWarning,
   onTestWarning,
   onDismissWarning,
+  overlayDismissMode = 'PIN_REQUIRED',
+  onSetOverlayDismissMode,
   // Content Filter state
   cfEnabled, setCfEnabled,
   cfBlockShorts, setCfBlockShorts,
@@ -56,6 +59,7 @@ export default function WarningFilterTab({
   onQuickAllowChannel,
   onClearWatchHistory
 }) {
+  const { t } = useI18n();
   // Single speaker tab editor ('DAD' | 'MOM') cuts vertical scrolling in half!
   const [editSpeaker, setEditSpeaker] = useState('DAD');
   const [vwPreviewEscalated, setVwPreviewEscalated] = useState(false);
@@ -121,13 +125,13 @@ export default function WarningFilterTab({
     <>
       <div className="sub-tabs sub-tabs-3">
         <button className={`sub-tab-btn ${subTab === 'warning' ? 'active' : ''}`} onClick={() => setSubTab('warning')}>
-          👨👩 Cài Bố/Mẹ
+          👨👩 {t('Cài Bố/Mẹ', 'Reminders')}
         </button>
         <button className={`sub-tab-btn ${subTab === 'filter' ? 'active' : ''}`} onClick={() => setSubTab('filter')}>
-          🛡️ Lọc &amp; Lịch sử
+          🛡️ {t('Lọc & Lịch sử', 'Filter & Log')}
         </button>
         <button className={`sub-tab-btn ${subTab === 'stats' ? 'active' : ''}`} onClick={() => setSubTab('stats')}>
-          📊 Thống kê 7d
+          📊 {t('Thống kê 7d', '7-Day Stats')}
         </button>
       </div>
 
@@ -190,8 +194,35 @@ export default function WarningFilterTab({
               </div>
             </div>
 
+            {onSetOverlayDismissMode && (
+              <div className="field" style={{ marginBottom: 10 }}>
+                <label>🎮 {t('Cách tắt thông báo trên điều khiển TV', 'Dismiss TV Notification via Remote')}</label>
+                <div className="seg-2">
+                  <button
+                    type="button"
+                    className={`seg-btn ${overlayDismissMode !== 'REMOTE_DIRECT' ? 'active' : ''}`}
+                    onClick={() => onSetOverlayDismissMode('PIN_REQUIRED')}
+                  >
+                    🔒 {t('Nhập PIN phụ huynh trên TV', 'Require Parent PIN on TV')}
+                  </button>
+                  <button
+                    type="button"
+                    className={`seg-btn ${overlayDismissMode === 'REMOTE_DIRECT' ? 'active' : ''}`}
+                    onClick={() => onSetOverlayDismissMode('REMOTE_DIRECT')}
+                  >
+                    ▶ {t('Cho tắt trực tiếp bằng Remote', 'Direct Remote Dismiss')}
+                  </button>
+                </div>
+                <div style={{ fontSize: 11.5, color: 'var(--muted)', marginTop: 4 }}>
+                  {overlayDismissMode === 'REMOTE_DIRECT'
+                    ? t('Bấm BACK hoặc OK trên điều khiển TV để tắt thông báo ngay (có thể chỉnh trực tiếp trên TV).', 'Press BACK or OK on TV remote to dismiss directly (also configurable on TV).')
+                    : t('Khi thông báo nổi lên TV, bấm BACK / OK trên điều khiển sẽ hiện ô nhập mã PIN phụ huynh để tắt.', 'Pressing BACK / OK on TV remote prompts for Parent PIN to dismiss safely.')}
+                </div>
+              </div>
+            )}
+
             <div className="field" style={{ marginBottom: 10 }}>
-              <label>🔒 Tự khóa máy sau khi hiện cảnh báo (Tùy chọn riêng)</label>
+              <label>🔒 {t('Tự khóa máy sau khi hiện cảnh báo (Tùy chọn riêng)', 'Auto-lock after reminder (Optional)')}</label>
               <div className="row">
                 {[[0, 'Chỉ nhắc ★'], [30, '30 giây'], [60, '1 phút'], [120, '2 phút'], [300, '5 phút']].map(([sec, lbl]) => (
                   <button key={sec} className={`sm ${Number(vwAutoLockSec) === sec ? (sec === 0 ? 'primary' : 'danger-solid') : 'ghost'}`} onClick={() => setVwAutoLockSec(sec)}>

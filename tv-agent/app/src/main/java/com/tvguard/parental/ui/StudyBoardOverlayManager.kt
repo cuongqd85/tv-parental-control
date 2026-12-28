@@ -5,6 +5,7 @@ import android.graphics.Color
 import android.graphics.PixelFormat
 import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
+import android.graphics.drawable.StateListDrawable
 import android.os.Build
 import android.os.Handler
 import android.os.Looper
@@ -22,6 +23,7 @@ import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.TextView
 import com.tvguard.parental.data.PolicyRepository
+import com.tvguard.parental.util.TvStrings
 import org.json.JSONArray
 import org.json.JSONObject
 import java.text.SimpleDateFormat
@@ -48,6 +50,7 @@ object StudyBoardOverlayManager {
     private var wm: WindowManager? = null
     private var rootView: View? = null
     private var activeAppCtx: Context? = null
+    private var pinPrompt: OverlayPinPromptHelper? = null
     private var currentMode: String = "all_grid"
     private var spotlightIndex: Int = 0
     private var rotateSeconds: Int = 15
@@ -117,6 +120,8 @@ object StudyBoardOverlayManager {
     private fun dismissOnMain() {
         mainHandler.removeCallbacks(rotateRunnable)
         mainHandler.removeCallbacks(autoScrollRunnable)
+        pinPrompt?.dismiss(cancelled = false)
+        pinPrompt = null
         activeScrollViews.clear()
         rootView?.let { v ->
             runCatching { wm?.removeViewImmediate(v) }
@@ -231,6 +236,24 @@ object StudyBoardOverlayManager {
         }
     }
 
+    private fun focusableBtnBg(ctx: Context, normalFill: Int, focusFill: Int, borderNormal: Int, radiusDp: Int = 10): StateListDrawable {
+        val focused = GradientDrawable().apply {
+            setColor(focusFill)
+            cornerRadius = dp(ctx, radiusDp).toFloat()
+            setStroke(dp(ctx, 2), Color.WHITE)
+        }
+        val normal = GradientDrawable().apply {
+            setColor(normalFill)
+            cornerRadius = dp(ctx, radiusDp).toFloat()
+            setStroke(dp(ctx, 1), borderNormal)
+        }
+        return StateListDrawable().apply {
+            addState(intArrayOf(android.R.attr.state_focused), focused)
+            addState(intArrayOf(android.R.attr.state_pressed), focused)
+            addState(intArrayOf(), normal)
+        }
+    }
+
     private fun buildStudyRootView(
         ctx: Context,
         tvDisplay: JSONObject,
@@ -244,8 +267,12 @@ object StudyBoardOverlayManager {
         val isLate = hour >= 21
         val nowDate = Date()
         val clockStr = SimpleDateFormat("HH:mm", Locale.getDefault()).format(nowDate)
-        val dateStr = SimpleDateFormat("EEEE, dd/MM", Locale("vi", "VN")).format(nowDate)
+        val dateStr = SimpleDateFormat(
+            if (TvStrings.isEn()) "EEEE, MMM dd" else "EEEE, dd/MM",
+            if (TvStrings.isEn()) Locale.ENGLISH else Locale("vi", "VN")
+        ).format(nowDate)
         val todayYmd = SimpleDateFormat("yyyy-MM-dd", Locale.US).format(nowDate)
+        val requirePinToDismiss = PolicyRepository.getOverlayDismissMode() != "REMOTE_DIRECT"
 
         val todayKey = dayKeyFromCalendar(cal)
         val tomorrowCal = (cal.clone() as Calendar).apply { add(Calendar.DAY_OF_YEAR, 1) }
@@ -257,29 +284,65 @@ object StudyBoardOverlayManager {
 
         val bgColor = if (isLate) Color.parseColor("#3B0812") else Color.parseColor("#061028")
 
-        val wrapper = object : FrameLayout(ctx) {
+        lateinit var wrapper: FrameLayout
+        lateinit var btnCloseRef: Button
+
+        val requestDismiss = {
+            if (requirePinToDismiss) {
+                if (pinPrompt?.isShowing != true) {
+                    val helper = OverlayPinPromptHelper(
+                        context = ctx,
+                        host = wrapper,
+                        onVerified = { dismissOnMain() },
+                        onCancelled = { btnCloseRef.requestFocus() }
+                    )
+                    pinPrompt = helper
+                    helper.show()
+                }
+            } else {
+                dismissOnMain()
+            }
+        }
+
+        wrapper = object : FrameLayout(ctx) {
             override fun dispatchKeyEvent(event: KeyEvent): Boolean {
-                if (event.action == KeyEvent.ACTION_UP) {
+                if (pinPrompt?.isShowing == true) {
+                    if (pinPrompt?.handleDispatchKeyEvent(event) == true) return true
+                    return super.dispatchKeyEvent(event)
+                }
+                if (event.action == KeyEvent.ACTION_DOWN) {
                     when (event.keyCode) {
                         KeyEvent.KEYCODE_BACK, KeyEvent.KEYCODE_ESCAPE -> {
-                            dismissOnMain()
+                            requestDismiss()
+                            return true
+                        }
+                        KeyEvent.KEYCODE_DPAD_UP -> {
+                            for (sv in activeScrollViews) sv.smoothScrollBy(0, -110)
+                            return true
+                        }
+                        KeyEvent.KEYCODE_DPAD_DOWN -> {
+                            for (sv in activeScrollViews) sv.smoothScrollBy(0, 110)
                             return true
                         }
                         KeyEvent.KEYCODE_DPAD_LEFT -> {
-                            if (currentMode != "all_grid" && childrenArr.length() > 1) {
+                            if (currentMode != "all_grid" && childrenArr.length() > 1 && findFocus() !== btnCloseRef) {
                                 spotlightIndex = (spotlightIndex - 1 + childrenArr.length()) % childrenArr.length()
                                 showOnMain(ctx, currentMode, null, isRotateTick = true)
                                 return true
                             }
                         }
                         KeyEvent.KEYCODE_DPAD_RIGHT -> {
-                            if (currentMode != "all_grid" && childrenArr.length() > 1) {
+                            if (currentMode != "all_grid" && childrenArr.length() > 1 && findFocus() !== btnCloseRef) {
                                 spotlightIndex = (spotlightIndex + 1) % childrenArr.length()
                                 showOnMain(ctx, currentMode, null, isRotateTick = true)
                                 return true
                             }
                         }
                     }
+                } else if (event.action == KeyEvent.ACTION_UP &&
+                    (event.keyCode == KeyEvent.KEYCODE_BACK || event.keyCode == KeyEvent.KEYCODE_ESCAPE)
+                ) {
+                    return true
                 }
                 return super.dispatchKeyEvent(event)
             }
@@ -308,7 +371,14 @@ object StudyBoardOverlayManager {
         topBar.addView(clockTv, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
 
         val statusTv = TextView(ctx).apply {
-            text = if (isLate) "🚨 ĐÃ MUỘN — HOÀN THÀNH NỐT & ĐI NGỦ" else "📚 BẢNG HỌC TẬP & BÀI CÔ GIAO (${childrenArr.length()} BÉ)"
+            text = if (isLate) {
+                TvStrings.t("🚨 ĐÃ MUỘN — HOÀN THÀNH NỐT & ĐI NGỦ", "🚨 IT'S LATE — WRAP UP & BEDTIME")
+            } else {
+                TvStrings.t(
+                    "📚 BẢNG HỌC TẬP & BÀI CÔ GIAO (${childrenArr.length()} BÉ)",
+                    "📚 STUDY BOARD & TEACHER NOTES (${childrenArr.length()} KIDS)"
+                )
+            }
             setTextColor(if (isLate) Color.parseColor("#FEF08A") else Color.parseColor("#E0F2FE"))
             setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f)
             setTypeface(null, Typeface.BOLD)
@@ -319,13 +389,18 @@ object StudyBoardOverlayManager {
 
         if (childrenArr.length() > 1) {
             val btnSwitchMode = Button(ctx).apply {
-                text = if (layoutMode == "all_grid") "🔄 Từng bé" else "👥 Cả ${childrenArr.length()} bé"
+                text = if (layoutMode == "all_grid") {
+                    TvStrings.t("🔄 Từng bé", "🔄 Rotate kids")
+                } else {
+                    TvStrings.t("👥 Cả ${childrenArr.length()} bé", "👥 All ${childrenArr.length()} kids")
+                }
                 isAllCaps = false
                 setTextColor(Color.WHITE)
                 setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f)
                 setTypeface(null, Typeface.BOLD)
-                background = roundedBg(Color.parseColor("#334155"), Color.parseColor("#94A3B8"), 10, 1, ctx)
+                background = focusableBtnBg(ctx, Color.parseColor("#334155"), Color.parseColor("#0284C7"), Color.parseColor("#94A3B8"))
                 setPadding(dp(ctx, 12), dp(ctx, 4), dp(ctx, 12), dp(ctx, 4))
+                isFocusable = true
                 setOnClickListener {
                     val nextMode = if (currentMode == "all_grid") "spotlight" else "all_grid"
                     showOnMain(ctx, nextMode, null, isRotateTick = false)
@@ -336,17 +411,27 @@ object StudyBoardOverlayManager {
             })
         }
 
-        val btnClose = Button(ctx).apply {
-            text = "▶ Đóng"
+        btnCloseRef = Button(ctx).apply {
+            text = if (requirePinToDismiss) {
+                TvStrings.t("🔒 Đóng (PIN)", "🔒 Close (PIN)")
+            } else {
+                TvStrings.t("▶ Đóng", "▶ Close")
+            }
             isAllCaps = false
             setTextColor(Color.WHITE)
             setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f)
             setTypeface(null, Typeface.BOLD)
-            background = roundedBg(Color.parseColor("#16A34A"), Color.parseColor("#4ADE80"), 10, 1, ctx)
+            background = focusableBtnBg(
+                ctx,
+                if (requirePinToDismiss) Color.parseColor("#B45309") else Color.parseColor("#16A34A"),
+                Color.parseColor("#22C55E"),
+                if (requirePinToDismiss) Color.parseColor("#FACC15") else Color.parseColor("#4ADE80")
+            )
             setPadding(dp(ctx, 14), dp(ctx, 4), dp(ctx, 14), dp(ctx, 4))
-            setOnClickListener { dismissOnMain() }
+            isFocusable = true
+            setOnClickListener { requestDismiss() }
         }
-        topBar.addView(btnClose, LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, dp(ctx, 38)).apply {
+        topBar.addView(btnCloseRef, LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, dp(ctx, 38)).apply {
             leftMargin = dp(ctx, 8)
         })
         root.addView(topBar, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply {
@@ -365,12 +450,23 @@ object StudyBoardOverlayManager {
         }
         root.addView(contentHost, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f))
 
-        // 3. BRIGHT FOOTER BANNER
-        val bannerMsg = tvDisplay.optString("bannerMessage", "Các con nhớ hoàn thành bài tập tối nay & soạn cặp cho ngày mai nhé!")
+        // 3. BRIGHT FOOTER BANNER + REMOTE CONTROL HINT
+        val rawBanner = tvDisplay.optString("bannerMessage", "")
+        val bannerMsg = if (rawBanner.isBlank() || (TvStrings.isEn() && rawBanner.contains("Các con nhớ hoàn thành"))) {
+            TvStrings.t(
+                "Các con nhớ hoàn thành bài tập tối nay & soạn cặp cho ngày mai nhé!",
+                "Finish tonight's homework & pack your school bag for tomorrow!"
+            )
+        } else rawBanner
+        val remoteHint = if (requirePinToDismiss) {
+            TvStrings.t("🎮 Remote: BACK / OK → Nhập PIN tắt", "🎮 Remote: BACK / OK → Enter PIN to close")
+        } else {
+            TvStrings.t("🎮 Remote: BACK / OK để đóng", "🎮 Remote: BACK / OK to close")
+        }
         val footer = TextView(ctx).apply {
-            text = "💬 $bannerMsg"
+            text = "💬 $bannerMsg   •   $remoteHint"
             setTextColor(Color.parseColor("#FEF08A"))
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 14.5f)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f)
             setTypeface(null, Typeface.BOLD)
             background = roundedBg(Color.parseColor("#CC0F172A"), Color.parseColor("#66FACC15"), 12, 1, ctx)
             setPadding(dp(ctx, 14), dp(ctx, 8), dp(ctx, 14), dp(ctx, 8))
@@ -381,6 +477,7 @@ object StudyBoardOverlayManager {
             topMargin = dp(ctx, 10)
         })
 
+        wrapper.post { btnCloseRef.requestFocus() }
         return wrapper
     }
 
@@ -477,7 +574,7 @@ object StudyBoardOverlayManager {
             val end = ec.optString("endTime", "")
             val note = ec.optString("note", "")
             listWrap.addView(TextView(ctx).apply {
-                text = "🏫 Học thêm: ${ec.optString("name", "")}" +
+                text = TvStrings.t("🏫 Học thêm: ", "🏫 Extra class: ") + ec.optString("name", "") +
                     (if (start.isNotBlank()) " [$start–$end]" else "") +
                     (if (note.isNotBlank()) " • 🎒 $note" else "")
                 setTextColor(Color.parseColor("#E0F2FE"))
@@ -494,7 +591,10 @@ object StudyBoardOverlayManager {
         val activeItems = getActiveTodayItems(child, todayYmd)
         if (activeItems.isEmpty()) {
             listWrap.addView(TextView(ctx).apply {
-                text = "✨ Hôm nay chưa có bài tập cô giao thêm — con nhớ ôn bài và soạn sách vở ngày mai!"
+                text = TvStrings.t(
+                    "✨ Hôm nay chưa có bài tập cô giao thêm — con nhớ ôn bài và soạn sách vở ngày mai!",
+                    "✨ No extra teacher assignments today — review your notes & pack for tomorrow!"
+                )
                 setTextColor(Color.parseColor("#CBD5E1"))
                 setTextSize(TypedValue.COMPLEX_UNIT_SP, textSp - 0.5f)
                 setPadding(dp(ctx, 4), dp(ctx, 6), dp(ctx, 4), dp(ctx, 6))
@@ -510,9 +610,9 @@ object StudyBoardOverlayManager {
                 val isLastDay = validUntil.isNotBlank() && validUntil == todayYmd
 
                 val badgeParts = mutableListOf<String>()
-                if (timeStr.isNotBlank()) badgeParts.add(if (overdue) "⏰ Quá giờ $timeStr" else "⏰ $timeStr")
-                if (isLastDay) badgeParts.add("🔥 Hạn cuối hôm nay")
-                else if (validUntil.isNotBlank()) badgeParts.add("⏳ Đến ${shortDateVn(validUntil)}")
+                if (timeStr.isNotBlank()) badgeParts.add(if (overdue) TvStrings.t("⏰ Quá giờ $timeStr", "⏰ Overdue $timeStr") else "⏰ $timeStr")
+                if (isLastDay) badgeParts.add(TvStrings.t("🔥 Hạn cuối hôm nay", "🔥 Due today"))
+                else if (validUntil.isNotBlank()) badgeParts.add(TvStrings.t("⏳ Đến ${shortDateVn(validUntil)}", "⏳ Until ${shortDateVn(validUntil)}"))
                 if (dayLabel.isNotBlank()) badgeParts.add(dayLabel)
 
                 val icon = if (source == "zalo") "💬 " else if (overdue) "⏰ " else "📌 "
@@ -558,7 +658,7 @@ object StudyBoardOverlayManager {
         }
         if (tomSubjects.isNotBlank()) {
             bottomWrap.addView(TextView(ctx).apply {
-                text = "📘 Mai ($tomorrowLabel): $tomSubjects"
+                text = TvStrings.t("📘 Mai ($tomorrowLabel): $tomSubjects", "📘 Tomorrow ($tomorrowLabel): $tomSubjects")
                 setTextColor(Color.parseColor("#7DD3FC"))
                 setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f)
                 setTypeface(null, Typeface.BOLD)
@@ -568,7 +668,7 @@ object StudyBoardOverlayManager {
         }
         if (packSummary.isNotBlank()) {
             bottomWrap.addView(TextView(ctx).apply {
-                text = "🎒 MANG THEO / ĐỒNG PHỤC: $packSummary"
+                text = TvStrings.t("🎒 MANG THEO / ĐỒNG PHỤC: $packSummary", "🎒 PACK / UNIFORM: $packSummary")
                 setTextColor(Color.parseColor("#FEF08A"))
                 setTextSize(TypedValue.COMPLEX_UNIT_SP, 13.5f)
                 setTypeface(null, Typeface.BOLD)
@@ -630,7 +730,10 @@ object StudyBoardOverlayManager {
         val grade = child.optString("grade", "")
         val avatar = child.optString("avatar", "👦")
         left.addView(TextView(ctx).apply {
-            text = "📢 BÀI CÔ GIAO & HÔM NAY — $avatar ${name.uppercase()} ${if (grade.isNotBlank()) "($grade)" else ""}"
+            text = TvStrings.t(
+                "📢 BÀI CÔ GIAO & HÔM NAY — $avatar ${name.uppercase()} ${if (grade.isNotBlank()) "($grade)" else ""}",
+                "📢 TEACHER NOTES & TODAY — $avatar ${name.uppercase()} ${if (grade.isNotBlank()) "($grade)" else ""}"
+            )
             setTextColor(Color.WHITE)
             setTextSize(TypedValue.COMPLEX_UNIT_SP, 19f)
             setTypeface(null, Typeface.BOLD)
@@ -704,13 +807,13 @@ object StudyBoardOverlayManager {
             setPadding(dp(ctx, 16), dp(ctx, 14), dp(ctx, 16), dp(ctx, 14))
         }
         tomBox.addView(TextView(ctx).apply {
-            text = "📘 NGÀY MAI (${tomorrowLabel.uppercase()})"
+            text = TvStrings.t("📘 NGÀY MAI (${tomorrowLabel.uppercase()})", "📘 TOMORROW (${tomorrowLabel.uppercase()})")
             setTextColor(Color.parseColor("#7DD3FC"))
             setTextSize(TypedValue.COMPLEX_UNIT_SP, 17.5f)
             setTypeface(null, Typeface.BOLD)
         })
         tomBox.addView(TextView(ctx).apply {
-            text = if (tomSubjects.isNotBlank()) tomSubjects else "Chưa cập nhật TKB ngày mai"
+            text = if (tomSubjects.isNotBlank()) tomSubjects else TvStrings.t("Chưa cập nhật TKB ngày mai", "No classes scheduled tomorrow")
             setTextColor(Color.WHITE)
             setTextSize(TypedValue.COMPLEX_UNIT_SP, 15.5f)
             setTypeface(null, Typeface.BOLD)
@@ -719,7 +822,7 @@ object StudyBoardOverlayManager {
         })
         if (packSummary.isNotBlank()) {
             tomBox.addView(TextView(ctx).apply {
-                text = "🎒 TỐI NAY CẦN CHUẨN BỊ:\n$packSummary"
+                text = TvStrings.t("🎒 TỐI NAY CẦN CHUẨN BỊ:\n$packSummary", "🎒 PACK TONIGHT:\n$packSummary")
                 setTextColor(Color.parseColor("#FEF08A"))
                 setTextSize(TypedValue.COMPLEX_UNIT_SP, 15f)
                 setTypeface(null, Typeface.BOLD)
@@ -737,7 +840,7 @@ object StudyBoardOverlayManager {
             setPadding(dp(ctx, 16), dp(ctx, 14), dp(ctx, 16), dp(ctx, 14))
         }
         daBox.addView(TextView(ctx).apply {
-            text = "📅 NGÀY KIA (${dayAfterLabel.uppercase()}) & SẮP TỚI"
+            text = TvStrings.t("📅 NGÀY KIA (${dayAfterLabel.uppercase()}) & SẮP TỚI", "📅 UPCOMING (${dayAfterLabel.uppercase()})")
             setTextColor(Color.parseColor("#D8B4FE"))
             setTextSize(TypedValue.COMPLEX_UNIT_SP, 16.5f)
             setTypeface(null, Typeface.BOLD)
@@ -746,7 +849,7 @@ object StudyBoardOverlayManager {
         val daExtra = getExtraClassesForDay(child, dayAfterKey)
         if (daArr.length() == 0 && daExtra.isEmpty()) {
             daBox.addView(TextView(ctx).apply {
-                text = "Chưa có lịch kiểm tra hoặc sự kiện đặc biệt."
+                text = TvStrings.t("Chưa có lịch kiểm tra hoặc sự kiện đặc biệt.", "No upcoming tests or events.")
                 setTextColor(Color.parseColor("#94A3B8"))
                 setTextSize(TypedValue.COMPLEX_UNIT_SP, 14.5f)
             }, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply {
@@ -848,7 +951,7 @@ object StudyBoardOverlayManager {
         child.optJSONArray("uniformDays")?.let { uArr ->
             for (i in 0 until uArr.length()) {
                 if (uArr.optString(i) == tomorrowKey) {
-                    packList.add("Mặc đồng phục trường")
+                    packList.add(TvStrings.t("Mặc đồng phục trường", "School uniform"))
                     break
                 }
             }
@@ -878,14 +981,26 @@ object StudyBoardOverlayManager {
         val m = parts[1].toIntOrNull() ?: return ymd
         val d = parts[2].toIntOrNull() ?: return ymd
         val c = Calendar.getInstance().apply { set(y, m - 1, d) }
-        val shortDay = when (c.get(Calendar.DAY_OF_WEEK)) {
-            Calendar.MONDAY -> "T2"
-            Calendar.TUESDAY -> "T3"
-            Calendar.WEDNESDAY -> "T4"
-            Calendar.THURSDAY -> "T5"
-            Calendar.FRIDAY -> "T6"
-            Calendar.SATURDAY -> "T7"
-            else -> "CN"
+        val shortDay = if (TvStrings.isEn()) {
+            when (c.get(Calendar.DAY_OF_WEEK)) {
+                Calendar.MONDAY -> "Mon"
+                Calendar.TUESDAY -> "Tue"
+                Calendar.WEDNESDAY -> "Wed"
+                Calendar.THURSDAY -> "Thu"
+                Calendar.FRIDAY -> "Fri"
+                Calendar.SATURDAY -> "Sat"
+                else -> "Sun"
+            }
+        } else {
+            when (c.get(Calendar.DAY_OF_WEEK)) {
+                Calendar.MONDAY -> "T2"
+                Calendar.TUESDAY -> "T3"
+                Calendar.WEDNESDAY -> "T4"
+                Calendar.THURSDAY -> "T5"
+                Calendar.FRIDAY -> "T6"
+                Calendar.SATURDAY -> "T7"
+                else -> "CN"
+            }
         }
         return "$shortDay ($d/$m)"
     }
@@ -908,13 +1023,25 @@ object StudyBoardOverlayManager {
         else -> "sun"
     }
 
-    private fun dayLabelFromCalendar(cal: Calendar): String = when (cal.get(Calendar.DAY_OF_WEEK)) {
-        Calendar.MONDAY -> "Thứ Hai"
-        Calendar.TUESDAY -> "Thứ Ba"
-        Calendar.WEDNESDAY -> "Thứ Tư"
-        Calendar.THURSDAY -> "Thứ Năm"
-        Calendar.FRIDAY -> "Thứ Sáu"
-        Calendar.SATURDAY -> "Thứ Bảy"
-        else -> "Chủ Nhật"
+    private fun dayLabelFromCalendar(cal: Calendar): String = if (TvStrings.isEn()) {
+        when (cal.get(Calendar.DAY_OF_WEEK)) {
+            Calendar.MONDAY -> "Monday"
+            Calendar.TUESDAY -> "Tuesday"
+            Calendar.WEDNESDAY -> "Wednesday"
+            Calendar.THURSDAY -> "Thursday"
+            Calendar.FRIDAY -> "Friday"
+            Calendar.SATURDAY -> "Saturday"
+            else -> "Sunday"
+        }
+    } else {
+        when (cal.get(Calendar.DAY_OF_WEEK)) {
+            Calendar.MONDAY -> "Thứ Hai"
+            Calendar.TUESDAY -> "Thứ Ba"
+            Calendar.WEDNESDAY -> "Thứ Tư"
+            Calendar.THURSDAY -> "Thứ Năm"
+            Calendar.FRIDAY -> "Thứ Sáu"
+            Calendar.SATURDAY -> "Thứ Bảy"
+            else -> "Chủ Nhật"
+        }
     }
 }

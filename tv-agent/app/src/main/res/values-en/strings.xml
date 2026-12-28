@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">TV Guard</string>
+    <string name="accessibility_service_label">TV Guard - App &amp; Screen Control</string>
+    <string name="accessibility_service_desc">Monitors open apps and enforces screen-time limits, parent reminders, and study boards on Android TV and Tablet.</string>
+    <string name="device_admin_label">TV Guard — Uninstall Protection</string>
+    <string name="device_admin_desc">Protects TV Guard from unauthorized uninstallation on kids tablets.</string>
+</resources>

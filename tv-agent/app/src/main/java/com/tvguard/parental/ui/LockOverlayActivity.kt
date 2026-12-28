@@ -20,6 +20,7 @@ import com.tvguard.parental.databinding.ActivityLockOverlayBinding
 import com.tvguard.parental.databinding.ActivityLockOverlayTabletBinding
 import com.tvguard.parental.util.CryptoUtils
 import com.tvguard.parental.util.DeviceProfile
+import com.tvguard.parental.util.TvStrings
 
 class LockOverlayActivity : AppCompatActivity() {
 
@@ -161,9 +162,9 @@ class LockOverlayActivity : AppCompatActivity() {
 
         if (isParentGate) {
             ivIcon.setImageResource(R.drawable.ic_shield)
-            tvTitle.text = "TV Guard — Phụ huynh"
-            tvSubtitle.text = LockReason.PARENT_SETTINGS.label
-            btnHome.text = "Thoát"
+            tvTitle.text = TvStrings.t("TV Guard — Phụ huynh", "TV Guard — Parent Access")
+            tvSubtitle.text = LockReason.PARENT_SETTINGS.localizedLabel()
+            btnHome.text = TvStrings.t("Thoát", "Exit")
             tabletBinding?.btnRequestTime?.visibility = View.GONE
             tvBinding?.tvRequestHint?.visibility = View.GONE
             return
@@ -172,7 +173,7 @@ class LockOverlayActivity : AppCompatActivity() {
         val pm = packageManager
         val appLabel = if (targetPackage == "__DEVICE_SCREEN__") {
             ivIcon.setImageResource(R.drawable.ic_shield)
-            if (isTabletMode) "Toàn bộ Tablet" else "Toàn bộ TV"
+            if (isTabletMode) TvStrings.t("Toàn bộ Tablet", "Whole Tablet") else TvStrings.t("Toàn bộ TV", "Whole TV")
         } else {
             runCatching {
                 val info = pm.getApplicationInfo(targetPackage, 0)
@@ -190,28 +191,28 @@ class LockOverlayActivity : AppCompatActivity() {
         tvSubtitle.text = when (lockReason) {
             LockReason.TIME_LIMIT -> {
                 val totalAllowed = policy.effectiveDailyLimitMinutes() + policy.effectiveBonusMinutes(PolicyRepository.todayDate())
-                "Đã hết thời gian xem hôm nay ($usedMin/$totalAllowed phút)"
+                TvStrings.t("Đã hết thời gian xem hôm nay ($usedMin/$totalAllowed phút)", "Daily limit reached ($usedMin/$totalAllowed min)")
             }
             LockReason.FAMILY_QUOTA -> {
                 val fq = PolicyRepository.getFamilyQuotaConfig()
                 val totalAllowed = fq.effectiveLimitMinutes() + fq.effectiveBonusMinutes(PolicyRepository.todayDate())
                 val familyUsedMin = PolicyRepository.getTotalFamilyUsedSecondsToday() / 60
-                "Đã hết tổng thời gian chung TV + Tablet hôm nay ($familyUsedMin/$totalAllowed phút)"
+                TvStrings.t("Đã hết tổng thời gian chung TV + Tablet hôm nay ($familyUsedMin/$totalAllowed phút)", "Shared family limit reached ($familyUsedMin/$totalAllowed min)")
             }
             LockReason.DEVICE_TIME_LIMIT -> {
                 val g = PolicyRepository.getGlobalConfig()
                 val bonus = if (g.deviceBonusDate == PolicyRepository.todayDate()) g.deviceBonusMinutesToday else 0
                 val totalAllowed = g.deviceDailyLimitMinutes + bonus
                 val devUsedMin = PolicyRepository.getCountedUsedSecondsToday() / 60
-                "Đã hết tổng thời gian dùng máy hôm nay ($devUsedMin/$totalAllowed phút)"
+                TvStrings.t("Đã hết tổng thời gian dùng máy hôm nay ($devUsedMin/$totalAllowed phút)", "Daily device time limit reached ($devUsedMin/$totalAllowed min)")
             }
             LockReason.WARNING_AUTO_LOCK -> {
-                "🔒 Máy đã tự động khóa sau cảnh báo của Bố/Mẹ — cần phụ huynh mở khóa"
+                TvStrings.t("🔒 Máy đã tự động khóa sau cảnh báo của Bố/Mẹ — cần phụ huynh mở khóa", "🔒 Device auto-locked after parent warning — parent PIN required")
             }
             LockReason.CONTENT_BLOCKED -> {
-                customDetail.ifBlank { PolicyRepository.lastContentBlockDetail.ifBlank { lockReason.label } }
+                customDetail.ifBlank { PolicyRepository.lastContentBlockDetail.ifBlank { lockReason.localizedLabel() } }
             }
-            else -> lockReason.label
+            else -> lockReason.localizedLabel()
         }
 
         val canRequestMore = lockReason == LockReason.TIME_LIMIT ||
@@ -220,15 +221,17 @@ class LockOverlayActivity : AppCompatActivity() {
         if (isTabletMode) {
             tabletBinding?.btnRequestTime?.visibility =
                 if (canRequestMore) View.VISIBLE else View.GONE
-            tabletBinding?.btnRequestTime?.text = "🙋 Xin thêm 15 phút"
+            tabletBinding?.btnRequestTime?.text = TvStrings.t("🙋 Xin thêm 15 phút", "🙋 Request +15 min")
             tabletBinding?.btnRequestTime?.isEnabled = true
         } else {
             tvBinding?.tvRequestHint?.visibility =
                 if (canRequestMore) View.VISIBLE else View.GONE
-            tvBinding?.tvRequestHint?.text =
-                "Bấm phím PLAY/PAUSE trên Remote để gửi yêu cầu xin thêm 15 phút"
+            tvBinding?.tvRequestHint?.text = TvStrings.t(
+                "Bấm phím PLAY/PAUSE trên Remote để gửi yêu cầu xin thêm 15 phút",
+                "Press PLAY/PAUSE on Remote to ask parent for +15 minutes"
+            )
         }
-        btnHome.text = "Về màn hình chính"
+        btnHome.text = TvStrings.t("Về màn hình chính", "Go to Home")
     }
 
     // ==================== TABLET TOUCH UI ====================
