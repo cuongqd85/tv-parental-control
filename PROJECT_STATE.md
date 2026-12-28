@@ -32,12 +32,12 @@ _(Chưa có chỉ đạo mới từ Web Command Center — có thể thêm 24/7 
 ---
 
 ## 🚧 Đang làm dở (In Progress)
-- Đã deploy live Web 4G `v10.0.0` (`https://tv-control-e1d8e.web.app`), build & kiểm toán sạch APK Release `v10.0.0` (`1.83 MB`) + All-in-One Setup ZIP `v10.0.0` (`8.12 MB`), deploy Worker `khcc-social-pilot` (`https://khcc-social-pilot.cuongqd.workers.dev`), và đẩy mã nguồn + tag `v10.0.0` lên GitHub.
+- Sạch hoàn toàn tại mốc phát hành chính thức **TV Guard `v10.0.0`** (Web 4G + GitHub Release + Auto-OTA Firebase + KHCC Social Pilot + Video VN/EN + Google Drive Mirror).
 
 ---
 
 ## 🎯 Bước tiếp theo (Next Actions)
-- [ ] Đính kèm `TVGuard-v10.0.0-community-release.apk` & `TVGuard-AllInOne-Setup-v10.0.0.zip` vào GitHub Release `v10.0.0` và chạy `scripts/publish-ota.ps1` để kích hoạt Auto-OTA trên TV/Tablet.
+- [ ] Cập nhật 1 chạm `v10.0.0` trên TV & Tablet qua Auto-OTA (hoặc nút `⬆️ Cập nhật` trên Web 4G `https://tv-control-e1d8e.web.app`).
 - [ ] Theo dõi lịch đăng tự động 2 video mới (`DEMO_TV_Guard_walkthrough_9x16.mp4` VN & `DEMO_TV_Guard_walkthrough_9x16_EN.mp4` EN) trên KHCC Social Pilot & hàng đợi `G:\My Drive\KHCC_Publish_Queue\`.
 
 ---
