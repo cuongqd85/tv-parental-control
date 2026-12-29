@@ -565,9 +565,9 @@ class MainActivity : AppCompatActivity() {
             dBinding.btnToggleForceLock.text =
                 "Chặn khẩn cấp ngay: ${if (policy.forceLocked) "ĐANG CHẶN" else "TẮT"}"
             dBinding.btnCustomPassword.text = if (policy.customAuthEnabled) {
-                "Mật khẩu riêng: ${policy.customAuthMode.displayName}"
+                TvStrings.t("Mã PIN riêng: ĐANG BẬT", "Custom PIN: ON")
             } else {
-                "Mật khẩu: Dùng mật khẩu chung"
+                TvStrings.t("Mã PIN: Dùng PIN chung", "PIN: Use Master PIN")
             }
         }
 
@@ -643,121 +643,63 @@ class MainActivity : AppCompatActivity() {
     private fun showPasswordSetupDialog(targetPackage: String?) {
         val dBinding = DialogPasswordSetupBinding.inflate(LayoutInflater.from(this))
         val isMaster = targetPackage == null
-        val modes = AuthMode.entries
-        var selectedMode = if (isMaster) {
-            PolicyRepository.getGlobalConfig().masterAuth.mode
+
+        dBinding.tvPwdDialogTitle.text = if (isMaster) {
+            TvStrings.t("🔐 Đổi mã PIN phụ huynh", "🔐 Parent PIN")
         } else {
-            PolicyRepository.getPolicy(targetPackage!!).customAuthMode
+            TvStrings.t("🔐 Đặt mã PIN riêng cho ứng dụng", "🔐 App-specific PIN")
         }
-        var recordedDpad: String? = null
-
-        dBinding.tvPwdDialogTitle.text =
-            if (isMaster) "Cài đặt Mật khẩu chung (Master)" else "Đặt mật khẩu riêng cho ứng dụng"
+        dBinding.tvPwdHint.text = TvStrings.t(
+            "Chỉ dùng 1 mã PIN (4–6 số). Trên TV tự nhập kín bằng phím điều hướng: ↑↓ đổi hàng • ← 1 | OK 2 | → 3.",
+            "Single 4–6 digit PIN. TV uses stealth D-pad wheel automatically: ↑↓ row • ← 1 | OK 2 | → 3."
+        )
+        dBinding.etNewPin.hint = TvStrings.t("Nhập mã PIN mới (4–6 số)", "Enter new PIN (4–6 digits)")
+        dBinding.btnUseMasterInstead.text = TvStrings.t("Quay lại dùng mã PIN chung", "Use Master PIN instead")
+        dBinding.btnSavePwd.text = TvStrings.t("💾 Lưu mã PIN", "💾 Save PIN")
         dBinding.btnUseMasterInstead.visibility = if (isMaster) View.GONE else View.VISIBLE
-
-        fun render() {
-            dBinding.btnCycleAuthMode.text = "Chế độ: ${selectedMode.displayName}"
-            dBinding.btnRecordDpad.text = if (recordedDpad != null) {
-                "Chuỗi D-pad mới: ${CryptoUtils.formatDpadReadable(recordedDpad!!)}"
-            } else {
-                "Bấm OK để ghi chuỗi phím mũi tên D-pad mới"
-            }
-        }
 
         val dialog = AlertDialog.Builder(this)
             .setView(dBinding.root)
             .create()
 
-        dBinding.btnCycleAuthMode.setOnClickListener {
-            val idx = modes.indexOf(selectedMode)
-            selectedMode = modes[(idx + 1) % modes.size]
-            render()
-        }
-        dBinding.btnRecordDpad.setOnClickListener {
-            showDpadRecorderDialog { seq ->
-                recordedDpad = seq
-                render()
-            }
-        }
         dBinding.btnUseMasterInstead.setOnClickListener {
             if (targetPackage != null) {
                 val existing = PolicyRepository.getPolicy(targetPackage)
                 PolicyRepository.savePolicy(existing.copy(customAuthEnabled = false))
-                Toast.makeText(this, "Đã chuyển về dùng mật khẩu chung", Toast.LENGTH_SHORT).show()
+                Toast.makeText(this, TvStrings.t("Đã chuyển về dùng mã PIN chung", "Switched back to Master PIN"), Toast.LENGTH_SHORT).show()
             }
             dialog.dismiss()
             refreshUi()
         }
         dBinding.btnSavePwd.setOnClickListener {
             val newPin = dBinding.etNewPin.text.toString().trim()
-            if (newPin.isNotEmpty() && newPin.length !in 4..6) {
-                Toast.makeText(this, "Mã PIN phải có từ 4 đến 6 chữ số", Toast.LENGTH_SHORT).show()
+            if (newPin.length !in 4..6 || !newPin.all { it.isDigit() }) {
+                Toast.makeText(this, TvStrings.t("Mã PIN phải gồm 4 đến 6 chữ số", "PIN must be 4 to 6 digits"), Toast.LENGTH_SHORT).show()
                 return@setOnClickListener
             }
 
             if (isMaster) {
                 PolicyRepository.updateMasterAuth(
-                    mode = selectedMode,
-                    newPinPlain = newPin.ifEmpty { null },
-                    newDpadPlain = recordedDpad
+                    mode = AuthMode.PIN_ONLY,
+                    newPinPlain = newPin,
+                    newDpadPlain = null
                 )
+                PolicyRepository.updateStealthPinEnabled(true)
             } else {
                 val existing = PolicyRepository.getPolicy(targetPackage!!)
-                val master = PolicyRepository.getGlobalConfig().masterAuth
                 val updated = existing.copy(
                     customAuthEnabled = true,
-                    customAuthMode = selectedMode,
-                    customPinHash = if (newPin.isNotEmpty()) CryptoUtils.hashSecret(newPin)
-                    else existing.customPinHash.ifBlank { master.pinHash },
-                    customDpadHash = if (!recordedDpad.isNullOrBlank()) CryptoUtils.hashSecret(recordedDpad!!)
-                    else existing.customDpadHash.ifBlank { master.dpadHash }
+                    customAuthMode = AuthMode.PIN_ONLY,
+                    customPinHash = CryptoUtils.hashSecret(newPin)
                 )
                 PolicyRepository.savePolicy(updated)
             }
-            Toast.makeText(this, "Đã lưu cài đặt mật khẩu!", Toast.LENGTH_SHORT).show()
+            Toast.makeText(this, TvStrings.t("✅ Đã lưu mã PIN mới!", "✅ PIN saved!"), Toast.LENGTH_SHORT).show()
             dialog.dismiss()
             refreshUi()
         }
 
-        render()
         dialog.show()
-    }
-
-    private fun showDpadRecorderDialog(onRecorded: (String) -> Unit) {
-        val seq = mutableListOf<String>()
-        val dlg = AlertDialog.Builder(this)
-            .setTitle("Ghi chuỗi phím mũi tên D-pad")
-            .setMessage("Bấm 4 đến 8 phím mũi tên (↑ ↓ ← →) trên Remote TV, rồi bấm OK để lưu.\n\nĐã bấm: (trống)")
-            .setNegativeButton("Hủy", null)
-            .create()
-
-        dlg.setOnKeyListener { _, keyCode, event ->
-            if (event.action != KeyEvent.ACTION_DOWN) return@setOnKeyListener false
-            when (keyCode) {
-                KeyEvent.KEYCODE_DPAD_UP -> seq.add("U")
-                KeyEvent.KEYCODE_DPAD_DOWN -> seq.add("D")
-                KeyEvent.KEYCODE_DPAD_LEFT -> seq.add("L")
-                KeyEvent.KEYCODE_DPAD_RIGHT -> seq.add("R")
-                KeyEvent.KEYCODE_DPAD_CENTER, KeyEvent.KEYCODE_ENTER -> {
-                    if (seq.size >= 4) {
-                        onRecorded(seq.joinToString(","))
-                        dlg.dismiss()
-                    } else {
-                        Toast.makeText(this, "Cần ít nhất 4 phím mũi tên!", Toast.LENGTH_SHORT).show()
-                    }
-                    return@setOnKeyListener true
-                }
-                KeyEvent.KEYCODE_BACK -> {
-                    if (seq.isNotEmpty()) seq.removeAt(seq.lastIndex) else dlg.dismiss()
-                }
-                else -> return@setOnKeyListener false
-            }
-            if (seq.size > 8) seq.removeAt(seq.lastIndex)
-            val preview = if (seq.isEmpty()) "(trống)" else CryptoUtils.formatDpadReadable(seq.joinToString(","))
-            dlg.setMessage("Bấm 4 đến 8 phím mũi tên (↑ ↓ ← →) trên Remote TV, rồi bấm OK để lưu.\n\nĐã bấm (${seq.size}): $preview")
-            true
-        }
-        dlg.show()
     }
 
     private fun showBedtimeDialog() {

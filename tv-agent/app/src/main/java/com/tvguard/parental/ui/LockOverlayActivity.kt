@@ -140,11 +140,11 @@ class LockOverlayActivity : AppCompatActivity() {
             // Tablet has no D-pad remote: always go directly to Touch PIN stage
             enterTabletStage(InputStage.PIN)
         } else {
+            // TV unified flow: always open Stealth Circular D-Pad PIN directly
+            // (legacy DPAD_ONLY devices still supported, with MENU to switch to PIN)
             when (credential.mode) {
-                AuthMode.COMBINED -> enterTvStage(InputStage.DPAD)
-                AuthMode.EITHER -> enterTvStage(InputStage.DPAD)
                 AuthMode.DPAD_ONLY -> enterTvStage(InputStage.DPAD)
-                AuthMode.PIN_ONLY -> enterTvStage(InputStage.PIN)
+                else -> enterTvStage(InputStage.PIN)
             }
         }
     }
@@ -386,14 +386,11 @@ class LockOverlayActivity : AppCompatActivity() {
                 disableButtonFocus()
             }
             InputStage.PIN -> {
-                val useCircularWheel = PolicyRepository.getGlobalConfig().stealthPinEnabled
-                binding.tvAuthStepBadge.text = when (credential.mode) {
-                    AuthMode.COMBINED -> "Lớp 2/2: Đúng D-pad! Hãy nhập mã PIN"
-                    AuthMode.EITHER -> "Linh hoạt: Nhập mã PIN"
-                    else -> "Nhập mã PIN phụ huynh"
-                }
-                binding.btnSwitchAuthMode.text = "Chuyển sang D-pad"
-                setClassicKeypadVisible(!useCircularWheel)
+                binding.tvAuthStepBadge.text = TvStrings.t(
+                    "Nhập mã PIN phụ huynh (Vòng tròn phím kín)",
+                    "Enter Parent PIN (Stealth D-pad Wheel)"
+                )
+                setClassicKeypadVisible(false)
             }
             InputStage.BONUS -> {
                 binding.btnGoHome.isFocusable = true
@@ -424,14 +421,20 @@ class LockOverlayActivity : AppCompatActivity() {
 
         if (visible) {
             binding.btnGoHome.isFocusable = true
-            binding.btnSwitchAuthMode.isFocusable = (credential.mode == AuthMode.EITHER)
-            binding.tvPinTitle.text = "NHẬP MÃ PIN (BÀN PHÍM LƯỚI)"
-            binding.tvPinHint.text = "Di chuyển chọn số và bấm OK • Phím MENU để chuyển sang vòng tròn kín"
+            binding.btnSwitchAuthMode.isFocusable = false
+            binding.tvPinTitle.text = TvStrings.t("NHẬP MÃ PIN (BÀN PHÍM LƯỚI)", "ENTER PIN (GRID KEYPAD)")
+            binding.tvPinHint.text = TvStrings.t(
+                "Di chuyển chọn số và bấm OK • Phím MENU để quay lại vòng tròn kín",
+                "Select digits and press OK • Press MENU for stealth wheel"
+            )
             binding.gridKeypad.getChildAt(0)?.requestFocus()
         } else {
             disableButtonFocus()
-            binding.tvPinTitle.text = "NHẬP MÃ PIN (VÒNG TRÒN D-PAD KÍN)"
-            binding.tvPinHint.text = "↑ ↓ đổi hàng  •  ← Trái  |  OK Giữa  |  → Phải (không sáng số)  •  BACK xóa"
+            binding.tvPinTitle.text = TvStrings.t("NHẬP MÃ PIN PHỤ HUYNH", "ENTER PARENT PIN")
+            binding.tvPinHint.text = TvStrings.t(
+                "↑ ↓ đổi hàng  •  ← Trái | OK Giữa | → Phải (không sáng số)  •  BACK xóa",
+                "↑ ↓ change row  •  ← Left | OK Center | → Right (stealth)  •  BACK erase"
+            )
             renderWheelRows()
         }
     }
@@ -560,10 +563,6 @@ class LockOverlayActivity : AppCompatActivity() {
         if (entered.length in 4..6 && CryptoUtils.verifySecret(entered, credential.pinHash)) {
             failedAuthAttempts = 0
             pinBuffer.clear()
-            if (!isTabletMode && credential.mode == AuthMode.COMBINED && !combinedDpadPassed) {
-                enterTvStage(InputStage.DPAD)
-                return
-            }
             onFullyAuthenticated()
             return
         }
@@ -601,10 +600,6 @@ class LockOverlayActivity : AppCompatActivity() {
             failedAuthAttempts = 0
             setErrorText("")
             pinBuffer.clear()
-            if (!isTabletMode && credential.mode == AuthMode.COMBINED && !combinedDpadPassed) {
-                enterTvStage(InputStage.DPAD)
-                return
-            }
             onFullyAuthenticated()
         } else {
             pinBuffer.clear()
@@ -789,10 +784,8 @@ class LockOverlayActivity : AppCompatActivity() {
                         return true
                     }
                     KeyEvent.KEYCODE_MENU, KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE, KeyEvent.KEYCODE_INFO -> {
-                        if (credential.mode == AuthMode.EITHER) {
-                            enterTvStage(InputStage.PIN)
-                            return true
-                        }
+                        enterTvStage(InputStage.PIN)
+                        return true
                     }
                 }
             } else if (code == KeyEvent.KEYCODE_BACK) {

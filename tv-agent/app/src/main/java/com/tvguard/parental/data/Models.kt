@@ -12,7 +12,7 @@ enum class AuthMode(val displayName: String, val displayNameEn: String = display
 
     companion object {
         fun fromName(name: String?): AuthMode =
-            entries.firstOrNull { it.name == name } ?: COMBINED
+            entries.firstOrNull { it.name == name } ?: PIN_ONLY
     }
 }
 
@@ -33,7 +33,7 @@ enum class LockReason(val label: String, val labelEn: String = label) {
 }
 
 data class CredentialConfig(
-    val mode: AuthMode = AuthMode.COMBINED,
+    val mode: AuthMode = AuthMode.PIN_ONLY,
     val pinHash: String,
     val dpadHash: String
 )
@@ -164,7 +164,7 @@ data class AppPolicy(
     val safeChatCallOnly: Boolean = false, // Chế độ riêng Zalo/Messenger: cho phép Nhắn tin & Gọi điện, chỉ chặn Video/Game/Khám phá
     val forceLocked: Boolean = false,
     val customAuthEnabled: Boolean = false,
-    val customAuthMode: AuthMode = AuthMode.COMBINED,
+    val customAuthMode: AuthMode = AuthMode.PIN_ONLY,
     val customPinHash: String = "",
     val customDpadHash: String = "",
     val bonusMinutesToday: Int = 0,

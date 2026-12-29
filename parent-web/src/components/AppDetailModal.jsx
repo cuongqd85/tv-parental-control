@@ -1,6 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { hashSecret, normalizeDpad } from '../crypto';
-import DpadBuilder from './DpadBuilder';
+import { hashSecret } from '../crypto';
 
 export default function AppDetailModal({ app, onClose, onSave, onSendCommand, notify }) {
   const [limit, setLimit] = useState(0);
@@ -8,8 +7,6 @@ export default function AppDetailModal({ app, onClose, onSave, onSendCommand, no
   const [weekendLimit, setWeekendLimit] = useState(0);
   const [learningApp, setLearningApp] = useState(false);
   const [customOn, setCustomOn] = useState(false);
-  const [customMode, setCustomMode] = useState('COMBINED');
-  const [customDpad, setCustomDpad] = useState([]);
   const [customPin, setCustomPin] = useState('');
 
   useEffect(() => {
@@ -19,8 +16,6 @@ export default function AppDetailModal({ app, onClose, onSave, onSendCommand, no
     setWeekendLimit(app.weekendLimitMinutes || 0);
     setLearningApp(!!app.isLearningApp);
     setCustomOn(!!app.customAuthEnabled);
-    setCustomMode(app.customAuthMode || 'COMBINED');
-    setCustomDpad([]);
     setCustomPin('');
   }, [app]);
 
@@ -31,20 +26,15 @@ export default function AppDetailModal({ app, onClose, onSave, onSendCommand, no
       notify('Mã PIN riêng phải gồm 4–6 chữ số');
       return;
     }
-    if (customOn && customDpad.length > 0 && customDpad.length < 4) {
-      notify('Chuỗi phím mũi tên riêng phải từ 4–8 phím');
-      return;
-    }
     const patch = {
       dailyLimitMinutes: Math.max(0, Math.min(1440, Number(limit) || 0)),
       weekendScheduleEnabled: weekendOn,
       weekendLimitMinutes: Math.max(0, Math.min(1440, Number(weekendLimit) || 0)),
       isLearningApp: learningApp,
       customAuthEnabled: customOn,
-      customAuthMode: customMode
+      customAuthMode: 'PIN_ONLY'
     };
     if (customPin) patch.customPinHash = await hashSecret(customPin);
-    if (customDpad.length >= 4) patch.customDpadHash = await hashSecret(normalizeDpad(customDpad));
     await onSave(app, patch);
     onClose();
   };
@@ -141,25 +131,18 @@ export default function AppDetailModal({ app, onClose, onSave, onSendCommand, no
         </div>
 
         {customOn && (
-          <>
-            <div className="field">
-              <label>Chế độ mật khẩu riêng</label>
-              <select value={customMode} onChange={(e) => setCustomMode(e.target.value)} style={{ width: '100%' }}>
-                <option value="COMBINED">Kết hợp D-pad + PIN</option>
-                <option value="EITHER">D-pad hoặc PIN</option>
-                <option value="DPAD_ONLY">Chỉ D-pad</option>
-                <option value="PIN_ONLY">Chỉ PIN</option>
-              </select>
-            </div>
-            <div className="field">
-              <label>Chuỗi D-pad riêng (để trống giữ cũ)</label>
-              <DpadBuilder value={customDpad} onChange={setCustomDpad} />
-            </div>
-            <div className="field">
-              <label>Mã PIN riêng (4–6 số, để trống giữ cũ)</label>
-              <input type="password" inputMode="numeric" maxLength={6} value={customPin} onChange={(e) => setCustomPin(e.target.value)} style={{ width: '100%', textAlign: 'center', letterSpacing: 4 }} />
-            </div>
-          </>
+          <div className="field">
+            <label>Mã PIN riêng (4–6 số, để trống nếu giữ PIN cũ)</label>
+            <input
+              type="password"
+              inputMode="numeric"
+              maxLength={6}
+              value={customPin}
+              onChange={(e) => setCustomPin(e.target.value.replace(/\D/g, ''))}
+              placeholder="Ví dụ: 2580"
+              style={{ width: '100%', textAlign: 'center', letterSpacing: 4 }}
+            />
+          </div>
         )}
 
         <div className="row" style={{ justifyContent: 'flex-end', marginTop: 14 }}>

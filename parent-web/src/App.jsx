@@ -1074,14 +1074,19 @@ export default function App() {
   };
 
   const saveMaster = async () => {
-    if (masterPin && !/^\d{4,6}$/.test(masterPin)) return notify('Mã PIN phải gồm 4–6 chữ số');
-    if (masterDpad.length > 0 && masterDpad.length < 4) return notify('Chuỗi D-pad cần 4–8 phím');
-    const patch = { masterAuthMode: masterMode };
-    if (masterPin) { patch.masterPinHash = await hashSecret(masterPin); patch.masterPinLen = masterPin.length; }
-    if (masterDpad.length >= 4) patch.masterDpadHash = await hashSecret(normalizeDpad(masterDpad));
+    const cleanPin = (masterPin || '').trim();
+    if (!/^\d{4,6}$/.test(cleanPin)) {
+      return notify(t('Nhập mã PIN gồm 4–6 chữ số', 'Enter a 4–6 digit PIN'));
+    }
+    const patch = {
+      masterAuthMode: 'PIN_ONLY',
+      stealthPinEnabled: true,
+      masterPinHash: await hashSecret(cleanPin),
+      masterPinLen: cleanPin.length
+    };
     await updateGlobalConfig(patch);
-    setMasterPin(''); setMasterDpad([]);
-    notify('Đã cập nhật mật khẩu chung!');
+    setMasterPin('');
+    notify(t('✅ Đã lưu mã PIN phụ huynh mới!', '✅ Parent PIN saved!'));
   };
 
   const handleSaveAlerts = async (override = {}) => {
@@ -1552,8 +1557,6 @@ export default function App() {
               deviceEntries={deviceEntries}
               profileEntries={profileEntries}
               otaLatest={otaLatest}
-              masterMode={masterMode} setMasterMode={setMasterMode}
-              masterDpad={masterDpad} setMasterDpad={setMasterDpad}
               masterPin={masterPin} setMasterPin={setMasterPin}
               onSaveMaster={saveMaster}
               onUpdateGlobalConfig={updateGlobalConfig}

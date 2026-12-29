@@ -14,8 +14,11 @@ import android.view.ViewGroup
 import android.widget.Button
 import android.widget.FrameLayout
 import android.widget.GridLayout
+import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.TextView
+import androidx.core.content.ContextCompat
+import com.tvguard.parental.R
 import com.tvguard.parental.data.AuthMode
 import com.tvguard.parental.data.PolicyRepository
 import com.tvguard.parental.util.CryptoUtils
@@ -23,14 +26,14 @@ import com.tvguard.parental.util.DeviceProfile
 import com.tvguard.parental.util.TvStrings
 
 /**
- * Inline Parent PIN / D-Pad verification dialog rendered directly inside any WindowManager overlay
+ * Inline Parent PIN verification dialog rendered directly inside any WindowManager overlay
  * (WarningOverlayManager, StudyBoardOverlayManager, or VideoWarningActivity).
  *
- * Works 100% immune to Android 10-15 BAL restrictions and supports:
- * - Physical 0-9 remote keys
- * - TV Remote D-pad navigation on the 3x4 keypad (for remotes without number keys)
- * - D-pad arrow sequence mode when Master Auth is DPAD_ONLY
- * - Touch input on Tablets
+ * Works 100% immune to Android 10-15 BAL restrictions and provides:
+ * - TV: Stealth Circular D-Pad PIN (↑↓ switch row; ← = 1/4/7/0, OK = 2/5/8/0, → = 3/6/9/0 without lighting up digits)
+ *       plus direct physical 0-9 remote keys
+ * - Tablet: Touch 3x4 PIN keypad (with optional shuffled keys)
+ * - Legacy fallback: DPAD_ONLY arrow sequence if an older device still uses it
  */
 class OverlayPinPromptHelper(
     private val context: Context,
@@ -40,6 +43,8 @@ class OverlayPinPromptHelper(
 ) {
     private val pinBuffer = StringBuilder()
     private val dpadBuffer = mutableListOf<String>()
+    private var activeRow = 0
+    private var rowViews: List<TextView> = emptyList()
     private var failedAttempts = 0
     private var lockoutUntilMs = 0L
     private var overlayView: FrameLayout? = null
@@ -47,8 +52,9 @@ class OverlayPinPromptHelper(
     private var tvError: TextView? = null
     private var firstFocusableKey: View? = null
 
+    private val isTablet = DeviceProfile.isTablet(context)
     private val masterAuth = PolicyRepository.getGlobalConfig().masterAuth
-    private val isDpadOnly = !DeviceProfile.isTablet(context) && masterAuth.mode == AuthMode.DPAD_ONLY
+    private val isLegacyDpadOnly = !isTablet && masterAuth.mode == AuthMode.DPAD_ONLY
 
     val isShowing: Boolean
         get() = overlayView != null
@@ -57,6 +63,8 @@ class OverlayPinPromptHelper(
         if (overlayView != null) return
         pinBuffer.clear()
         dpadBuffer.clear()
+        activeRow = 0
+        rowViews = emptyList()
 
         val backdrop = FrameLayout(context).apply {
             setBackgroundColor(Color.parseColor("#DD050914"))
@@ -78,7 +86,7 @@ class OverlayPinPromptHelper(
 
         val tvTitle = TextView(context).apply {
             text = TvStrings.t(
-                "🔒 Nhập mật khẩu phụ huynh để tắt thông báo",
+                "🔒 Nhập mã PIN phụ huynh để tắt thông báo",
                 "🔒 Enter Parent PIN to dismiss notice"
             )
             setTextColor(Color.WHITE)
@@ -89,15 +97,18 @@ class OverlayPinPromptHelper(
         card.addView(tvTitle)
 
         val tvHint = TextView(context).apply {
-            text = if (isDpadOnly) {
-                TvStrings.t(
+            text = when {
+                isLegacyDpadOnly -> TvStrings.t(
                     "Bấm chuỗi phím mũi tên ↑ ↓ ← → trên Remote rồi bấm OK • BACK để hủy",
                     "Press ↑ ↓ ← → arrow sequence on Remote then OK • BACK to cancel"
                 )
-            } else {
-                TvStrings.t(
-                    "Bấm số 0–9 hoặc chọn trên lưới bằng Remote TV • BACK để quay lại",
-                    "Press 0–9 keys or use Remote D-pad below • BACK to cancel"
+                isTablet -> TvStrings.t(
+                    "Chạm nhập mã PIN phụ huynh (4–6 số)",
+                    "Tap to enter Parent PIN (4–6 digits)"
+                )
+                else -> TvStrings.t(
+                    "↑ ↓ đổi hàng  •  ← Trái | OK Giữa | → Phải (không sáng số)  •  BACK xóa",
+                    "↑ ↓ change row  •  ← Left | OK Center | → Right (stealth)  •  BACK erase"
                 )
             }
             setTextColor(Color.parseColor("#94A3B8"))
@@ -110,7 +121,7 @@ class OverlayPinPromptHelper(
         ).apply { topMargin = dp(6) })
 
         val dots = TextView(context).apply {
-            text = if (isDpadOnly) "_ _ _ _" else "○ ○ ○ ○"
+            text = if (isLegacyDpadOnly) "_ _ _ _" else "○ ○ ○ ○"
             setTextColor(Color.parseColor("#38BDF8"))
             setTextSize(TypedValue.COMPLEX_UNIT_SP, 28f)
             setTypeface(null, Typeface.BOLD)
@@ -139,53 +150,14 @@ class OverlayPinPromptHelper(
         card.addView(err, LinearLayout.LayoutParams(
             LinearLayout.LayoutParams.MATCH_PARENT,
             LinearLayout.LayoutParams.WRAP_CONTENT
-        ).apply { topMargin = dp(6); bottomMargin = dp(8) })
+        ).apply { topMargin = dp(6); bottomMargin = dp(10) })
 
-        if (!isDpadOnly) {
-            val grid = GridLayout(context).apply {
-                columnCount = 3
-                rowCount = 4
+        if (!isLegacyDpadOnly) {
+            if (isTablet) {
+                buildTabletKeypad(card)
+            } else {
+                buildTvCircularDpadPin(card)
             }
-            val keys = listOf("1", "2", "3", "4", "5", "6", "7", "8", "9", "⌫", "0", "OK")
-            val btnW = dp(86)
-            val btnH = dp(48)
-            val m = dp(5)
-
-            keys.forEachIndexed { idx, label ->
-                val btn = Button(context).apply {
-                    text = label
-                    isAllCaps = false
-                    setTextSize(TypedValue.COMPLEX_UNIT_SP, if (label == "OK") 15f else 18f)
-                    setTypeface(null, Typeface.BOLD)
-                    setTextColor(
-                        when (label) {
-                            "OK" -> Color.parseColor("#4ADE80")
-                            "⌫" -> Color.parseColor("#FBBF24")
-                            else -> Color.WHITE
-                        }
-                    )
-                    background = buildKeyDrawable(
-                        normalFill = Color.parseColor("#1E293B"),
-                        focusFill = Color.parseColor("#0284C7"),
-                        borderNormal = Color.parseColor("#334155"),
-                        borderFocus = Color.WHITE
-                    )
-                    isFocusable = true
-                    isFocusableInTouchMode = false
-                    setOnClickListener { handleKeyButton(label) }
-                }
-                if (idx == 0) firstFocusableKey = btn
-                val glp = GridLayout.LayoutParams().apply {
-                    width = btnW
-                    height = btnH
-                    setMargins(m, m, m, m)
-                }
-                grid.addView(btn, glp)
-            }
-            card.addView(grid, LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.WRAP_CONTENT,
-                LinearLayout.LayoutParams.WRAP_CONTENT
-            ))
         }
 
         val btnCancel = Button(context).apply {
@@ -199,16 +171,18 @@ class OverlayPinPromptHelper(
                 borderNormal = Color.parseColor("#475569"),
                 borderFocus = Color.WHITE
             )
-            isFocusable = true
+            // Keep unfocusable on TV so D-pad arrows stay locked inside the Circular D-Pad PIN wheel
+            isFocusable = isTablet
             setPadding(dp(20), dp(6), dp(20), dp(6))
             setOnClickListener { dismiss(cancelled = true) }
         }
         card.addView(btnCancel, LinearLayout.LayoutParams(
             LinearLayout.LayoutParams.MATCH_PARENT,
             dp(42)
-        ).apply { topMargin = dp(10) })
+        ).apply { topMargin = dp(12) })
 
-        val cardLp = FrameLayout.LayoutParams(dp(360), FrameLayout.LayoutParams.WRAP_CONTENT).apply {
+        val cardWidth = if (isTablet || isLegacyDpadOnly) dp(360) else dp(490)
+        val cardLp = FrameLayout.LayoutParams(cardWidth, FrameLayout.LayoutParams.WRAP_CONTENT).apply {
             gravity = Gravity.CENTER
         }
         backdrop.addView(card, cardLp)
@@ -221,12 +195,175 @@ class OverlayPinPromptHelper(
         updateDots()
 
         backdrop.post {
-            if (isDpadOnly) {
-                backdrop.requestFocus()
-            } else {
+            if (isTablet) {
                 firstFocusableKey?.requestFocus()
+            } else {
+                backdrop.requestFocus()
             }
         }
+    }
+
+    /**
+     * Google TV Style Circular D-Pad PIN:
+     * 4 rows beside static D-pad circle illustration.
+     * UP/DOWN changes active row; LEFT/OK/RIGHT picks Left/Center/Right digit invisibly!
+     */
+    private fun buildTvCircularDpadPin(card: LinearLayout) {
+        val rowContainer = LinearLayout(context).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+        }
+
+        val rowsColumn = LinearLayout(context).apply {
+            orientation = LinearLayout.VERTICAL
+        }
+        val createdRows = mutableListOf<TextView>()
+        for (i in 0 until 4) {
+            val tv = TextView(context).apply {
+                gravity = Gravity.CENTER
+                typeface = Typeface.MONOSPACE
+                setTypeface(Typeface.MONOSPACE, Typeface.BOLD)
+                setTextSize(TypedValue.COMPLEX_UNIT_SP, 19f)
+                isFocusable = false
+            }
+            rowsColumn.addView(tv, LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                dp(46)
+            ).apply {
+                if (i < 3) bottomMargin = dp(7)
+            })
+            createdRows.add(tv)
+        }
+        rowViews = createdRows
+        renderWheelRows()
+
+        rowContainer.addView(rowsColumn, LinearLayout.LayoutParams(
+            0,
+            LinearLayout.LayoutParams.WRAP_CONTENT,
+            1f
+        ).apply { marginEnd = dp(16) })
+
+        val dpadLegend = LinearLayout(context).apply {
+            orientation = LinearLayout.VERTICAL
+            gravity = Gravity.CENTER
+        }
+        val ivCircle = ImageView(context).apply {
+            runCatching { setImageDrawable(ContextCompat.getDrawable(context, R.drawable.ic_dpad_circle)) }
+        }
+        dpadLegend.addView(ivCircle, LinearLayout.LayoutParams(dp(116), dp(116)))
+
+        val tvLegend = TextView(context).apply {
+            text = TvStrings.t("↑ ↓ đổi hàng\n← ● → chọn số", "↑ ↓ row\n← ● → pick")
+            setTextColor(Color.parseColor("#38BDF8"))
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
+            setTypeface(null, Typeface.BOLD)
+            gravity = Gravity.CENTER
+        }
+        dpadLegend.addView(tvLegend, LinearLayout.LayoutParams(
+            LinearLayout.LayoutParams.WRAP_CONTENT,
+            LinearLayout.LayoutParams.WRAP_CONTENT
+        ).apply { topMargin = dp(6) })
+
+        rowContainer.addView(dpadLegend, LinearLayout.LayoutParams(
+            LinearLayout.LayoutParams.WRAP_CONTENT,
+            LinearLayout.LayoutParams.WRAP_CONTENT
+        ))
+
+        card.addView(rowContainer, LinearLayout.LayoutParams(
+            LinearLayout.LayoutParams.MATCH_PARENT,
+            LinearLayout.LayoutParams.WRAP_CONTENT
+        ))
+    }
+
+    private fun renderWheelRows() {
+        val activeTexts = listOf(
+            "← 1     ● 2     3 →",
+            "← 4     ● 5     6 →",
+            "← 7     ● 8     9 →",
+            "        ● 0        "
+        )
+        val inactiveTexts = listOf(
+            "  1       2       3  ",
+            "  4       5       6  ",
+            "  7       8       9  ",
+            "          0          "
+        )
+        val activeBg = GradientDrawable().apply {
+            setColor(Color.parseColor("#1D3B63"))
+            cornerRadius = dp(12).toFloat()
+            setStroke(dp(2), Color.parseColor("#38BDF8"))
+        }
+        val inactiveBg = GradientDrawable().apply {
+            setColor(Color.parseColor("#162138"))
+            cornerRadius = dp(12).toFloat()
+            setStroke(dp(1), Color.parseColor("#263559"))
+        }
+
+        rowViews.forEachIndexed { idx, tv ->
+            val isActive = idx == activeRow
+            tv.text = if (isActive) activeTexts[idx] else inactiveTexts[idx]
+            tv.setTextColor(if (isActive) Color.WHITE else Color.parseColor("#94A3B8"))
+            tv.background = if (isActive) activeBg.constantState?.newDrawable()?.mutate() ?: activeBg
+            else inactiveBg.constantState?.newDrawable()?.mutate() ?: inactiveBg
+        }
+    }
+
+    private fun buildTabletKeypad(card: LinearLayout) {
+        val shuffleEnabled = PolicyRepository.getGlobalConfig().shuffledPinEnabled
+        val digits = if (shuffleEnabled) {
+            (0..9).map { it.toString() }.shuffled()
+        } else {
+            listOf("1", "2", "3", "4", "5", "6", "7", "8", "9", "0")
+        }
+        val keys = listOf(
+            digits[0], digits[1], digits[2],
+            digits[3], digits[4], digits[5],
+            digits[6], digits[7], digits[8],
+            "⌫", digits[9], "OK"
+        )
+        val grid = GridLayout(context).apply {
+            columnCount = 3
+            rowCount = 4
+        }
+        val btnW = dp(86)
+        val btnH = dp(48)
+        val m = dp(5)
+
+        keys.forEachIndexed { idx, label ->
+            val btn = Button(context).apply {
+                text = label
+                isAllCaps = false
+                setTextSize(TypedValue.COMPLEX_UNIT_SP, if (label == "OK") 15f else 18f)
+                setTypeface(null, Typeface.BOLD)
+                setTextColor(
+                    when (label) {
+                        "OK" -> Color.parseColor("#4ADE80")
+                        "⌫" -> Color.parseColor("#FBBF24")
+                        else -> Color.WHITE
+                    }
+                )
+                background = buildKeyDrawable(
+                    normalFill = Color.parseColor("#1E293B"),
+                    focusFill = Color.parseColor("#0284C7"),
+                    borderNormal = Color.parseColor("#334155"),
+                    borderFocus = Color.WHITE
+                )
+                isFocusable = true
+                isFocusableInTouchMode = false
+                setOnClickListener { handleKeyButton(label) }
+            }
+            if (idx == 0) firstFocusableKey = btn
+            val glp = GridLayout.LayoutParams().apply {
+                width = btnW
+                height = btnH
+                setMargins(m, m, m, m)
+            }
+            grid.addView(btn, glp)
+        }
+        card.addView(grid, LinearLayout.LayoutParams(
+            LinearLayout.LayoutParams.WRAP_CONTENT,
+            LinearLayout.LayoutParams.WRAP_CONTENT
+        ))
     }
 
     fun dismiss(cancelled: Boolean = false) {
@@ -242,19 +379,17 @@ class OverlayPinPromptHelper(
      */
     fun handleDispatchKeyEvent(event: KeyEvent): Boolean {
         if (!isShowing) return false
+        val code = event.keyCode
         if (event.action != KeyEvent.ACTION_DOWN) {
-            return event.keyCode == KeyEvent.KEYCODE_BACK ||
-                event.keyCode == KeyEvent.KEYCODE_ESCAPE ||
-                isDpadOnly
+            return !isTablet || code == KeyEvent.KEYCODE_BACK || code == KeyEvent.KEYCODE_ESCAPE
         }
 
-        val code = event.keyCode
         if (code == KeyEvent.KEYCODE_BACK || code == KeyEvent.KEYCODE_ESCAPE) {
-            if (isDpadOnly && dpadBuffer.isNotEmpty()) {
+            if (isLegacyDpadOnly && dpadBuffer.isNotEmpty()) {
                 dpadBuffer.removeAt(dpadBuffer.lastIndex)
                 tvError?.text = ""
                 updateDots()
-            } else if (!isDpadOnly && pinBuffer.isNotEmpty()) {
+            } else if (!isLegacyDpadOnly && pinBuffer.isNotEmpty()) {
                 pinBuffer.deleteCharAt(pinBuffer.length - 1)
                 tvError?.text = ""
                 updateDots()
@@ -264,7 +399,7 @@ class OverlayPinPromptHelper(
             return true
         }
 
-        if (isDpadOnly) {
+        if (isLegacyDpadOnly) {
             when (code) {
                 KeyEvent.KEYCODE_DPAD_UP -> { appendDpad("U"); return true }
                 KeyEvent.KEYCODE_DPAD_DOWN -> { appendDpad("D"); return true }
@@ -275,7 +410,7 @@ class OverlayPinPromptHelper(
             return true
         }
 
-        // Physical 0-9 remote keys work immediately regardless of focused button
+        // Physical 0-9 remote keys work immediately anytime
         val digit = when (code) {
             in KeyEvent.KEYCODE_0..KeyEvent.KEYCODE_9 -> ('0'.code + (code - KeyEvent.KEYCODE_0)).toChar()
             in KeyEvent.KEYCODE_NUMPAD_0..KeyEvent.KEYCODE_NUMPAD_9 -> ('0'.code + (code - KeyEvent.KEYCODE_NUMPAD_0)).toChar()
@@ -286,7 +421,44 @@ class OverlayPinPromptHelper(
             return true
         }
 
-        // Let GridLayout handle DPAD arrows + OK focus navigation cleanly
+        // TV Circular D-Pad PIN: UP/DOWN switches row; LEFT/OK/RIGHT picks digit silently!
+        if (!isTablet) {
+            when (code) {
+                KeyEvent.KEYCODE_DPAD_UP -> {
+                    activeRow = (activeRow + 3) % 4
+                    renderWheelRows()
+                    return true
+                }
+                KeyEvent.KEYCODE_DPAD_DOWN -> {
+                    activeRow = (activeRow + 1) % 4
+                    renderWheelRows()
+                    return true
+                }
+                KeyEvent.KEYCODE_DPAD_LEFT -> {
+                    val d = when (activeRow) {
+                        0 -> '1'; 1 -> '4'; 2 -> '7'; else -> '0'
+                    }
+                    onDigit(d)
+                    return true
+                }
+                KeyEvent.KEYCODE_DPAD_CENTER, KeyEvent.KEYCODE_ENTER -> {
+                    val d = when (activeRow) {
+                        0 -> '2'; 1 -> '5'; 2 -> '8'; else -> '0'
+                    }
+                    onDigit(d)
+                    return true
+                }
+                KeyEvent.KEYCODE_DPAD_RIGHT -> {
+                    val d = when (activeRow) {
+                        0 -> '3'; 1 -> '6'; 2 -> '9'; else -> '0'
+                    }
+                    onDigit(d)
+                    return true
+                }
+            }
+            return true
+        }
+
         return false
     }
 
@@ -345,6 +517,11 @@ class OverlayPinPromptHelper(
             pinBuffer.clear()
             updateDots()
             registerFailure(TvStrings.t("Sai mã PIN!", "Wrong PIN!"))
+        } else if (knownLen == 0 && entered.length == 4) {
+            tvError?.text = TvStrings.t(
+                "Nếu PIN 4 số bị sai hãy bấm BACK để xóa (hoặc nhập tiếp nếu PIN 5–6 số)",
+                "Wrong 4-digit PIN? Press BACK to erase (or continue if 5–6 digits)"
+            )
         }
     }
 
@@ -391,7 +568,7 @@ class OverlayPinPromptHelper(
     }
 
     private fun updateDots() {
-        if (isDpadOnly) {
+        if (isLegacyDpadOnly) {
             tvDots?.text = if (dpadBuffer.isEmpty()) "_ _ _ _" else dpadBuffer.joinToString(" ") { "●" }
         } else {
             val knownLen = PolicyRepository.getMasterPinLength()

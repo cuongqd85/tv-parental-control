@@ -413,71 +413,15 @@
     <!-- TAB 3: MASTER PASSWORD & TV INFO -->
     <div id="paneSecurity" style="display:none">
       <div class="card">
-        <b style="font-size:16px;display:block;margin-bottom:4px">Chế độ Mật khẩu chung (Master)</b>
-        <div style="font-size:12.5px;color:var(--muted);margin-bottom:12px">Áp dụng cho TV Guard và tất cả các app không đặt mật khẩu riêng</div>
-
-        <div class="mode-grid" id="masterModeGrid">
-          <div class="mode-card" data-mode="COMBINED" onclick="selectMasterMode('COMBINED')">
-            <b>🔐 Kết hợp cả 2 (D-pad + PIN)</b>
-            <span>Lớp 1 bấm phím mũi tên → Lớp 2 nhập mã số PIN. Bảo mật cao nhất.</span>
-          </div>
-          <div class="mode-card" data-mode="EITHER" onclick="selectMasterMode('EITHER')">
-            <b>⚡ Linh hoạt (D-pad hoặc PIN)</b>
-            <span>Nhập 1 trong 2 kiểu đều mở được. Tiện lợi cho cả gia đình.</span>
-          </div>
-          <div class="mode-card" data-mode="DPAD_ONLY" onclick="selectMasterMode('DPAD_ONLY')">
-            <b>🎮 Chỉ phím mũi tên D-pad</b>
-            <span>Bấm ↑ ↓ ← → trực tiếp trên Remote, trẻ ngồi cạnh khó nhìn lén.</span>
-          </div>
-          <div class="mode-card" data-mode="PIN_ONLY" onclick="selectMasterMode('PIN_ONLY')">
-            <b>🔢 Chỉ mã số PIN (4–6 số)</b>
-            <span>Chọn số trên màn hình hoặc bấm phím số trên Remote.</span>
-          </div>
+        <b style="font-size:16px;display:block;margin-bottom:4px">🔐 Mã PIN phụ huynh (4–6 số)</b>
+        <div style="font-size:12.5px;color:var(--muted);margin-bottom:12px">
+          Chỉ dùng 1 mã PIN duy nhất. Trên TV tự động nhập kín bằng phím vòng tròn (<b>↑↓ đổi hàng • ← 1 | OK 2 | → 3</b>, không sáng số).
         </div>
-
-        <div style="display:flex;justify-content:space-between;align-items:center;gap:12px;background:var(--card);border:1px solid var(--border);border-radius:12px;padding:12px 14px;margin-bottom:14px">
-          <div>
-            <b style="font-size:14px;color:var(--cyan)">🎯 Kiểu nhập PIN Vòng tròn D-pad (giống Google TV Profile trẻ em)</b>
-            <div style="font-size:12px;color:var(--muted);margin-top:3px;line-height:1.5">
-              Bật: Hiện 4 hàng số cạnh vòng tròn D-pad — bấm <b>↑ / ↓</b> đổi hàng, rồi bấm <b>← (Trái) • OK (Giữa) • → (Phải)</b> để chọn ngay số trong hàng mà <b>KHÔNG làm sáng riêng số vừa chọn</b> (tự mở khi đủ PIN). Tắt để dùng bàn phím lưới truyền thống.
-            </div>
-          </div>
-          <label class="switch">
-            <input id="stealthPinToggle" type="checkbox" onchange="saveStealthPin(this.checked)"/>
-            <span class="slider"></span>
-          </label>
+        <div class="field">
+          <label>Đặt mã PIN mới (4–6 chữ số)</label>
+          <input id="masterPinInput" type="password" inputmode="numeric" maxlength="6" placeholder="Ví dụ: 2580" style="width:100%;font-size:18px;letter-spacing:4px;text-align:center"/>
         </div>
-
-        <div class="row" style="align-items:stretch">
-          <div class="field" style="flex:1;min-width:220px">
-            <label>Đặt chuỗi phím mũi tên D-pad mới (4–8 phím, để trống nếu giữ cũ)</label>
-            <div class="dpad-box">
-              <div id="masterDpadPreview" class="dpad-preview">(giữ nguyên)</div>
-              <div class="dpad-grid">
-                <div></div>
-                <button type="button" class="dpad-key" onclick="pushDpad('master','U')">↑</button>
-                <div></div>
-                <button type="button" class="dpad-key" onclick="pushDpad('master','L')">←</button>
-                <button type="button" class="dpad-key" onclick="popDpad('master')" style="font-size:13px">⌫</button>
-                <button type="button" class="dpad-key" onclick="pushDpad('master','R')">→</button>
-                <div></div>
-                <button type="button" class="dpad-key" onclick="pushDpad('master','D')">↓</button>
-                <button type="button" class="dpad-key" onclick="clearDpad('master')" style="font-size:12px">Xóa</button>
-              </div>
-            </div>
-          </div>
-
-          <div class="field" style="flex:1;min-width:220px;display:flex;flex-direction:column;justify-content:space-between">
-            <div>
-              <label>Đặt mã PIN mới (4–6 chữ số, để trống nếu giữ cũ)</label>
-              <input id="masterPinInput" type="password" inputmode="numeric" maxlength="6" placeholder="Ví dụ: 2580" style="width:100%;font-size:18px;letter-spacing:4px;text-align:center"/>
-              <div style="font-size:12px;color:var(--muted);margin-top:8px">
-                Mật khẩu được mã hóa SHA-256 trước khi lưu xuống TV. Bạn có thể đổi riêng từng loại hoặc đổi cả 2 cùng lúc.
-              </div>
-            </div>
-            <button class="primary" style="width:100%;margin-top:14px;padding:12px" onclick="saveMasterAuth()">💾 Lưu cài đặt mật khẩu chung</button>
-          </div>
-        </div>
+        <button class="primary" style="width:100%;padding:12px" onclick="saveMasterAuth()">💾 Lưu mã PIN phụ huynh</button>
       </div>
 
       <div class="card">
@@ -563,34 +507,6 @@
       </div>
 
       <div id="modalCustomAuthBox" style="display:none">
-        <div class="field">
-          <label>Chế độ mật khẩu riêng</label>
-          <select id="modalCustomMode" style="width:100%">
-            <option value="COMBINED">Kết hợp cả 2 (D-pad + PIN)</option>
-            <option value="EITHER">1 trong 2 (D-pad hoặc PIN)</option>
-            <option value="DPAD_ONLY">Chỉ phím mũi tên D-pad</option>
-            <option value="PIN_ONLY">Chỉ mã số PIN</option>
-          </select>
-        </div>
-
-        <div class="field">
-          <label>Chuỗi phím mũi tên riêng (4–8 phím, để trống nếu giữ cũ)</label>
-          <div class="dpad-box">
-            <div id="modalDpadPreview" class="dpad-preview">(giữ nguyên)</div>
-            <div class="dpad-grid">
-              <div></div>
-              <button type="button" class="dpad-key" onclick="pushDpad('modal','U')">↑</button>
-              <div></div>
-              <button type="button" class="dpad-key" onclick="pushDpad('modal','L')">←</button>
-              <button type="button" class="dpad-key" onclick="popDpad('modal')" style="font-size:13px">⌫</button>
-              <button type="button" class="dpad-key" onclick="pushDpad('modal','R')">→</button>
-              <div></div>
-              <button type="button" class="dpad-key" onclick="pushDpad('modal','D')">↓</button>
-              <button type="button" class="dpad-key" onclick="clearDpad('modal')" style="font-size:12px">Xóa</button>
-            </div>
-          </div>
-        </div>
-
         <div class="field">
           <label>Mã PIN riêng (4–6 số, để trống nếu giữ cũ)</label>
           <input id="modalCustomPin" type="password" inputmode="numeric" maxlength="6" placeholder="Để trống nếu giữ PIN cũ" style="width:100%;text-align:center;letter-spacing:4px"/>
@@ -810,7 +726,8 @@ async function loadState(manual=false){
       banner.style.display = 'none';
     }
 
-    document.getElementById('stealthPinToggle').checked = s.stealthPinEnabled !== false;
+    const stealthEl = document.getElementById('stealthPinToggle');
+    if(stealthEl) stealthEl.checked = s.stealthPinEnabled !== false;
 
     // Sync schedule tab inputs only on manual/first load so user edits aren't overwritten
     if(manual || !window._scheduleInit){
@@ -818,7 +735,6 @@ async function loadState(manual=false){
       document.getElementById('bedtimeEnabled').checked = !!s.bedtime.enabled;
       document.getElementById('bedStart').value = minToTime(s.bedtime.startMinutes);
       document.getElementById('bedEnd').value = minToTime(s.bedtime.endMinutes);
-      selectMasterMode(s.masterAuthMode, true);
     }
 
     document.querySelectorAll('.session-btn').forEach(btn => {
@@ -978,9 +894,7 @@ function openAppModal(app){
   document.getElementById('modalAppPkg').textContent = app.packageName;
   document.getElementById('modalLimitInput').value = app.dailyLimitMinutes || 0;
   document.getElementById('modalCustomAuthToggle').checked = !!app.customAuthEnabled;
-  document.getElementById('modalCustomMode').value = app.customAuthMode || 'COMBINED';
   document.getElementById('modalCustomPin').value = '';
-  clearDpad('modal');
   toggleModalCustomAuth();
   document.getElementById('appModalBackdrop').classList.add('open');
 }
@@ -1005,16 +919,10 @@ async function saveAppModal(){
   const app = STATE.apps.find(x => x.packageName === MODAL_PKG);
   const limitVal = Math.max(0, Math.min(1440, Number(document.getElementById('modalLimitInput').value) || 0));
   const customOn = document.getElementById('modalCustomAuthToggle').checked;
-  const customMode = document.getElementById('modalCustomMode').value;
   const customPin = document.getElementById('modalCustomPin').value.trim();
-  const customDpad = DPAD_BUFFERS.modal.join(',');
 
   if(customOn && customPin && (customPin.length < 4 || customPin.length > 6 || !/^\d+$/.test(customPin))){
     showToast('Mã PIN riêng phải gồm 4–6 chữ số');
-    return;
-  }
-  if(customOn && customDpad && DPAD_BUFFERS.modal.length < 4){
-    showToast('Chuỗi phím mũi tên riêng cần ít nhất 4 phím');
     return;
   }
 
@@ -1023,37 +931,24 @@ async function saveAppModal(){
     appName: app ? app.appName : MODAL_PKG,
     dailyLimitMinutes: limitVal,
     customAuthEnabled: customOn,
-    customAuthMode: customMode,
-    customPin,
-    customDpad
+    customAuthMode: 'PIN_ONLY',
+    customPin
   });
   closeAppModal();
   showToast('Đã lưu cài đặt chi tiết!');
   loadState(false);
 }
 
-function selectMasterMode(mode, silent=false){
-  SELECTED_MASTER_MODE = mode;
-  document.querySelectorAll('#masterModeGrid .mode-card').forEach(el => {
-    el.classList.toggle('selected', el.dataset.mode === mode);
-  });
-}
-
 async function saveMasterAuth(){
   const pin = document.getElementById('masterPinInput').value.trim();
-  const dpad = DPAD_BUFFERS.master.join(',');
-  if(pin && (pin.length < 4 || pin.length > 6 || !/^\d+$/.test(pin))){
+  if(!pin || pin.length < 4 || pin.length > 6 || !/^\d+$/.test(pin)){
     showToast('Mã PIN phải gồm 4–6 chữ số');
     return;
   }
-  if(dpad && DPAD_BUFFERS.master.length < 4){
-    showToast('Chuỗi phím mũi tên phải từ 4–8 phím');
-    return;
-  }
-  await api('/api/master/auth','POST',{mode:SELECTED_MASTER_MODE, pin, dpad});
+  await api('/api/master/auth','POST',{mode:'PIN_ONLY', pin});
+  await api('/api/settings/stealth-pin','POST',{enabled:true});
   document.getElementById('masterPinInput').value = '';
-  clearDpad('master');
-  showToast('Đã lưu mật khẩu chung mới!');
+  showToast('Đã lưu mã PIN phụ huynh mới!');
   loadState(true);
 }
 

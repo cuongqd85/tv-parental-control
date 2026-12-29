@@ -225,8 +225,7 @@ object PolicyRepository {
         val editor = prefs.edit()
         var changed = false
         if (!prefs.contains("master_mode")) {
-            val defaultMode = if (DeviceProfile.isTablet(appCtx)) AuthMode.PIN_ONLY else AuthMode.COMBINED
-            editor.putString("master_mode", defaultMode.name)
+            editor.putString("master_mode", AuthMode.PIN_ONLY.name)
             changed = true
         }
         if (!prefs.contains("master_pin_hash")) {
@@ -901,7 +900,7 @@ object PolicyRepository {
 
     fun getGlobalConfig(): GlobalConfig {
         val auth = CredentialConfig(
-            mode = AuthMode.fromName(prefs.getString("master_mode", AuthMode.COMBINED.name)),
+            mode = AuthMode.fromName(prefs.getString("master_mode", AuthMode.PIN_ONLY.name)),
             pinHash = prefs.getString("master_pin_hash", "") ?: "",
             dpadHash = prefs.getString("master_dpad_hash", "") ?: ""
         )
