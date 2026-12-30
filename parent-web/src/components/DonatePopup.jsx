@@ -21,9 +21,9 @@ const FALLBACK_HUB = {
     qrTemplate: 'compact2',
     memoPrefix: 'UNGHO',
     tiers: [
-      { amount: 0, label: { vi: '❤️ Tùy tâm', en: '❤️ Any' }, popular: true },
-      { amount: 20000, label: '☕ 20k' },
-      { amount: 50000, label: '🍜 50k' }
+      { amount: 0, label: { vi: 'Tùy tâm', en: 'Any' }, popular: true },
+      { amount: 20000, label: '20k' },
+      { amount: 50000, label: '50k' }
     ]
   },
   international: {
@@ -31,12 +31,6 @@ const FALLBACK_HUB = {
       kofi: { enabled: true, username: 'mrcqd85', label: 'Ko-fi' },
       paypal: { enabled: true, username: 'mrcqd85', label: 'PayPal.me' },
       githubSponsors: { enabled: true, username: 'cuongqd85', label: 'GitHub Sponsors' }
-    }
-  },
-  legal: {
-    disclaimer: {
-      vi: 'Khoản ủng hộ là hoàn toàn tự nguyện nhằm duy trì và phát triển sản phẩm miễn phí.',
-      en: 'Contributions are voluntary tips to support independent development.'
     }
   }
 };
@@ -76,9 +70,10 @@ function buildVietQrUrl(vn, amount = 0) {
 }
 
 export default function DonatePopup({ enabled = true, appName = 'TV Guard' }) {
-  const [open, setOpen] = useState(false);
-  const [donated, setDonated] = useState(() => hasDonatedLocally());
-  const [justThanked, setJustThanked] = useState(false);
+  // 'closed' | 'pill' (tiny corner pill) | 'card' (compact STK/QR drawer)
+  const [view, setView] = useState('closed');
+  const [showQr, setShowQr] = useState(false);
+  const [neverShow, setNeverShow] = useState(() => hasDonatedLocally());
   const [copiedField, setCopiedField] = useState('');
   const [hub, setHub] = useState(FALLBACK_HUB);
   const [amount, setAmount] = useState(0);
@@ -86,14 +81,13 @@ export default function DonatePopup({ enabled = true, appName = 'TV Guard' }) {
 
   useEffect(() => {
     const onManualOpen = () => {
-      setJustThanked(false);
-      setOpen(true);
+      setShowQr(false);
+      setView('card');
     };
     window.addEventListener('khcc:open-donate', onManualOpen);
     return () => window.removeEventListener('khcc:open-donate', onManualOpen);
   }, []);
 
-  // Live sync from https://github.com/cuongqd85/support-hub (Single Source of Truth)
   useEffect(() => {
     let cancelled = false;
     fetch(SUPPORT_CONFIG_URL, { mode: 'cors', cache: 'no-cache' })
@@ -112,43 +106,57 @@ export default function DonatePopup({ enabled = true, appName = 'TV Guard' }) {
   }, []);
 
   useEffect(() => {
-    if (!enabled || donated) return;
+    if (!enabled || neverShow) return;
     try {
       if (sessionStorage.getItem(SESSION_SEEN_KEY) === '1') return;
     } catch {
       // Ignore
     }
-    const timer = window.setTimeout(() => setOpen(true), 2200);
+    const timer = window.setTimeout(() => {
+      setView((v) => (v === 'closed' ? 'pill' : v));
+    }, 2600);
     return () => window.clearTimeout(timer);
-  }, [enabled, donated]);
+  }, [enabled, neverShow]);
 
-  if (!open) return null;
+  if (view === 'closed') return null;
 
   const vn = hub?.vietnam || FALLBACK_HUB.vietnam;
   const intl = hub?.international?.providers || FALLBACK_HUB.international.providers;
   const memo = `${vn.memoPrefix || 'UNGHO'} ${SUPPORT_PROJECT_REF}`.trim();
-  const tiers = Array.isArray(vn.tiers) && vn.tiers.length > 0 ? vn.tiers.slice(0, 4) : FALLBACK_HUB.vietnam.tiers;
+  const tiers = Array.isArray(vn.tiers) && vn.tiers.length > 0 ? vn.tiers.slice(0, 3) : FALLBACK_HUB.vietnam.tiers;
   const qrSrc = qrFallback ? '/donate-qr.png' : buildVietQrUrl(vn, amount);
 
-  const handleDismiss = () => {
+  const handleDismissSession = () => {
     try {
       sessionStorage.setItem(SESSION_SEEN_KEY, '1');
     } catch {
       // Ignore
     }
-    setOpen(false);
+    setView('closed');
   };
 
-  const handleConfirmDonated = () => {
+  const handleNeverShowAgain = () => {
     try {
       localStorage.setItem(DONATED_STORAGE_KEY, '1');
       sessionStorage.setItem(SESSION_SEEN_KEY, '1');
     } catch {
       // Ignore
     }
-    setDonated(true);
-    setJustThanked(true);
-    window.setTimeout(() => setOpen(false), 1500);
+    setNeverShow(true);
+    setView('closed');
+  };
+
+  const handleToggleNeverShow = (checked) => {
+    setNeverShow(checked);
+    try {
+      if (checked) {
+        localStorage.setItem(DONATED_STORAGE_KEY, '1');
+      } else {
+        localStorage.removeItem(DONATED_STORAGE_KEY);
+      }
+    } catch {
+      // Ignore
+    }
   };
 
   const handleCopy = async (val, key) => {
@@ -161,241 +169,298 @@ export default function DonatePopup({ enabled = true, appName = 'TV Guard' }) {
     }
   };
 
+  // Stage 1: Tiny corner pill above bottom nav bar (never blocks controls)
+  if (view === 'pill') {
+    return (
+      <div
+        style={{
+          position: 'fixed',
+          right: 12,
+          bottom: 72,
+          zIndex: 990,
+          display: 'inline-flex',
+          alignItems: 'center',
+          gap: 7,
+          padding: '6px 10px',
+          borderRadius: 999,
+          background: 'rgba(15, 23, 42, 0.94)',
+          border: '1px solid rgba(251, 191, 36, 0.45)',
+          boxShadow: '0 8px 24px rgba(0,0,0,0.45)',
+          color: '#e2e8f0',
+          fontSize: 12,
+          backdropFilter: 'blur(8px)',
+        }}
+      >
+        <span style={{ fontWeight: 600 }}>☕ 0 QC</span>
+        <button
+          type="button"
+          onClick={() => {
+            setShowQr(false);
+            setView('card');
+          }}
+          style={{
+            border: 'none',
+            borderRadius: 999,
+            background: '#e11d48',
+            color: '#fff',
+            fontWeight: 700,
+            fontSize: 11.5,
+            padding: '4px 10px',
+            cursor: 'pointer',
+          }}
+        >
+          ❤️ Ủng hộ
+        </button>
+        <button
+          type="button"
+          onClick={handleNeverShowAgain}
+          title="Nhớ tắt, không hiện lại"
+          aria-label="Không hiện lại"
+          style={{
+            border: 'none',
+            background: 'transparent',
+            color: '#94a3b8',
+            fontSize: 11,
+            cursor: 'pointer',
+            padding: '2px 4px',
+          }}
+        >
+          Ẩn luôn
+        </button>
+        <button
+          type="button"
+          onClick={handleDismissSession}
+          title="Đóng tạm"
+          aria-label="Đóng"
+          style={{
+            border: 'none',
+            background: 'transparent',
+            color: '#94a3b8',
+            fontSize: 13,
+            cursor: 'pointer',
+            padding: '0 2px',
+          }}
+        >
+          ✕
+        </button>
+      </div>
+    );
+  }
+
+  // Stage 2: Compact Support Card (STK visible, QR toggleable on demand)
   return (
     <div
-      onClick={handleDismiss}
+      onClick={handleDismissSession}
       style={{
         position: 'fixed',
         inset: 0,
         zIndex: 999,
-        background: 'rgba(2, 6, 23, 0.75)',
-        backdropFilter: 'blur(4px)',
+        background: 'rgba(2, 6, 23, 0.58)',
+        backdropFilter: 'blur(3px)',
         display: 'flex',
-        alignItems: 'center',
+        alignItems: 'flex-end',
         justifyContent: 'center',
-        padding: 14,
+        padding: 12,
       }}
     >
       <div
         onClick={(e) => e.stopPropagation()}
         style={{
           width: '100%',
-          maxWidth: 380,
-          maxHeight: '92vh',
-          overflowY: 'auto',
+          maxWidth: 320,
+          marginBottom: 'auto',
+          marginTop: 'auto',
           background: '#0f172a',
           border: '1px solid rgba(251, 191, 36, 0.45)',
-          borderRadius: 18,
-          padding: '16px 15px',
-          textAlign: 'center',
+          borderRadius: 16,
+          padding: 14,
+          textAlign: 'left',
           position: 'relative',
-          boxShadow: '0 20px 48px rgba(0, 0, 0, 0.55)',
+          boxShadow: '0 16px 40px rgba(0, 0, 0, 0.55)',
           color: '#f8fafc',
         }}
       >
-        <button
-          type="button"
-          onClick={handleDismiss}
-          aria-label="Đóng"
+        <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8 }}>
+          <div>
+            <b style={{ fontSize: 14, display: 'block', lineHeight: 1.25 }}>☕ Ủng hộ {appName}</b>
+            <div style={{ fontSize: 11, color: '#94a3b8' }}>Tùy tâm • Miễn phí 0 quảng cáo</div>
+          </div>
+          <button
+            type="button"
+            onClick={handleDismissSession}
+            aria-label="Đóng"
+            style={{
+              width: 28,
+              height: 28,
+              borderRadius: '50%',
+              border: '1px solid rgba(148,163,184,0.28)',
+              background: 'rgba(30,41,59,0.85)',
+              color: '#cbd5e1',
+              cursor: 'pointer',
+              fontSize: 12,
+              fontWeight: 700,
+            }}
+          >
+            ✕
+          </button>
+        </div>
+
+        <div
           style={{
-            position: 'absolute',
-            top: 10,
-            right: 10,
-            width: 30,
-            height: 30,
-            borderRadius: '50%',
-            border: '1px solid rgba(148,163,184,0.3)',
-            background: 'rgba(30,41,59,0.85)',
-            color: '#cbd5e1',
-            cursor: 'pointer',
-            fontWeight: 700,
+            marginTop: 10,
+            padding: 10,
+            borderRadius: 12,
+            background: 'rgba(30,41,59,0.78)',
+            border: '1px solid rgba(148,163,184,0.22)',
           }}
         >
-          ✕
-        </button>
-
-        {justThanked ? (
-          <div style={{ padding: '22px 8px' }}>
-            <div style={{ fontSize: 38, marginBottom: 8 }}>❤️</div>
-            <b style={{ fontSize: 17, display: 'block', marginBottom: 6 }}>Cảm ơn tấm lòng của bạn!</b>
-            <div style={{ fontSize: 13, color: '#94a3b8' }}>
-              Hộp thoại này đã được tắt tự động và sẽ không hiện lại trên thiết bị này.
+          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 6 }}>
+            <div style={{ minWidth: 0 }}>
+              <div style={{ fontSize: 10, color: '#94a3b8', textTransform: 'uppercase' }}>{vn.bankName || vn.bankId}</div>
+              <b style={{ fontSize: 12, display: 'block', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
+                {vn.accountName}
+              </b>
             </div>
+            <button
+              type="button"
+              onClick={() => setShowQr((v) => !v)}
+              className="sm amber"
+              style={{ padding: '4px 8px', fontSize: 11, flexShrink: 0 }}
+            >
+              {showQr ? 'Ẩn QR' : '📷 Hiện QR'}
+            </button>
           </div>
-        ) : (
-          <>
-            <div
+
+          <div style={{ display: 'flex', alignItems: 'center', gap: 6, marginTop: 7 }}>
+            <code
               style={{
-                display: 'inline-block',
-                padding: '3px 10px',
-                borderRadius: 999,
-                background: 'rgba(245,158,11,0.16)',
-                border: '1px solid rgba(245,158,11,0.4)',
-                color: '#fde68a',
-                fontSize: 11.5,
-                fontWeight: 700,
-                marginBottom: 7,
+                flex: 1,
+                background: '#020617',
+                border: '1px solid rgba(56,189,248,0.35)',
+                padding: '4px 8px',
+                borderRadius: 8,
+                fontSize: 12,
+                color: '#7dd3fc',
               }}
             >
-              ☕ Support Hub • {hub?.creator?.brandName || 'MrC'}
-            </div>
-
-            <b style={{ fontSize: 16, display: 'block', lineHeight: 1.35 }}>
-              Mời tác giả 1 ly cà phê duy trì {appName} 0 quảng cáo
-            </b>
-            <div style={{ fontSize: 12, color: '#94a3b8', marginTop: 3 }}>
-              {hub?.creator?.tagline?.vi || 'Cho đi là nhận lại'} • Ủng hộ tùy tâm (0% phí VietQR)
-            </div>
-
-            {/* Tier Selector */}
-            <div style={{ display: 'flex', gap: 5, justifyContent: 'center', flexWrap: 'wrap', marginTop: 10 }}>
-              {tiers.map((tier) => {
-                const lbl = typeof tier.label === 'object' ? (tier.label.vi || tier.label.en) : tier.label;
-                return (
-                  <button
-                    key={tier.amount}
-                    type="button"
-                    className={`sm ${amount === tier.amount ? 'amber' : 'ghost'}`}
-                    style={{ padding: '5px 9px', fontSize: 11.5 }}
-                    onClick={() => {
-                      setQrFallback(false);
-                      setAmount(tier.amount);
-                    }}
-                  >
-                    {lbl}
-                  </button>
-                );
-              })}
-            </div>
-
-            {/* VietQR Card */}
-            <div
-              style={{
-                margin: '10px 0',
-                padding: 11,
-                borderRadius: 14,
-                background: 'rgba(30,41,59,0.75)',
-                border: '1px solid rgba(148,163,184,0.2)',
-              }}
+              {vn.accountNo}
+            </code>
+            <button
+              type="button"
+              onClick={() => handleCopy(vn.accountNo, 'stk')}
+              className="sm cyan"
+              style={{ padding: '4px 9px', fontSize: 11, flexShrink: 0 }}
             >
+              {copiedField === 'stk' ? '✓ Đã copy' : 'Copy'}
+            </button>
+          </div>
+
+          <div style={{ fontSize: 10.5, color: '#94a3b8', marginTop: 5 }}>
+            Nội dung: <b style={{ color: '#e2e8f0' }}>{memo}</b>
+          </div>
+
+          {showQr && (
+            <div style={{ marginTop: 8, textAlign: 'center' }}>
+              <div style={{ display: 'flex', gap: 4, justifyContent: 'center', flexWrap: 'wrap', marginBottom: 7 }}>
+                {tiers.map((tier) => {
+                  const lbl = typeof tier.label === 'object' ? (tier.label.vi || tier.label.en) : tier.label;
+                  return (
+                    <button
+                      key={tier.amount}
+                      type="button"
+                      className={`sm ${amount === tier.amount ? 'amber' : 'ghost'}`}
+                      style={{ padding: '3px 7px', fontSize: 10.5 }}
+                      onClick={() => {
+                        setQrFallback(false);
+                        setAmount(tier.amount);
+                      }}
+                    >
+                      {lbl}
+                    </button>
+                  );
+                })}
+              </div>
               <img
                 src={qrSrc}
                 onError={() => setQrFallback(true)}
                 alt="Mã VietQR ủng hộ TV Guard"
                 style={{
-                  width: 172,
-                  height: 172,
+                  width: 140,
+                  height: 140,
                   objectFit: 'contain',
                   background: '#fff',
-                  borderRadius: 12,
+                  borderRadius: 10,
                   padding: 4,
                   display: 'block',
-                  margin: '0 auto 8px',
+                  margin: '0 auto',
                 }}
               />
-              <b style={{ fontSize: 12.5, display: 'block' }}>{vn.accountName} • {vn.bankName || vn.bankId}</b>
-              <div style={{ display: 'flex', justifyContent: 'center', alignItems: 'center', gap: 6, marginTop: 6 }}>
-                <code
-                  style={{
-                    background: '#020617',
-                    border: '1px solid rgba(56,189,248,0.35)',
-                    padding: '3px 8px',
-                    borderRadius: 8,
-                    fontSize: 12,
-                    color: '#7dd3fc',
-                  }}
-                >
-                  {vn.accountNo}
-                </code>
-                <button
-                  type="button"
-                  onClick={() => handleCopy(vn.accountNo, 'stk')}
-                  className="sm cyan"
-                  style={{ padding: '4px 8px', fontSize: 11 }}
-                >
-                  {copiedField === 'stk' ? '✓ Đã copy' : '📋 Copy STK'}
-                </button>
-              </div>
-              <div style={{ fontSize: 11, color: '#94a3b8', marginTop: 5 }}>
-                Nội dung: <b style={{ color: '#e2e8f0' }}>{memo}</b>
-              </div>
             </div>
+          )}
+        </div>
 
-            {/* International & Support Hub Links (Synced from cuongqd85/support-hub) */}
-            <div style={{ display: 'flex', gap: 6, justifyContent: 'center', flexWrap: 'wrap', marginBottom: 10 }}>
-              {intl?.kofi?.enabled && intl.kofi.username && (
-                <a
-                  href={`https://ko-fi.com/${intl.kofi.username}`}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  className="sm cyan"
-                  style={{ textDecoration: 'none', padding: '5px 9px', fontSize: 11.5 }}
-                >
-                  💙 Ko-fi
-                </a>
-              )}
-              {intl?.paypal?.enabled && intl.paypal.username && (
-                <a
-                  href={`https://paypal.me/${intl.paypal.username}`}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  className="sm cyan"
-                  style={{ textDecoration: 'none', padding: '5px 9px', fontSize: 11.5 }}
-                >
-                  💳 PayPal
-                </a>
-              )}
-              {intl?.githubSponsors?.enabled && intl.githubSponsors.username && (
-                <a
-                  href={`https://github.com/sponsors/${intl.githubSponsors.username}`}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  className="sm ghost"
-                  style={{ textDecoration: 'none', padding: '5px 9px', fontSize: 11.5 }}
-                >
-                  ❤️ Sponsor
-                </a>
-              )}
-              <a
-                href={buildHubUrl('vn', 'vi', amount)}
-                target="_blank"
-                rel="noopener noreferrer"
-                className="sm amber"
-                style={{ textDecoration: 'none', padding: '5px 9px', fontSize: 11.5 }}
-              >
-                🌐 Support Hub ↗
-              </a>
-            </div>
+        <div style={{ display: 'flex', gap: 5, flexWrap: 'wrap', marginTop: 8 }}>
+          {intl?.kofi?.enabled && intl.kofi.username && (
+            <a
+              href={`https://ko-fi.com/${intl.kofi.username}`}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="sm ghost"
+              style={{ textDecoration: 'none', padding: '3px 7px', fontSize: 10.5 }}
+            >
+              Ko-fi
+            </a>
+          )}
+          <a
+            href={buildHubUrl('vn', 'vi', amount)}
+            target="_blank"
+            rel="noopener noreferrer"
+            className="sm ghost"
+            style={{ textDecoration: 'none', padding: '3px 7px', fontSize: 10.5 }}
+          >
+            Support Hub ↗
+          </a>
+        </div>
 
-            <div style={{ display: 'flex', flexDirection: 'column', gap: 7 }}>
-              <button
-                type="button"
-                onClick={handleConfirmDonated}
-                style={{
-                  width: '100%',
-                  padding: '9px 14px',
-                  borderRadius: 11,
-                  border: 'none',
-                  background: 'linear-gradient(90deg, #e11d48, #db2777)',
-                  color: '#fff',
-                  fontWeight: 700,
-                  fontSize: 13,
-                  cursor: 'pointer',
-                }}
-              >
-                {donated ? '❤️ Đã ủng hộ — Đóng lại' : '❤️ Tôi đã ủng hộ (Tắt thông báo này)'}
-              </button>
-              <button
-                type="button"
-                onClick={handleDismiss}
-                className="sm ghost"
-                style={{ width: '100%', padding: '7px 12px', fontSize: 12 }}
-              >
-                Để sau, tiếp tục điều khiển
-              </button>
-            </div>
-          </>
-        )}
+        <div
+          style={{
+            marginTop: 10,
+            paddingTop: 8,
+            borderTop: '1px solid rgba(148,163,184,0.16)',
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'space-between',
+            gap: 8,
+          }}
+        >
+          <label
+            style={{
+              display: 'inline-flex',
+              alignItems: 'center',
+              gap: 6,
+              fontSize: 11.5,
+              color: '#cbd5e1',
+              cursor: 'pointer',
+              userSelect: 'none',
+            }}
+          >
+            <input
+              type="checkbox"
+              checked={neverShow}
+              onChange={(e) => handleToggleNeverShow(e.target.checked)}
+              style={{ accentColor: '#e11d48', cursor: 'pointer' }}
+            />
+            <span>Không hiện lại</span>
+          </label>
+          <button
+            type="button"
+            onClick={handleDismissSession}
+            className="sm ghost"
+            style={{ padding: '4px 10px', fontSize: 11.5 }}
+          >
+            Đóng
+          </button>
+        </div>
       </div>
     </div>
   );
