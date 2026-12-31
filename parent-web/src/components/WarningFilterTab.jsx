@@ -4,6 +4,8 @@ import {
   fmtShortDuration,
   getVideoAppLabel,
   INSTANT_NOTICE_PRESETS,
+  minToTime,
+  timeToMin,
   VW_DAD_TEMPLATES,
   VW_MOM_TEMPLATES
 } from '../utils/helpers';
@@ -17,6 +19,10 @@ export default function WarningFilterTab({
   selectedDeviceType,
   selectedIcon,
   selectedTypeLabel,
+  // v11.0: AI Contextual Auto-Pilot
+  autoContext,
+  setAutoContext,
+  onSaveAutoContext,
   // Video / Whole-Device Warning state
   vwEnabled, setVwEnabled,
   vwScope, setVwScope,
@@ -40,8 +46,6 @@ export default function WarningFilterTab({
   onSaveVideoWarning,
   onTestWarning,
   onDismissWarning,
-  overlayDismissMode = 'PIN_REQUIRED',
-  onSetOverlayDismissMode,
   // Content Filter state
   cfEnabled, setCfEnabled,
   cfBlockShorts, setCfBlockShorts,
@@ -123,17 +127,154 @@ export default function WarningFilterTab({
 
   return (
     <>
-      <div className="sub-tabs sub-tabs-3">
+      <div className="sub-tabs" style={{ display: 'grid', gridTemplateColumns: 'repeat(4, 1fr)', gap: 4 }}>
+        <button className={`sub-tab-btn ${subTab === 'ai' ? 'active' : ''}`} onClick={() => setSubTab('ai')}>
+          🤖 {t('AI Ngữ cảnh', 'AI Auto')}
+        </button>
         <button className={`sub-tab-btn ${subTab === 'warning' ? 'active' : ''}`} onClick={() => setSubTab('warning')}>
-          👨👩 {t('Cài Bố/Mẹ', 'Reminders')}
+          👨👩 {t('Ảnh/Lời', 'Parents')}
         </button>
         <button className={`sub-tab-btn ${subTab === 'filter' ? 'active' : ''}`} onClick={() => setSubTab('filter')}>
-          🛡️ {t('Lọc & Lịch sử', 'Filter & Log')}
+          🛡️ {t('Lọc YT', 'Filter')}
         </button>
         <button className={`sub-tab-btn ${subTab === 'stats' ? 'active' : ''}`} onClick={() => setSubTab('stats')}>
-          📊 {t('Thống kê 7d', '7-Day Stats')}
+          📊 {t('7 ngày', 'Stats')}
         </button>
       </div>
+
+      {subTab === 'ai' && autoContext && setAutoContext && (
+        <div className="card compact-card" style={{ borderColor: autoContext.enabled ? 'rgba(56,189,248,.55)' : 'var(--border)' }}>
+          <div className="row" style={{ justifyContent: 'space-between', marginBottom: 10 }}>
+            <div>
+              <b style={{ fontSize: 15 }}>🤖 AI Tự động cảnh báo theo hoàn cảnh</b>
+              <div style={{ fontSize: 11.5, color: 'var(--muted)' }}>
+                Tự đổi lời nhắc theo buổi Sáng/Chiều/Tối • Miễn trừ TV &amp; Thể thao
+              </div>
+            </div>
+            <label className="switch">
+              <input
+                type="checkbox"
+                checked={!!autoContext.enabled}
+                onChange={(e) => setAutoContext({ ...autoContext, enabled: e.target.checked })}
+              />
+              <span className="slider" />
+            </label>
+          </div>
+
+          <div className="schedule-box" style={{ display: 'flex', flexDirection: 'column', gap: 10, marginBottom: 12 }}>
+            <div className="row" style={{ justifyContent: 'space-between' }}>
+              <div style={{ flex: 1, minWidth: 160 }}>
+                <b style={{ fontSize: 13, color: '#86efac' }}>⚽ Miễn trừ App Truyền hình &amp; Thể thao</b>
+                <div style={{ fontSize: 11.5, color: 'var(--muted)' }}>
+                  Không tự tắt khi mở Live TV, VTV Go, FPT Play, VieON, TV360, MyTV, K+, Thể thao hoặc Thời sự trên YouTube
+                </div>
+              </div>
+              <label className="switch sm" style={{ flexShrink: 0 }}>
+                <input
+                  type="checkbox"
+                  checked={autoContext.exemptTvSports !== false}
+                  onChange={(e) => setAutoContext({ ...autoContext, exemptTvSports: e.target.checked })}
+                />
+                <span className="slider" />
+              </label>
+            </div>
+
+            <div className="row" style={{ justifyContent: 'space-between', paddingTop: 8, borderTop: '1px solid var(--border)' }}>
+              <div style={{ flex: 1, minWidth: 160 }}>
+                <b style={{ fontSize: 13, color: 'var(--cyan)' }}>🧒 Chỉ tự tắt YouTube &amp; Giải trí trẻ em</b>
+                <div style={{ fontSize: 11.5, color: 'var(--muted)' }}>
+                  Chỉ áp dụng nhắc &amp; tự tắt khi đang mở YouTube/TikTok/Game trẻ em
+                </div>
+              </div>
+              <label className="switch sm" style={{ flexShrink: 0 }}>
+                <input
+                  type="checkbox"
+                  checked={autoContext.kidsYoutubeOnlyAutoLock !== false}
+                  onChange={(e) => setAutoContext({ ...autoContext, kidsYoutubeOnlyAutoLock: e.target.checked })}
+                />
+                <span className="slider" />
+              </label>
+            </div>
+          </div>
+
+          <b style={{ fontSize: 13, display: 'block', marginBottom: 8 }}>🕒 Lời nhắc tự động theo từng thời điểm trong ngày:</b>
+          <div style={{ display: 'flex', flexDirection: 'column', gap: 8, marginBottom: 12 }}>
+            {(autoContext.slots || []).map((slot, idx) => (
+              <div key={slot.key || idx} style={{ padding: '8px 10px', borderRadius: 10, background: 'var(--card)', border: '1px solid var(--border)', opacity: slot.enabled ? 1 : 0.6 }}>
+                <div className="row" style={{ justifyContent: 'space-between', marginBottom: 6 }}>
+                  <label className="switch-wrap" style={{ fontSize: 13, fontWeight: 700, gap: 6 }}>
+                    <span className="switch sm">
+                      <input
+                        type="checkbox"
+                        checked={slot.enabled !== false}
+                        onChange={(e) => {
+                          const nextSlots = [...autoContext.slots];
+                          nextSlots[idx] = { ...slot, enabled: e.target.checked };
+                          setAutoContext({ ...autoContext, slots: nextSlots });
+                        }}
+                      />
+                      <span className="slider" />
+                    </span>
+                    <span>{slot.label}</span>
+                  </label>
+                  <div className="row" style={{ gap: 4 }}>
+                    <input
+                      type="time"
+                      value={minToTime(slot.startMinutes)}
+                      onChange={(e) => {
+                        const nextSlots = [...autoContext.slots];
+                        nextSlots[idx] = { ...slot, startMinutes: timeToMin(e.target.value) };
+                        setAutoContext({ ...autoContext, slots: nextSlots });
+                      }}
+                      style={{ width: 82, padding: 4, fontSize: 11.5 }}
+                    />
+                    <span>→</span>
+                    <input
+                      type="time"
+                      value={minToTime(slot.endMinutes)}
+                      onChange={(e) => {
+                        const nextSlots = [...autoContext.slots];
+                        nextSlots[idx] = { ...slot, endMinutes: timeToMin(e.target.value) };
+                        setAutoContext({ ...autoContext, slots: nextSlots });
+                      }}
+                      style={{ width: 82, padding: 4, fontSize: 11.5 }}
+                    />
+                  </div>
+                </div>
+                <input
+                  value={slot.title}
+                  onChange={(e) => {
+                    const nextSlots = [...autoContext.slots];
+                    nextSlots[idx] = { ...slot, title: e.target.value };
+                    setAutoContext({ ...autoContext, slots: nextSlots });
+                  }}
+                  placeholder="Tiêu đề lời nhắc..."
+                  style={{ width: '100%', marginBottom: 5, fontSize: 12, fontWeight: 700 }}
+                />
+                <textarea
+                  rows={2}
+                  value={slot.message}
+                  onChange={(e) => {
+                    const nextSlots = [...autoContext.slots];
+                    nextSlots[idx] = { ...slot, message: e.target.value };
+                    setAutoContext({ ...autoContext, slots: nextSlots });
+                  }}
+                  placeholder="Nội dung nhắc nhở theo hoàn cảnh..."
+                  style={{ width: '100%', fontSize: 12 }}
+                />
+              </div>
+            ))}
+          </div>
+
+          <button
+            className="primary"
+            style={{ width: '100%', padding: 11 }}
+            onClick={() => onSaveAutoContext && onSaveAutoContext(autoContext, deviceCount > 1)}
+          >
+            💾 {deviceCount > 1 ? `Lưu AI Ngữ cảnh cho CẢ ${deviceCount} thiết bị` : `Lưu AI Ngữ cảnh xuống ${selectedTypeLabel}`}
+          </button>
+        </div>
+      )}
 
       {subTab === 'warning' && (
         <>
@@ -193,33 +334,6 @@ export default function WarningFilterTab({
                 ))}
               </div>
             </div>
-
-            {onSetOverlayDismissMode && (
-              <div className="field" style={{ marginBottom: 10 }}>
-                <label>🎮 {t('Cách tắt thông báo trên điều khiển TV', 'Dismiss TV Notification via Remote')}</label>
-                <div className="seg-2">
-                  <button
-                    type="button"
-                    className={`seg-btn ${overlayDismissMode !== 'REMOTE_DIRECT' ? 'active' : ''}`}
-                    onClick={() => onSetOverlayDismissMode('PIN_REQUIRED')}
-                  >
-                    🔒 {t('Nhập PIN phụ huynh trên TV', 'Require Parent PIN on TV')}
-                  </button>
-                  <button
-                    type="button"
-                    className={`seg-btn ${overlayDismissMode === 'REMOTE_DIRECT' ? 'active' : ''}`}
-                    onClick={() => onSetOverlayDismissMode('REMOTE_DIRECT')}
-                  >
-                    ▶ {t('Cho tắt trực tiếp bằng Remote', 'Direct Remote Dismiss')}
-                  </button>
-                </div>
-                <div style={{ fontSize: 11.5, color: 'var(--muted)', marginTop: 4 }}>
-                  {overlayDismissMode === 'REMOTE_DIRECT'
-                    ? t('Bấm BACK hoặc OK trên điều khiển TV để tắt thông báo ngay (có thể chỉnh trực tiếp trên TV).', 'Press BACK or OK on TV remote to dismiss directly (also configurable on TV).')
-                    : t('Khi thông báo nổi lên TV, bấm BACK / OK trên điều khiển sẽ hiện ô nhập mã PIN phụ huynh để tắt.', 'Pressing BACK / OK on TV remote prompts for Parent PIN to dismiss safely.')}
-                </div>
-              </div>
-            )}
 
             <div className="field" style={{ marginBottom: 10 }}>
               <label>🔒 {t('Tự khóa máy sau khi hiện cảnh báo (Tùy chọn riêng)', 'Auto-lock after reminder (Optional)')}</label>

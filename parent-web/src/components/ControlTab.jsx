@@ -1,80 +1,67 @@
 import React, { useMemo, useState } from 'react';
-import { classifyApp, fmtDuration, fmtShortDuration, minToTime, timeToMin } from '../utils/helpers';
+import {
+  classifyApp,
+  fmtDuration,
+  fmtShortDuration,
+  getDeviceIcon,
+  getDeviceTypeLabel
+} from '../utils/helpers';
+import { getActiveContextSlotNow } from '../utils/autoContextHelper';
+import { getLatestExtraNotificationSummary } from '../utils/extraStudyHelper';
 import { useI18n } from '../i18n';
 
-const QUICK_SLOT_PRESETS = [
-  { label: '🍚 Ăn cơm', start: '18:00', end: '19:00' },
-  { label: '📚 Học tối', start: '19:00', end: '20:30' },
-  { label: '😴 Ngủ trưa', start: '12:00', end: '14:00' }
-];
+const VIDEO_DRILL_PKGS = new Set([
+  'com.google.android.youtube.tv',
+  'com.google.android.youtube',
+  'com.google.android.apps.youtube.kids',
+  'io.gh.reisxd.tizentube.cobalt',
+  'com.liskovsoft.smarttubetv',
+  'com.liskovsoft.smarttubetv.beta',
+  'com.ss.android.ugc.trill',
+  'com.zhiliaoapp.musically',
+  'com.android.chrome',
+  'com.lenovo.browser.hd',
+  'com.tcl.browser'
+]);
 
-const DAY_LIST = [
-  { key: 'mon', label: 'Thứ 2', isWeekend: false },
-  { key: 'tue', label: 'Thứ 3', isWeekend: false },
-  { key: 'wed', label: 'Thứ 4', isWeekend: false },
-  { key: 'thu', label: 'Thứ 5', isWeekend: false },
-  { key: 'fri', label: 'Thứ 6', isWeekend: false },
-  { key: 'sat', label: 'Thứ 7', isWeekend: true },
-  { key: 'sun', label: 'Chủ nhật', isWeekend: true }
-];
+function fmtClockHm(ms) {
+  if (!ms) return '';
+  return new Date(ms).toLocaleTimeString('vi-VN', { hour: '2-digit', minute: '2-digit' });
+}
 
 export default function ControlTab({
+  deviceEntries = [],
+  selectedDevId,
+  allDeviceStates = {},
+  allDevicePresences = {},
+  allDeviceWatchHistories = {},
   tvState,
   presence,
-  selectedIcon,
   selectedTypeLabel,
-  isStudyActive,
-  studyRemainMin,
   lastAck,
   otaLatest,
-  allDeviceEvents = [],
   webPushEnabled,
   notifPerm,
   onEnablePhoneNotifs,
   onSelectDevice,
-  // Parent Reminder tied cleanly to Time Limit / Bedtime
-  vwEnabled,
-  vwInterval,
-  onToggleWarningEnabled,
-  // Per-device daily limit
-  deviceDailyLimit,
-  onSetDeviceDailyLimit,
-  onGrantDeviceBonus,
-  // Multi-slot & Per-Day (Mon-Sun) bedtime / blocked schedule right on Home
-  bedEnabled, setBedEnabled,
-  bedMode, setBedMode,
-  bedStart, setBedStart,
-  bedEnd, setBedEnd,
-  bedWeekendEnabled, setBedWeekendEnabled,
-  bedWeekendStart, setBedWeekendStart,
-  bedWeekendEnd, setBedWeekendEnd,
-  bedDaySchedules, setBedDaySchedules,
-  bedExtraSlots, setBedExtraSlots,
-  onToggleBedtimeEnabled,
-  onSaveBedtimeFull,
-  // Safe Social (Zalo / Messenger / Facebook)
-  cfSafeSocial,
-  onToggleSafeSocial,
-  onSetZaloMode,
-  // Family Quota
-  fqConfig,
-  fqTotalAllowedMin,
-  fqTotalUsedSec,
-  fqPct,
-  onGrantFamilyBonus,
-  // Study Board summary (v9.8)
-  studyBoard,
-  // Common commands
+  // AI Contextual Auto-Pilot
+  autoContext,
+  onToggleAutoContext,
+  // Multi-device Lock & Clean Unlock
   onSendCommand,
+  onSendCommandToDevices,
   onQuickBlockChannel,
+  onQuickUpdateDeviceAppRule,
+  // Extra Study summary strip
+  extraStudy,
   onGoTab,
   notify
 }) {
   const { t } = useI18n();
-  const [editScheduleOpen, setEditScheduleOpen] = useState(false);
-  const [newSlotLabel, setNewSlotLabel] = useState('Học bài tối');
-  const [newSlotStart, setNewSlotStart] = useState('19:00');
-  const [newSlotEnd, setNewSlotEnd] = useState('20:30');
+  const [lockPickerOpen, setLockPickerOpen] = useState(false);
+  const [unlockPickerOpen, setUnlockPickerOpen] = useState(false);
+  const [expandedDevId, setExpandedDevId] = useState('');
+  const [expandedAppKey, setExpandedAppKey] = useState('');
 
   const missingOverlay = tvState && tvState.overlayPermission === false;
   const missingAcc = tvState && tvState.accessibilityEnabled === false;
@@ -86,65 +73,71 @@ export default function ControlTab({
     Number(otaLatest.versionCode) > Number(tvState.appVersionCode)
   );
 
-  const lastOpenEvent = useMemo(() => {
-    const startOfToday = new Date();
-    startOfToday.setHours(0, 0, 0, 0);
-    return allDeviceEvents.find(
-      (ev) => (ev.type === 'SCREEN_ON' || ev.type === 'DEVICE_BOOT') && (ev.createdAt || 0) >= startOfToday.getTime()
-    ) || null;
-  }, [allDeviceEvents]);
-
-  const isEntertainmentLocked = useMemo(() => {
-    const apps = tvState?.apps ? Object.values(tvState.apps) : [];
-    const funApps = apps.filter((a) => {
-      const cat = classifyApp(a);
-      return cat === 'video' || cat === 'game';
+  // Build unified multi-device snapshot for Lock All, Clean Unlock & 3-Level Drill-Down
+  const devicesSnapshot = useMemo(() => {
+    return deviceEntries.map((dev) => {
+      const st = allDeviceStates[dev.deviceId] || (dev.deviceId === selectedDevId ? tvState : null) || {};
+      const pr = allDevicePresences[dev.deviceId] || (dev.deviceId === selectedDevId ? presence : { online: false });
+      const dType = st.deviceType || dev.deviceType || 'tv';
+      const usedSec = Number(st.countedUsedSecondsToday ?? st.totalUsedSecondsToday ?? 0);
+      const locked = Boolean(st.currentlyLockedPackage);
+      const cleanUnlockActive = Boolean(st.cleanUnlockActive);
+      const cleanUnlockUntilMs = Number(st.cleanUnlockUntilMs || 0);
+      const appsArr = st.apps ? (Array.isArray(st.apps) ? st.apps : Object.values(st.apps)) : [];
+      const sortedApps = appsArr
+        .filter((a) => (a.usedSeconds || 0) > 0 || a.packageName === st.currentForegroundPackage)
+        .sort((a, b) => (b.usedSeconds || 0) - (a.usedSeconds || 0));
+      return {
+        deviceId: dev.deviceId,
+        name: dev.name || getDeviceTypeLabel(dType),
+        deviceType: dType,
+        icon: getDeviceIcon(dType),
+        online: Boolean(pr?.online),
+        fgName: st.currentForegroundName || st.currentForegroundPackage || t('Màn hình chính', 'Home'),
+        usedSec,
+        locked,
+        cleanUnlockActive,
+        cleanUnlockUntilMs,
+        apps: sortedApps,
+        appSessions: st.appSessions || {},
+        watchHistory: allDeviceWatchHistories[dev.deviceId] || [],
+        nowPlaying: st.nowPlaying || null,
+        autoContextLive: st.autoContext || null
+      };
     });
-    if (funApps.length === 0) return false;
-    return funApps.filter((a) => a.forceLocked).length >= Math.ceil(funApps.length * 0.6);
-  }, [tvState?.apps]);
+  }, [deviceEntries, allDeviceStates, allDevicePresences, allDeviceWatchHistories, selectedDevId, tvState, presence, t]);
 
-  const isLockedNow = Boolean(tvState?.currentlyLockedPackage);
+  const totalFamilySec = useMemo(
+    () => devicesSnapshot.reduce((acc, d) => acc + d.usedSec, 0),
+    [devicesSnapshot]
+  );
 
-  const dismissRemoteWarningContinue = () => {
-    onSendCommand({ type: 'DISMISS_VIDEO_WARNING', resumeApp: true, goHome: false });
-    notify(`▶ Đang tắt lời Bố/Mẹ — tiếp tục chạy app trên ${selectedTypeLabel}...`);
+  const lockedCount = devicesSnapshot.filter((d) => d.locked).length;
+  const anyCleanUnlock = devicesSnapshot.some((d) => d.cleanUnlockActive);
+  const allDevIds = devicesSnapshot.map((d) => d.deviceId);
+  const activeSlot = getActiveContextSlotNow(autoContext);
+  const liveCtx = tvState?.autoContext || null;
+  const extraLatest = useMemo(() => getLatestExtraNotificationSummary(extraStudy), [extraStudy]);
+  const liveNowPlayingDev = devicesSnapshot.find((d) => d.nowPlaying && (d.nowPlaying.title || d.nowPlaying.channel)) || null;
+
+  const handleLockAll = async () => {
+    setLockPickerOpen(false);
+    await onSendCommandToDevices(allDevIds, { type: 'LOCK_NOW' });
+    notify(allDevIds.length > 1
+      ? `⛔ Đã gửi lệnh khóa đồng thời cả ${allDevIds.length} thiết bị!`
+      : `⛔ Đang khóa ${selectedTypeLabel}...`);
   };
 
-  const dismissRemoteWarningStopApp = () => {
-    onSendCommand({ type: 'DISMISS_VIDEO_WARNING', resumeApp: false, goHome: true });
-    notify(`🏠 Đang tắt lời Bố/Mẹ & đưa ${selectedTypeLabel} về màn hình chính...`);
+  const handleCleanUnlock = async (devIds, minutes, label) => {
+    setUnlockPickerOpen(false);
+    await onSendCommandToDevices(devIds, { type: 'CLEAN_UNLOCK', minutes });
+    notify(`🔓 Mở khóa sạch (${label}) — Đã tắt toàn bộ cảnh báo & nhắc học!`);
   };
 
-  const devUsedSec = Number(tvState?.countedUsedSecondsToday ?? tvState?.totalUsedSecondsToday ?? 0);
-  const devBonusMin = Number(tvState?.deviceBonusMinutesToday || 0);
-  const devTotalAllowedMin = deviceDailyLimit > 0 ? deviceDailyLimit + devBonusMin : 0;
-  const devPct = devTotalAllowedMin > 0 ? Math.min(100, Math.round((devUsedSec / (devTotalAllowedMin * 60)) * 100)) : 0;
-
-  const addExtraSlot = (label, startStr, endStr) => {
-    if (bedExtraSlots.length >= 4) return notify('Tối đa 4 khung giờ cấm bổ sung');
-    const next = [...bedExtraSlots, { startMinutes: timeToMin(startStr), endMinutes: timeToMin(endStr), label: label || 'Cấm xem' }];
-    setBedExtraSlots(next);
-  };
-
-  const updateDayRule = (dayKey, patch) => {
-    setBedDaySchedules((prev) => ({
-      ...prev,
-      [dayKey]: { ...(prev?.[dayKey] || { enabled: true, start: bedStart, end: bedEnd }), ...patch }
-    }));
-  };
-
-  const scheduleSummary = () => {
-    if (!bedEnabled) return t('Đang tắt — bật để tự khóa theo khung giờ', 'Off — toggle to auto-lock by schedule');
-    const base = bedMode === 'CUSTOM_DAYS'
-      ? t('🗓️ Lịch riêng từng ngày (T2–CN)', '🗓️ Custom per-day schedule (Mon–Sun)')
-      : bedMode === 'WEEKEND' || bedWeekendEnabled
-        ? t(`🌙 T2–6: ${bedStart}→${bedEnd} • T7–CN: ${bedWeekendStart}→${bedWeekendEnd}`, `🌙 Mon–Fri: ${bedStart}→${bedEnd} • Sat–Sun: ${bedWeekendStart}→${bedWeekendEnd}`)
-        : `🌙 ${bedStart}→${bedEnd}`;
-    const extra = bedExtraSlots.length > 0
-      ? ' • ' + bedExtraSlots.map((s) => `${minToTime(s.startMinutes)}→${minToTime(s.endMinutes)}`).join(' • ')
-      : '';
-    return `${base}${extra}`;
+  const handleCancelCleanUnlock = async () => {
+    const activeIds = devicesSnapshot.filter((d) => d.cleanUnlockActive).map((d) => d.deviceId);
+    await onSendCommandToDevices(activeIds.length ? activeIds : allDevIds, { type: 'CANCEL_CLEAN_UNLOCK' });
+    notify('🛡️ Đã bật lại chế độ giám sát & nhắc nhở bình thường!');
   };
 
   return (
@@ -185,17 +178,29 @@ export default function ControlTab({
         </div>
       )}
 
-      {/* Active Parent Reminder Banner ONLY when currently showing on TV/Tablet */}
       {isWarningVisible && (
         <div className="card compact-card" style={{ borderColor: 'rgba(244,63,94,.75)', background: 'rgba(244,63,94,.12)' }}>
           <b style={{ fontSize: 14, color: '#fda4af', display: 'block', marginBottom: 8 }}>
-            💌 Đang hiện ảnh &amp; lời nhắc Bố/Mẹ trên {selectedTypeLabel}
+            💌 Đang hiện lời nhắc Bố/Mẹ trên {selectedTypeLabel}
           </b>
           <div className="row" style={{ gap: 6 }}>
-            <button className="sm ok" style={{ flex: 1 }} onClick={dismissRemoteWarningContinue}>
+            <button
+              className="sm ok"
+              style={{ flex: 1 }}
+              onClick={() => {
+                onSendCommand({ type: 'DISMISS_VIDEO_WARNING', resumeApp: true, goHome: false });
+                notify(`▶ Đang tắt lời nhắc trên ${selectedTypeLabel}...`);
+              }}
+            >
               ▶ Tắt lời nhắc &amp; chạy tiếp
             </button>
-            <button className="sm ghost" onClick={dismissRemoteWarningStopApp}>
+            <button
+              className="sm ghost"
+              onClick={() => {
+                onSendCommand({ type: 'DISMISS_VIDEO_WARNING', resumeApp: false, goHome: true });
+                notify(`🏠 Đưa ${selectedTypeLabel} về màn hình chính...`);
+              }}
+            >
               🏠 Về Home
             </button>
           </div>
@@ -206,7 +211,7 @@ export default function ControlTab({
         <div className="card compact-card" style={{ borderColor: 'rgba(245,158,11,.45)', background: 'rgba(245,158,11,.08)' }}>
           <div className="row" style={{ justifyContent: 'space-between', alignItems: 'center', gap: 8 }}>
             <div style={{ flex: 1, minWidth: 160 }}>
-              <b style={{ fontSize: 13.5, color: '#fcd34d' }}>🔔 Nhận thông báo khi con mở TV / Tablet</b>
+              <b style={{ fontSize: 13.5, color: '#fcd34d' }}>🔔 Nhận thông báo khi con mở TV / có bài học mới</b>
               <div style={{ fontSize: 11.5, color: 'var(--muted)' }}>Bật 1 chạm trên điện thoại này.</div>
             </div>
             <button className="sm primary" onClick={onEnablePhoneNotifs}>🔔 Bật ngay</button>
@@ -214,471 +219,432 @@ export default function ControlTab({
         </div>
       )}
 
-      {/* 1. PRIMARY: Compact Live Status + Core 3-Tile Quick Controls FIRST! */}
-      <div className="card compact-card">
-        <div className="status-split" style={{ marginBottom: 10 }}>
-          <div className="status-col">
-            <div className="stat-label">{t('Đang mở', 'Now Open')} ({selectedIcon} {selectedTypeLabel})</div>
-            <div className="stat-val cyan" style={{ fontSize: 15 }}>
-              {presence.online
-                ? (tvState?.currentForegroundName || tvState?.currentForegroundPackage || t('Màn hình chính', 'Home Screen'))
-                : t('Đang tắt / Offline', 'Off / Offline')}
+      {/* ==================== 1. AI TỰ ĐỘNG THEO HOÀN CẢNH ==================== */}
+      <div className="card compact-card" style={{ borderColor: autoContext?.enabled ? 'rgba(56,189,248,.55)' : 'var(--border)' }}>
+        <div className="row" style={{ justifyContent: 'space-between', marginBottom: autoContext?.enabled ? 8 : 0 }}>
+          <div style={{ flex: 1, minWidth: 160 }}>
+            <div className="row" style={{ gap: 6 }}>
+              <b style={{ fontSize: 15 }}>🤖 {t('AI Tự động theo hoàn cảnh', 'AI Smart Auto-Pilot')}</b>
+              {autoContext?.enabled && (
+                <span className={`badge ${liveCtx?.liveExempt ? 'green' : 'live'}`}>
+                  {liveCtx?.liveExempt ? '✓ Miễn trừ TV/Thể thao' : activeSlot?.label}
+                </span>
+              )}
+            </div>
+            <div style={{ fontSize: 11.5, color: 'var(--muted)', marginTop: 2 }}>
+              {autoContext?.enabled
+                ? (liveCtx?.liveReason || `${activeSlot?.label} • Miễn trừ TV/Thể thao, chỉ tự tắt YouTube trẻ em`)
+                : t('Đang tắt — bật để tự nhắc theo buổi Sáng/Chiều/Tối', 'Off — toggle for Morning/Afternoon/Evening auto-guidance')}
             </div>
           </div>
-          <div className="status-col right">
-            <div className="stat-label">{t('Đã dùng hôm nay', 'Used Today')}</div>
-            <div className="stat-val" style={{ fontSize: 15 }}>{fmtDuration(devUsedSec)}</div>
-          </div>
-        </div>
-
-        <div className="quick-tiles-3">
-          {isLockedNow ? (
-            <button className="qtile ok" onClick={() => { onSendCommand({ type: 'UNLOCK_NOW', minutes: 15 }); notify(t('🔓 Đang mở khóa +15p...', '🔓 Unlocking +15m...')); }}>
-              <span className="qtile-ic">🔓</span><b>{t('Mở khóa', 'Unlock')}</b><small>{t('+15 phút', '+15 min')}</small>
-            </button>
-          ) : (
-            <button className="qtile danger" onClick={() => { onSendCommand({ type: 'LOCK_NOW' }); notify(t(`⛔ Đang khóa ${selectedTypeLabel}...`, `⛔ Locking ${selectedTypeLabel}...`)); }}>
-              <span className="qtile-ic">⛔</span><b>{t('Khóa ngay', 'Lock Now')}</b><small>{t('Toàn màn hình', 'Full screen')}</small>
-            </button>
-          )}
-
-          <button
-            className={`qtile ${isStudyActive ? 'ok' : 'primary'}`}
-            onClick={() => {
-              const next = !isStudyActive;
-              onSendCommand({ type: 'STUDY_MODE', enabled: next, durationMinutes: next ? 60 : 0 });
-              notify(next ? t('📚 Đã bật Giờ học (60p)!', '📚 Study Mode ON (60m)!') : t('✅ Đã tắt Giờ học!', '✅ Study Mode OFF!'));
-            }}
-          >
-            <span className="qtile-ic">{isStudyActive ? '✅' : '📚'}</span>
-            <b>{isStudyActive ? t('Tắt Giờ học', 'End Study') : t('Giờ học', 'Study Mode')}</b>
-            <small>{isStudyActive ? (studyRemainMin > 0 ? t(`Còn ${studyRemainMin}p`, `${studyRemainMin}m left`) : t('Đang bật', 'Active')) : t('60p chỉ học', '60m study only')}</small>
-          </button>
-
-          <button
-            className={`qtile ${isEntertainmentLocked ? 'ok' : 'amber'}`}
-            onClick={() => {
-              const nextLock = !isEntertainmentLocked;
-              onSendCommand({ type: 'MEDIA_LOCK', lock: nextLock });
-              notify(nextLock ? t('🌙 Đã khóa app giải trí!', '🌙 Entertainment apps locked!') : t('✅ Đã mở app giải trí!', '✅ Entertainment apps unlocked!'));
-            }}
-          >
-            <span className="qtile-ic">{isEntertainmentLocked ? '✅' : '🌙'}</span>
-            <b>{isEntertainmentLocked ? t('Mở giải trí', 'Allow Fun') : t('Khóa giải trí', 'Lock Fun')}</b>
-            <small>{isEntertainmentLocked ? t('Bỏ chặn hết', 'Unblock all') : 'YouTube, Games'}</small>
-          </button>
-        </div>
-
-        {/* Quick Silent Unlock durations whenever device is locked */}
-        {isLockedNow && (
-          <div className="row" style={{ marginTop: 8, gap: 6 }}>
-            <span style={{ fontSize: 11.5, color: '#86efac', fontWeight: 700 }}>🔓 Mở nhanh:</span>
-            {[15, 30, 60, 120].map((m) => (
-              <button
-                key={m}
-                className="sm ok"
-                style={{ flex: 1, padding: '5px 4px', fontSize: 12 }}
-                onClick={() => {
-                  onSendCommand({ type: 'UNLOCK_NOW', minutes: m });
-                  notify(`🔓 Đã gửi lệnh mở khóa +${m === 120 ? '2 giờ' : `${m}p`}!`);
-                }}
-              >
-                +{m === 120 ? '2g' : `${m}p`}
-              </button>
-            ))}
-          </div>
-        )}
-
-        {lastOpenEvent && (
-          <div
-            onClick={() => lastOpenEvent.deviceId && onSelectDevice && onSelectDevice(lastOpenEvent.deviceId)}
-            style={{
-              marginTop: 9,
-              paddingTop: 7,
-              borderTop: '1px solid rgba(38,53,89,.5)',
-              display: 'flex',
-              justifyContent: 'space-between',
-              alignItems: 'center',
-              fontSize: 12,
-              cursor: 'pointer'
-            }}
-          >
-            <span style={{ color: '#bae6fd' }}>🔔 {lastOpenEvent.title}</span>
-            <span style={{ color: 'var(--muted)', whiteSpace: 'nowrap', marginLeft: 8 }}>
-              lúc {new Date(lastOpenEvent.createdAt).toLocaleTimeString('vi-VN', { hour: '2-digit', minute: '2-digit' })}
-            </span>
-          </div>
-        )}
-      </div>
-
-      {/* 1b. Quick E-Tivi-style Study Board Summary Row (v9.8) */}
-      {studyBoard && (
-        <div className="etivi-group-card" style={{ marginBottom: 10 }}>
-          <div className="etivi-row" onClick={() => onGoTab('study')}>
-            <div className="etivi-ic ic-green">📚</div>
-            <div className="etivi-row-main">
-              <div className="etivi-row-title">
-                {t(`Nhắc lịch học trên ${selectedTypeLabel}`, `Study Board on ${selectedTypeLabel}`)}
-                <span className="badge green">{(studyBoard.children || []).length} {t('bé', 'kids')}</span>
-              </div>
-              <div className="etivi-row-sub">
-                {studyBoard.tvDisplay?.layoutMode === 'all_grid'
-                  ? t(`Hiện tất cả ${(studyBoard.children || []).length} bé cùng lúc`, `Showing all ${(studyBoard.children || []).length} kids at once`)
-                  : t('Xoay vòng từng bé', 'Rotating per child')}
-                {studyBoard.tvDisplay?.intervalMinutes > 0
-                  ? t(` • Nhắc mỗi ${studyBoard.tvDisplay.intervalMinutes}p xem`, ` • Every ${studyBoard.tvDisplay.intervalMinutes}m`)
-                  : t(' • Chiếu theo yêu cầu', ' • On demand')}
-              </div>
-            </div>
-            <button
-              className="sm primary"
-              style={{ flexShrink: 0 }}
-              onClick={(e) => {
-                e.stopPropagation();
-                onSendCommand({
-                  type: 'SHOW_STUDY_BOARD',
-                  layoutMode: studyBoard.tvDisplay?.layoutMode || 'all_grid'
-                });
-                notify(t(`📺 Đã chiếu bảng lịch học lên ${selectedTypeLabel}!`, `📺 Study Board sent to ${selectedTypeLabel}!`));
-              }}
-            >
-              📺 {t('Chiếu', 'Show')}
-            </button>
-          </div>
-        </div>
-      )}
-
-      {/* 2. PRIMARY: Whole-Device Viewing Time / Free Mode + Integrated Parent Photo/Message on Time-Up */}
-      <div className="card compact-card">
-        <div className="row" style={{ justifyContent: 'space-between', marginBottom: 8 }}>
-          <div>
-            <b style={{ fontSize: 14.5 }}>⏱️ {t(`Cho xem không chặn / Giới hạn ngày (${selectedTypeLabel})`, `Daily Screen Time Limit (${selectedTypeLabel})`)}</b>
-            <div style={{ fontSize: 11.5, color: 'var(--muted)' }}>
-              {devTotalAllowedMin > 0
-                ? <>{t('Đã dùng', 'Used')} <b style={{ color: 'var(--text)' }}>{fmtDuration(devUsedSec)}</b> / {devTotalAllowedMin}{t('p', 'm')} ({devPct}%)</>
-                : t('Đang mở Tự do (không giới hạn thời gian cả máy)', 'Unlimited (no daily whole-device cap)')}
-            </div>
-          </div>
-          {devTotalAllowedMin > 0 && (
-            <button className="sm ok" style={{ padding: '5px 9px' }} onClick={() => onGrantDeviceBonus(15)}>+15{t('p', 'm')}</button>
-          )}
-        </div>
-
-        {devTotalAllowedMin > 0 && (
-          <div className="bar-bg" style={{ marginBottom: 10, height: 6 }}>
-            <div className={`bar-fill ${devPct >= 100 ? 'over' : devPct >= 75 ? 'warn' : 'ok'}`} style={{ width: `${devPct}%` }} />
-          </div>
-        )}
-
-        <div className="row" style={{ gap: 6 }}>
-          {[0, 30, 45, 60, 90, 120].map((m) => (
-            <button
-              key={m}
-              className={`sm ${Number(deviceDailyLimit) === m ? 'primary' : 'ghost'}`}
-              style={{ flex: '1 1 auto', padding: '7px 6px' }}
-              onClick={() => onSetDeviceDailyLimit(m)}
-            >
-              {m === 0 ? '🔓 Tự do' : `${m}p`}
-            </button>
-          ))}
-        </div>
-
-        {/* Integrated Parent Photo & Gentle Message — Attached directly to Viewing Time, NOT a separate card! */}
-        <div
-          style={{
-            marginTop: 10,
-            paddingTop: 9,
-            borderTop: '1px dashed rgba(38,53,89,.75)',
-            display: 'flex',
-            alignItems: 'center',
-            justifyContent: 'space-between',
-            gap: 8
-          }}
-        >
-          <div style={{ flex: 1, minWidth: 0 }}>
-            <div style={{ fontSize: 12.5, fontWeight: 700, color: vwEnabled ? '#fde68a' : 'var(--muted)' }}>
-              💌 Kèm ảnh &amp; lời Bố/Mẹ khi hết giờ
-            </div>
-            <div style={{ fontSize: 11, color: 'var(--muted)' }}>
-              {vwEnabled ? `Đang bật (nhắc mỗi ${vwInterval}p / khi hết giờ)` : 'Đang tắt — chỉ khóa theo giờ'}
-              {' • '}
-              <button className="link-btn" style={{ fontSize: 11, padding: 0 }} onClick={() => onGoTab('warning', 'warning')}>
-                Đổi ảnh/lời →
-              </button>
-            </div>
-          </div>
-          <label className="switch sm" style={{ flexShrink: 0 }}>
-            <input type="checkbox" checked={vwEnabled} onChange={(e) => onToggleWarningEnabled(e.target.checked)} />
+          <label className="switch" style={{ flexShrink: 0 }}>
+            <input
+              type="checkbox"
+              checked={Boolean(autoContext?.enabled)}
+              onChange={(e) => onToggleAutoContext(e.target.checked)}
+            />
             <span className="slider" />
           </label>
         </div>
 
-        {fqConfig?.enabled && fqTotalAllowedMin > 0 && (
-          <div className="row" style={{ justifyContent: 'space-between', marginTop: 9, paddingTop: 8, borderTop: '1px solid rgba(38,53,89,.5)', fontSize: 12 }}>
-            <span style={{ color: 'var(--cyan)' }}>🏠 Tổng chung cả nhà: <b>{fmtDuration(fqTotalUsedSec)} / {fqTotalAllowedMin}p</b> ({fqPct}%)</span>
-            <button className="link-btn" onClick={() => onGrantFamilyBonus(15)}>+15p chung</button>
+        {autoContext?.enabled && (
+          <div
+            style={{
+              padding: '7px 10px',
+              borderRadius: 10,
+              background: 'rgba(148,163,184,.08)',
+              border: '1px solid var(--border)',
+              display: 'flex',
+              justifyContent: 'space-between',
+              alignItems: 'center',
+              gap: 8,
+              fontSize: 12
+            }}
+          >
+            <span style={{ color: 'var(--muted)', flex: 1 }}>
+              “{activeSlot?.title || 'Tự nhắc đúng khung giờ'}”
+            </span>
+            <button
+              className="link-btn"
+              style={{ fontSize: 11.5, padding: 0, flexShrink: 0 }}
+              onClick={() => onGoTab('warning', 'ai')}
+            >
+              Chỉnh kịch bản →
+            </button>
           </div>
         )}
       </div>
 
-      {/* 3. PRIMARY: Blocked Schedule (Every Day / Weekend / Per-Day Mon-Sun + Extra Slots) */}
-      <div className="card compact-card" style={{ borderColor: bedEnabled ? 'rgba(99,102,241,.5)' : 'var(--border)' }}>
-        <div className="row" style={{ justifyContent: 'space-between', marginBottom: 6 }}>
-          <div style={{ flex: 1, minWidth: 160 }}>
-            <b style={{ fontSize: 14.5 }}>🌙 {t('Khung giờ cấm xem', 'Quiet Hours / Bedtime Schedule')}</b>
-            <div style={{ fontSize: 12, color: bedEnabled ? '#c4b5fd' : 'var(--muted)', marginTop: 2 }}>
-              {scheduleSummary()}
-            </div>
-          </div>
-          <div className="row" style={{ gap: 8 }}>
-            <button className="sm ghost" style={{ padding: '5px 9px' }} onClick={() => setEditScheduleOpen(!editScheduleOpen)}>
-              {editScheduleOpen ? t('▴ Đóng', '▴ Close') : t('✏️ Chọn giờ', '✏️ Edit')}
+      {/* ==================== 2 & 3. KHÓA THIẾT BỊ & MỞ KHÓA SẠCH ==================== */}
+      <div className="card compact-card">
+        <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 8 }}>
+          {/* Block 2: Lock All / Pick Device */}
+          <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
+            <button
+              className="qtile danger"
+              style={{ width: '100%', padding: '12px 8px' }}
+              onClick={handleLockAll}
+            >
+              <span className="qtile-ic">⛔</span>
+              <b>{allDevIds.length > 1 ? t('Khóa toàn bộ', 'Lock All') : t('Khóa thiết bị', 'Lock Device')}</b>
+              <small>{lockedCount}/{allDevIds.length} {t('máy đang khóa', 'locked')}</small>
             </button>
-            <label className="switch sm">
-              <input type="checkbox" checked={bedEnabled} onChange={(e) => onToggleBedtimeEnabled(e.target.checked)} />
-              <span className="slider" />
-            </label>
+            <button
+              className="sm ghost"
+              style={{ width: '100%', padding: '6px 8px', fontSize: 12 }}
+              onClick={() => {
+                setLockPickerOpen((v) => !v);
+                setUnlockPickerOpen(false);
+              }}
+            >
+              {t('Chọn từng máy', 'Pick Device')} {lockPickerOpen ? '▴' : '▾'}
+            </button>
+          </div>
+
+          {/* Block 3: Clean Silent Unlock (NO warnings / NO reminders!) */}
+          <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
+            <button
+              className="qtile ok"
+              style={{ width: '100%', padding: '12px 8px' }}
+              onClick={() => handleCleanUnlock(allDevIds, 0, 'Tự do')}
+            >
+              <span className="qtile-ic">🔓</span>
+              <b>{t('Mở khóa sạch', 'Clean Unlock')}</b>
+              <small>{t('Không cảnh báo & nhắc', 'No alerts / popups')}</small>
+            </button>
+            <button
+              className="sm ghost"
+              style={{ width: '100%', padding: '6px 8px', fontSize: 12 }}
+              onClick={() => {
+                setUnlockPickerOpen((v) => !v);
+                setLockPickerOpen(false);
+              }}
+            >
+              {t('Mở theo giờ / máy', 'Timed / Single')} {unlockPickerOpen ? '▴' : '▾'}
+            </button>
           </div>
         </div>
 
-        {editScheduleOpen && (
-          <div className="schedule-box" style={{ marginBottom: 0, marginTop: 8 }}>
-            {/* 3-Mode Selector: Daily / Weekend / Per-Day Mon-Sun */}
-            <div className="seg-3" style={{ marginBottom: 10 }}>
-              <button
-                type="button"
-                className={`seg-btn ${bedMode === 'DAILY' ? 'active' : ''}`}
-                onClick={() => { setBedMode('DAILY'); setBedWeekendEnabled(false); }}
-              >
-                Mọi ngày
-              </button>
-              <button
-                type="button"
-                className={`seg-btn ${bedMode === 'WEEKEND' ? 'active' : ''}`}
-                onClick={() => { setBedMode('WEEKEND'); setBedWeekendEnabled(true); }}
-              >
-                T2–6 / T7–CN
-              </button>
-              <button
-                type="button"
-                className={`seg-btn ${bedMode === 'CUSTOM_DAYS' ? 'active' : ''}`}
-                onClick={() => { setBedMode('CUSTOM_DAYS'); setBedWeekendEnabled(false); }}
-              >
-                Từng ngày
-              </button>
+        {/* Active Clean Unlock Status Banner */}
+        {anyCleanUnlock && (
+          <div
+            className="row"
+            style={{
+              justifyContent: 'space-between',
+              marginTop: 10,
+              padding: '8px 10px',
+              borderRadius: 10,
+              background: 'rgba(34,197,94,.12)',
+              border: '1px solid rgba(34,197,94,.45)',
+              fontSize: 12
+            }}
+          >
+            <span style={{ color: '#86efac', fontWeight: 700, flex: 1 }}>
+              ✓ Đang mở khóa sạch — đã tắt toàn bộ cảnh báo &amp; nhắc học
+            </span>
+            <button className="sm ghost" style={{ padding: '4px 8px', fontSize: 11.5 }} onClick={handleCancelCleanUnlock}>
+              🛡️ Bật lại
+            </button>
+          </div>
+        )}
+
+        {/* Drawer: Pick Device to Lock / Unlock Individually */}
+        {lockPickerOpen && (
+          <div className="schedule-box" style={{ marginTop: 10, marginBottom: 0 }}>
+            <div style={{ fontSize: 12, fontWeight: 700, color: 'var(--muted)', marginBottom: 6 }}>
+              Chọn thiết bị cần khóa / mở riêng:
             </div>
-
-            {bedMode !== 'CUSTOM_DAYS' && (
-              <div className="row" style={{ marginBottom: 10 }}>
-                <div className="field" style={{ flex: 1, marginBottom: 0 }}>
-                  <label>{bedMode === 'WEEKEND' ? '📘 T2–T6 (Khóa lúc)' : '🌙 Khóa lúc'}</label>
-                  <input type="time" value={bedStart} onChange={(e) => setBedStart(e.target.value)} style={{ width: '100%' }} />
-                </div>
-                <div className="field" style={{ flex: 1, marginBottom: 0 }}>
-                  <label>Mở lại lúc</label>
-                  <input type="time" value={bedEnd} onChange={(e) => setBedEnd(e.target.value)} style={{ width: '100%' }} />
+            {devicesSnapshot.map((d) => (
+              <div key={d.deviceId} className="row" style={{ justifyContent: 'space-between', padding: '6px 0', borderBottom: '1px solid rgba(148,163,184,.12)' }}>
+                <span style={{ fontSize: 13, fontWeight: 700 }}>
+                  {d.icon} {d.name}
+                  <span style={{ fontSize: 11, color: 'var(--muted)', fontWeight: 400 }}> • {d.online ? 'Online' : 'Offline'}</span>
+                </span>
+                <div className="row" style={{ gap: 5 }}>
+                  <button
+                    className="sm danger"
+                    style={{ padding: '4px 9px' }}
+                    onClick={() => {
+                      onSendCommandToDevices([d.deviceId], { type: 'LOCK_NOW' });
+                      notify(`⛔ Đang khóa ${d.name}...`);
+                    }}
+                  >
+                    ⛔ Khóa
+                  </button>
+                  <button
+                    className="sm ok"
+                    style={{ padding: '4px 9px' }}
+                    onClick={() => handleCleanUnlock([d.deviceId], 0, d.name)}
+                  >
+                    🔓 Mở sạch
+                  </button>
                 </div>
               </div>
-            )}
+            ))}
+          </div>
+        )}
 
-            {bedMode === 'WEEKEND' && (
-              <div className="row" style={{ marginBottom: 10 }}>
-                <div className="field" style={{ flex: 1, marginBottom: 0 }}>
-                  <label style={{ color: '#fcd34d' }}>🌟 T7–CN (Khóa lúc)</label>
-                  <input type="time" value={bedWeekendStart} onChange={(e) => setBedWeekendStart(e.target.value)} style={{ width: '100%' }} />
-                </div>
-                <div className="field" style={{ flex: 1, marginBottom: 0 }}>
-                  <label style={{ color: '#fcd34d' }}>Mở lại lúc</label>
-                  <input type="time" value={bedWeekendEnd} onChange={(e) => setBedWeekendEnd(e.target.value)} style={{ width: '100%' }} />
-                </div>
-              </div>
-            )}
-
-            {bedMode === 'CUSTOM_DAYS' && (
-              <div style={{ display: 'flex', flexDirection: 'column', gap: 6, marginBottom: 10 }}>
-                {DAY_LIST.map((d) => {
-                  const r = bedDaySchedules?.[d.key] || { enabled: true, start: d.isWeekend ? bedWeekendStart : bedStart, end: d.isWeekend ? bedWeekendEnd : bedEnd };
-                  return (
-                    <div
-                      key={d.key}
-                      style={{
-                        display: 'flex',
-                        alignItems: 'center',
-                        justifyContent: 'space-between',
-                        gap: 6,
-                        padding: '6px 8px',
-                        borderRadius: 9,
-                        background: d.isWeekend ? 'rgba(245,158,11,.08)' : 'rgba(9,14,26,.55)',
-                        border: `1px solid ${d.isWeekend ? 'rgba(245,158,11,.3)' : 'var(--border)'}`,
-                        opacity: r.enabled ? 1 : 0.55
-                      }}
-                    >
-                      <label className="switch-wrap" style={{ flex: 1, minWidth: 0, gap: 6, fontSize: 12 }}>
-                        <span className="switch sm" style={{ flexShrink: 0 }}>
-                          <input type="checkbox" checked={!!r.enabled} onChange={(e) => updateDayRule(d.key, { enabled: e.target.checked })} />
-                          <span className="slider" />
-                        </span>
-                        <span style={{ color: d.isWeekend ? '#fcd34d' : 'var(--text)', whiteSpace: 'nowrap' }}>{d.label}</span>
-                      </label>
-                      <div style={{ display: 'flex', alignItems: 'center', gap: 4, flexShrink: 0 }}>
-                        <input
-                          type="time"
-                          disabled={!r.enabled}
-                          value={r.start}
-                          onChange={(e) => updateDayRule(d.key, { start: e.target.value })}
-                          style={{ width: 82, padding: '4px', fontSize: 11.5 }}
-                        />
-                        <span style={{ fontSize: 11, color: 'var(--muted)' }}>→</span>
-                        <input
-                          type="time"
-                          disabled={!r.enabled}
-                          value={r.end}
-                          onChange={(e) => updateDayRule(d.key, { end: e.target.value })}
-                          style={{ width: 82, padding: '4px', fontSize: 11.5 }}
-                        />
-                      </div>
-                    </div>
-                  );
-                })}
-              </div>
-            )}
-
-            {/* Extra Blocked Time Slots */}
-            <div style={{ marginBottom: 10 }}>
-              <div style={{ fontSize: 12, fontWeight: 700, color: 'var(--cyan)', marginBottom: 6 }}>➕ Khung giờ cấm bổ sung trong ngày:</div>
-              {bedExtraSlots.map((slot, idx) => (
-                <div key={idx} className="row" style={{ justifyContent: 'space-between', padding: '6px 9px', borderRadius: 8, background: 'rgba(9,14,26,.55)', border: '1px solid var(--border)', marginBottom: 6 }}>
-                  <span style={{ fontSize: 12.5 }}>
-                    <b>{slot.label || `Khung ${idx + 2}`}</b>: {minToTime(slot.startMinutes)} → {minToTime(slot.endMinutes)}
-                  </span>
-                  <button className="sm danger" style={{ padding: '3px 7px' }} onClick={() => setBedExtraSlots(bedExtraSlots.filter((_, i) => i !== idx))}>✕</button>
-                </div>
+        {/* Drawer: Clean Unlock Durations & Single Device */}
+        {unlockPickerOpen && (
+          <div className="schedule-box" style={{ marginTop: 10, marginBottom: 0 }}>
+            <div style={{ fontSize: 12, fontWeight: 700, color: 'var(--muted)', marginBottom: 6 }}>
+              Mở khóa sạch (không hiện cảnh báo/nhắc nhở) cho tất cả máy:
+            </div>
+            <div className="row" style={{ gap: 6, marginBottom: devicesSnapshot.length > 1 ? 8 : 0 }}>
+              {[
+                [30, '30p'],
+                [60, '1 giờ'],
+                [120, '2 giờ'],
+                [0, 'Tự do']
+              ].map(([min, lbl]) => (
+                <button
+                  key={min}
+                  className="sm ok"
+                  style={{ flex: 1, padding: '6px 4px' }}
+                  onClick={() => handleCleanUnlock(allDevIds, min, lbl)}
+                >
+                  {lbl}
+                </button>
               ))}
-
-              <div className="chips" style={{ marginBottom: 8 }}>
-                {QUICK_SLOT_PRESETS.map((p) => (
-                  <span key={p.label} className="chip" style={{ padding: '4px 9px', fontSize: 11.5 }} onClick={() => addExtraSlot(p.label, p.start, p.end)}>
-                    + {p.label} ({p.start}–{p.end})
-                  </span>
+            </div>
+            {devicesSnapshot.length > 1 && (
+              <div className="row" style={{ gap: 6 }}>
+                {devicesSnapshot.map((d) => (
+                  <button
+                    key={d.deviceId}
+                    className="sm ghost"
+                    style={{ flex: 1, fontSize: 11.5 }}
+                    onClick={() => handleCleanUnlock([d.deviceId], 60, `${d.name} 1g`)}
+                  >
+                    Chỉ {d.icon} {d.name} (1g)
+                  </button>
                 ))}
               </div>
-
-              <div className="row" style={{ gap: 6 }}>
-                <input value={newSlotLabel} onChange={(e) => setNewSlotLabel(e.target.value)} placeholder="Tên khung" style={{ flex: 1, minWidth: 85, padding: '6px 8px', fontSize: 12 }} />
-                <input type="time" value={newSlotStart} onChange={(e) => setNewSlotStart(e.target.value)} style={{ width: 84, padding: '5px', fontSize: 12 }} />
-                <input type="time" value={newSlotEnd} onChange={(e) => setNewSlotEnd(e.target.value)} style={{ width: 84, padding: '5px', fontSize: 12 }} />
-                <button className="sm cyan" onClick={() => addExtraSlot(newSlotLabel.trim() || 'Cấm xem', newSlotStart, newSlotEnd)}>+ Thêm</button>
-              </div>
-            </div>
-
-            <button
-              className="primary"
-              style={{ width: '100%', padding: 10 }}
-              onClick={async () => {
-                await onSaveBedtimeFull();
-                setEditScheduleOpen(false);
-              }}
-            >
-              💾 Lưu tất cả khung giờ cấm
-            </button>
+            )}
           </div>
         )}
       </div>
 
-      {/* 4. PRIMARY: Safe Social Mode + Direct 3-Mode Controls for Zalo, Facebook & Messenger */}
-      {(() => {
-        const appsArr = tvState?.apps ? Object.values(tvState.apps) : [];
-        const socialEntries = [
-          {
-            app: appsArr.find((a) => a.packageName === 'com.zing.zalo'),
-            shortName: 'Zalo',
-            safeBtn: '💬 Chỉ Nhắn & Gọi'
-          },
-          {
-            app: appsArr.find((a) => a.packageName === 'com.facebook.katana' || a.packageName === 'com.facebook.lite'),
-            shortName: 'Facebook',
-            safeBtn: '💬 Chặn Reels/Video'
-          },
-          {
-            app: appsArr.find((a) => a.packageName === 'com.facebook.orca'),
-            shortName: 'Messenger',
-            safeBtn: '💬 Chỉ Nhắn & Gọi'
-          }
-        ].filter((e) => Boolean(e.app));
-        const anySafeMode = cfSafeSocial || socialEntries.some((e) => e.app.safeChatCallOnly && !e.app.forceLocked);
-
-        return (
-          <div
-            className="card compact-card"
-            style={{
-              background: anySafeMode ? 'rgba(34,197,94,.08)' : undefined,
-              borderColor: anySafeMode ? 'rgba(34,197,94,.4)' : undefined
-            }}
-          >
-            <div className="row" style={{ justifyContent: 'space-between', marginBottom: socialEntries.length > 0 ? 10 : 0 }}>
-              <div style={{ flex: 1, minWidth: 180 }}>
-                <b style={{ fontSize: 14, color: cfSafeSocial ? '#86efac' : 'var(--text)' }}>💬 Chế độ riêng Zalo, Facebook &amp; MXH</b>
-                <div style={{ fontSize: 11.5, color: 'var(--muted)' }}>Cho nhắn tin / lướt cơ bản — tự chặn Zalo Video, Reels, Watch &amp; Game</div>
-              </div>
-              <label className="switch sm" style={{ flexShrink: 0 }}>
-                <input type="checkbox" checked={cfSafeSocial} onChange={(e) => onToggleSafeSocial(e.target.checked)} />
-                <span className="slider" />
-              </label>
+      {/* ==================== 4. TỔNG THỜI GIAN SỬ DỤNG (DRILL-DOWN 3 TẦNG) ==================== */}
+      <div className="card compact-card">
+        <div className="row" style={{ justifyContent: 'space-between', marginBottom: 10 }}>
+          <div>
+            <div style={{ fontSize: 11.5, color: 'var(--muted)', fontWeight: 700 }}>
+              ⏱️ {t('Tổng thời gian sử dụng hôm nay', 'Total Screen Time Today')}
             </div>
-            {socialEntries.length > 0 && onSetZaloMode && (
-              <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
-                {socialEntries.map(({ app, shortName, safeBtn }) => {
-                  const mode = app.forceLocked ? 'lock' : app.safeChatCallOnly ? 'chat_call' : 'free';
-                  return (
-                    <div key={app.packageName}>
-                      <div style={{ fontSize: 11.5, fontWeight: 700, color: 'var(--muted)', marginBottom: 4 }}>
-                        {shortName}
-                      </div>
-                      <div className="seg-3">
-                        <button
-                          className={`seg-btn ${mode === 'free' ? 'active' : ''}`}
-                          onClick={() => onSetZaloMode(app, 'free')}
-                        >
-                          ✅ Tự do
-                        </button>
-                        <button
-                          className={`seg-btn ${mode === 'chat_call' ? 'active' : ''}`}
-                          style={mode === 'chat_call' ? { background: 'rgba(34,197,94,.3)', color: '#86efac' } : undefined}
-                          onClick={() => onSetZaloMode(app, 'chat_call')}
-                        >
-                          {safeBtn}
-                        </button>
-                        <button
-                          className={`seg-btn ${mode === 'lock' ? 'active' : ''}`}
-                          style={mode === 'lock' ? { background: 'rgba(239,68,68,.28)', color: '#fca5a5' } : undefined}
-                          onClick={() => onSetZaloMode(app, 'lock')}
-                        >
-                          ⛔ Khóa hẳn
-                        </button>
-                      </div>
-                    </div>
-                  );
-                })}
-              </div>
-            )}
+            <div style={{ fontSize: 20, fontWeight: 800, color: 'var(--cyan)', lineHeight: 1.2 }}>
+              {fmtDuration(totalFamilySec)}
+              <span style={{ fontSize: 12, fontWeight: 500, color: 'var(--muted)', marginLeft: 6 }}>
+                ({devicesSnapshot.length} {t('thiết bị', 'devices')})
+              </span>
+            </div>
           </div>
-        );
-      })()}
+          <span style={{ fontSize: 11, color: 'var(--muted)' }}>Chạm máy xem chi tiết ▾</span>
+        </div>
 
-      {/* Live Now Playing Bar */}
-      {tvState?.nowPlaying && (tvState.nowPlaying.title || tvState.nowPlaying.channel) && (
-        <div className="card compact-card" style={{ borderColor: 'rgba(129,140,248,.45)', background: 'rgba(99,102,241,.1)' }}>
+        <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+          {devicesSnapshot.map((d) => {
+            const isDevOpen = expandedDevId === d.deviceId;
+            return (
+              <div
+                key={d.deviceId}
+                style={{
+                  borderRadius: 12,
+                  border: `1px solid ${isDevOpen ? 'var(--cyan)' : 'var(--border)'}`,
+                  background: 'var(--card)',
+                  overflow: 'hidden'
+                }}
+              >
+                {/* Level 1 Row: Device summary */}
+                <div
+                  className="row"
+                  style={{ justifyContent: 'space-between', padding: '10px 11px', cursor: 'pointer' }}
+                  onClick={() => {
+                    setExpandedDevId(isDevOpen ? '' : d.deviceId);
+                    setExpandedAppKey('');
+                    if (onSelectDevice && d.deviceId !== selectedDevId) onSelectDevice(d.deviceId);
+                  }}
+                >
+                  <div style={{ flex: 1, minWidth: 0 }}>
+                    <div className="row" style={{ gap: 6 }}>
+                      <b style={{ fontSize: 13.5 }}>{d.icon} {d.name}</b>
+                      <span className={`dot ${d.online ? 'on' : 'off'}`} />
+                      {d.locked && <span className="badge red" style={{ fontSize: 10 }}>⛔ Khóa</span>}
+                      {!d.locked && d.cleanUnlockActive && <span className="badge green" style={{ fontSize: 10 }}>🔓 Sạch</span>}
+                    </div>
+                    <div style={{ fontSize: 11.5, color: 'var(--muted)', marginTop: 2 }}>
+                      {d.online ? `Đang mở: ${d.fgName}` : 'Đang tắt / Offline'}
+                    </div>
+                  </div>
+                  <div className="row" style={{ gap: 8, flexShrink: 0 }}>
+                    <b style={{ fontSize: 14.5 }}>{fmtShortDuration(d.usedSec)}</b>
+                    <span className="etivi-chev">{isDevOpen ? '▾' : '›'}</span>
+                  </div>
+                </div>
+
+                {/* Level 2: Per-app usage inside selected device */}
+                {isDevOpen && (
+                  <div style={{ padding: '8px 10px 10px', borderTop: '1px solid var(--border)', display: 'flex', flexDirection: 'column', gap: 6 }}>
+                    {d.apps.length === 0 ? (
+                      <div style={{ fontSize: 12, color: 'var(--muted)', padding: '4px 2px' }}>
+                        Chưa ghi nhận thời gian dùng ứng dụng nào hôm nay trên {d.name}.
+                      </div>
+                    ) : (
+                      d.apps.map((app) => {
+                        const appKey = `${d.deviceId}::${app.packageName}`;
+                        const isAppOpen = expandedAppKey === appKey;
+                        const cat = classifyApp(app);
+                        const isVideoApp = VIDEO_DRILL_PKGS.has(app.packageName) || cat === 'video';
+                        const appVideos = d.watchHistory.filter((w) => w.packageName === app.packageName).slice(0, 12);
+                        const appSessions = d.appSessions?.[app.packageName] || [];
+
+                        return (
+                          <div
+                            key={appKey}
+                            style={{
+                              borderRadius: 10,
+                              border: `1px solid ${isAppOpen ? 'rgba(56,189,248,.55)' : 'var(--border)'}`,
+                              overflow: 'hidden'
+                            }}
+                          >
+                            <div
+                              className="row"
+                              style={{ justifyContent: 'space-between', padding: '8px 10px', cursor: 'pointer' }}
+                              onClick={() => setExpandedAppKey(isAppOpen ? '' : appKey)}
+                            >
+                              <div style={{ flex: 1, minWidth: 0 }}>
+                                <div style={{ fontSize: 13, fontWeight: 700 }}>{app.appName}</div>
+                                <div style={{ fontSize: 11, color: 'var(--muted)' }}>
+                                  {isVideoApp
+                                    ? (appVideos.length > 0 ? `${appVideos.length} video đã xem • Chạm xem cụ thể` : 'Chạm xem chi tiết nội dung')
+                                    : (appSessions.length > 0 ? `${appSessions.length} phiên mở hôm nay` : 'Ứng dụng')}
+                                </div>
+                              </div>
+                              <div className="row" style={{ gap: 6, flexShrink: 0 }}>
+                                <b style={{ fontSize: 13, color: 'var(--cyan)' }}>{fmtShortDuration(app.usedSeconds || 0)}</b>
+                                <span className="etivi-chev">{isAppOpen ? '▾' : '›'}</span>
+                              </div>
+                            </div>
+
+                            {/* Level 3: Exact Content (Videos + Channels) or App Sessions */}
+                            {isAppOpen && (
+                              <div style={{ padding: '8px 10px', borderTop: '1px solid var(--border)', background: 'rgba(148,163,184,.06)', display: 'flex', flexDirection: 'column', gap: 6 }}>
+                                {onQuickUpdateDeviceAppRule && (
+                                  <div className="row" style={{ justifyContent: 'space-between', marginBottom: 2 }}>
+                                    <span style={{ fontSize: 11.5, color: 'var(--muted)' }}>Thao tác nhanh cho {app.appName}:</span>
+                                    <button
+                                      className={`sm ${app.forceLocked ? 'ok' : 'danger'}`}
+                                      style={{ padding: '3px 8px', fontSize: 11 }}
+                                      onClick={() => onQuickUpdateDeviceAppRule(d.deviceId, app, { forceLocked: !app.forceLocked })}
+                                    >
+                                      {app.forceLocked ? '✅ Bỏ khóa app' : '⛔ Khóa app này'}
+                                    </button>
+                                  </div>
+                                )}
+
+                                {appVideos.length > 0 ? (
+                                  appVideos.map((v, vi) => (
+                                    <div
+                                      key={`${v.id || vi}-${v.watchedAt}`}
+                                      style={{
+                                        padding: '7px 9px',
+                                        borderRadius: 8,
+                                        background: 'var(--card)',
+                                        border: '1px solid var(--border)',
+                                        fontSize: 12
+                                      }}
+                                    >
+                                      <div style={{ fontWeight: 700, lineHeight: 1.35 }}>{v.title || '(Video)'}</div>
+                                      <div className="row" style={{ justifyContent: 'space-between', marginTop: 4 }}>
+                                        <span style={{ fontSize: 11, color: 'var(--muted)' }}>
+                                          {v.channel ? `📺 ${v.channel} • ` : ''}
+                                          {fmtClockHm(v.watchedAt)}
+                                          {v.durationSec > 0 ? ` (${fmtShortDuration(v.durationSec)})` : ''}
+                                        </span>
+                                        {v.channel && (
+                                          <button
+                                            className="sm danger"
+                                            style={{ padding: '2px 7px', fontSize: 10.5 }}
+                                            onClick={() => onQuickBlockChannel(v.channel)}
+                                          >
+                                            🚫 Chặn kênh
+                                          </button>
+                                        )}
+                                      </div>
+                                    </div>
+                                  ))
+                                ) : appSessions.length > 0 ? (
+                                  appSessions.map((s, si) => (
+                                    <div
+                                      key={si}
+                                      className="row"
+                                      style={{
+                                        justifyContent: 'space-between',
+                                        padding: '6px 9px',
+                                        borderRadius: 8,
+                                        background: 'var(--card)',
+                                        border: '1px solid var(--border)',
+                                        fontSize: 12
+                                      }}
+                                    >
+                                      <span>🕒 {fmtClockHm(s.startMs)} → {fmtClockHm(s.endMs)}</span>
+                                      <b>{fmtShortDuration(s.durationSec)}</b>
+                                    </div>
+                                  ))
+                                ) : (
+                                  <div style={{ fontSize: 11.5, color: 'var(--muted)' }}>
+                                    {isVideoApp
+                                      ? 'Chưa có dữ liệu video chi tiết (bật quyền Đọc thông báo trên thiết bị để ghi tên video & kênh).'
+                                      : `Tổng thời gian dùng hôm nay: ${fmtDuration(app.usedSeconds || 0)}.`}
+                                  </div>
+                                )}
+                              </div>
+                            )}
+                          </div>
+                        );
+                      })
+                    )}
+                  </div>
+                )}
+              </div>
+            );
+          })}
+        </div>
+      </div>
+
+      {/* ==================== 5. DẢI PHỤ GỌN: ĐANG PHÁT & DẶN DÒ HỌC THÊM MỚI ==================== */}
+      {liveNowPlayingDev && (
+        <div className="card compact-card" style={{ borderColor: 'rgba(129,140,248,.45)', background: 'rgba(99,102,241,.09)' }}>
           <div className="row" style={{ justifyContent: 'space-between', alignItems: 'center' }}>
             <div style={{ flex: 1, minWidth: 160 }}>
               <div style={{ fontSize: 11, color: 'var(--cyan)', fontWeight: 700 }}>
-                🎬 ĐANG PHÁT {tvState.nowPlaying.durationSec > 0 ? `• ${fmtShortDuration(tvState.nowPlaying.durationSec)}` : ''}
+                🎬 ĐANG PHÁT ({liveNowPlayingDev.icon} {liveNowPlayingDev.name})
               </div>
-              <div style={{ fontWeight: 700, fontSize: 13.5, marginTop: 2 }}>{tvState.nowPlaying.title || '(Video)'}</div>
-              {tvState.nowPlaying.channel && <div style={{ fontSize: 12, color: '#fcd34d' }}>📺 {tvState.nowPlaying.channel}</div>}
+              <div style={{ fontWeight: 700, fontSize: 13, marginTop: 2 }}>{liveNowPlayingDev.nowPlaying.title || '(Video)'}</div>
+              {liveNowPlayingDev.nowPlaying.channel && <div style={{ fontSize: 11.5, color: '#fcd34d' }}>📺 {liveNowPlayingDev.nowPlaying.channel}</div>}
             </div>
-            {tvState.nowPlaying.channel && (
-              <button className="sm danger" onClick={() => onQuickBlockChannel(tvState.nowPlaying.channel)}>🚫 Chặn kênh</button>
+            {liveNowPlayingDev.nowPlaying.channel && (
+              <button className="sm danger" onClick={() => onQuickBlockChannel(liveNowPlayingDev.nowPlaying.channel)}>🚫 Chặn</button>
             )}
+          </div>
+        </div>
+      )}
+
+      {extraLatest && (
+        <div className="etivi-group-card" style={{ marginBottom: 10 }}>
+          <div className="etivi-row" onClick={() => onGoTab('study', 'extra')}>
+            <div className="etivi-ic ic-green">📝</div>
+            <div className="etivi-row-main">
+              <div className="etivi-row-title">
+                Dặn dò mới • {extraLatest.className}
+                {extraLatest.date && <span className="badge live">{extraLatest.date}</span>}
+              </div>
+              <div className="etivi-row-sub">
+                {extraLatest.hasChildComment ? `🌟 Cô có nhắc riêng ${extraLatest.childName}` : `${extraLatest.childName} • ${extraLatest.unit || 'Bài mới'}`}
+                {extraLatest.materialsCount > 0 ? ` • ${extraLatest.materialsCount} video/tài liệu` : ''}
+              </div>
+            </div>
+            <span className="etivi-chev">›</span>
           </div>
         </div>
       )}

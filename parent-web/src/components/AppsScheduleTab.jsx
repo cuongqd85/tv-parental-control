@@ -8,8 +8,25 @@ import {
   isAppRestricted,
   isTodayWeekend,
   LIMIT_PRESETS,
+  minToTime,
   timeToMin
 } from '../utils/helpers';
+
+const QUICK_SLOT_PRESETS = [
+  { label: '🍚 Ăn cơm', start: '18:00', end: '19:00' },
+  { label: '📚 Học tối', start: '19:00', end: '20:30' },
+  { label: '😴 Ngủ trưa', start: '12:00', end: '14:00' }
+];
+
+const DAY_LIST = [
+  { key: 'mon', label: 'Thứ 2', isWeekend: false },
+  { key: 'tue', label: 'Thứ 3', isWeekend: false },
+  { key: 'wed', label: 'Thứ 4', isWeekend: false },
+  { key: 'thu', label: 'Thứ 5', isWeekend: false },
+  { key: 'fri', label: 'Thứ 6', isWeekend: false },
+  { key: 'sat', label: 'Thứ 7', isWeekend: true },
+  { key: 'sun', label: 'Chủ nhật', isWeekend: true }
+];
 
 export default function AppsScheduleTab({
   subTab,
@@ -28,6 +45,8 @@ export default function AppsScheduleTab({
   onGrantFamilyBonus,
   bedEnabled,
   setBedEnabled,
+  bedMode = 'DAILY',
+  setBedMode,
   bedStart,
   setBedStart,
   bedEnd,
@@ -38,7 +57,13 @@ export default function AppsScheduleTab({
   setBedWeekendStart,
   bedWeekendEnd,
   setBedWeekendEnd,
+  bedDaySchedules = {},
+  setBedDaySchedules,
   bedExtraSlots = [],
+  setBedExtraSlots,
+  onSaveBedtimeFull,
+  cfSafeSocial,
+  onToggleSafeSocial,
   onUpdateGlobalConfig,
   onUpdateAppRule,
   onBulkSetGroupLock,
@@ -54,6 +79,23 @@ export default function AppsScheduleTab({
   const [expandedPkg, setExpandedPkg] = useState('');
   // Compact accordion for Schedule sub-tab too!
   const [openScheduleKey, setOpenScheduleKey] = useState('');
+  const [newSlotLabel, setNewSlotLabel] = useState('Học bài tối');
+  const [newSlotStart, setNewSlotStart] = useState('19:00');
+  const [newSlotEnd, setNewSlotEnd] = useState('20:30');
+
+  const updateDayRule = (dayKey, patch) => {
+    if (!setBedDaySchedules) return;
+    setBedDaySchedules((prev) => ({
+      ...prev,
+      [dayKey]: { ...(prev?.[dayKey] || { enabled: true, start: bedStart, end: bedEnd }), ...patch }
+    }));
+  };
+
+  const addExtraSlot = (label, startStr, endStr) => {
+    if (!setBedExtraSlots) return;
+    if (bedExtraSlots.length >= 4) return notify('Tối đa 4 khung giờ cấm bổ sung');
+    setBedExtraSlots([...bedExtraSlots, { startMinutes: timeToMin(startStr), endMinutes: timeToMin(endStr), label: label || 'Cấm xem' }]);
+  };
 
   const allAppsEnriched = useMemo(() => {
     const raw = tvState?.apps ? Object.values(tvState.apps) : [];
@@ -382,13 +424,17 @@ export default function AppsScheduleTab({
             </div>
           )}
 
-          {/* 2. Bedtime Schedule */}
+          {/* 2. Unified Bedtime Schedule (Single Source of Truth — preserves Mon-Sun & Extra Slots!) */}
           <div className="etivi-row" onClick={() => setOpenScheduleKey(openScheduleKey === 'bed' ? '' : 'bed')}>
             <div className="etivi-ic ic-amber">🌙</div>
             <div className="etivi-row-main">
-              <div className="etivi-row-title">Khung giờ ngủ (Cấm xem)</div>
+              <div className="etivi-row-title">Khung giờ cấm xem / Giờ ngủ</div>
               <div className="etivi-row-sub">
-                {bedEnabled ? `${bedStart} → ${bedEnd}${bedWeekendEnabled ? ` • T7–CN: ${bedWeekendStart}→${bedWeekendEnd}` : ''}` : 'Đang tắt'}
+                {!bedEnabled
+                  ? 'Đang tắt'
+                  : bedMode === 'CUSTOM_DAYS'
+                    ? `🗓️ Lịch riêng từng ngày (T2–CN)${bedExtraSlots.length ? ` • +${bedExtraSlots.length} khung` : ''}`
+                    : `${bedStart} → ${bedEnd}${bedMode === 'WEEKEND' || bedWeekendEnabled ? ` • T7–CN: ${bedWeekendStart}→${bedWeekendEnd}` : ''}${bedExtraSlots.length ? ` • +${bedExtraSlots.length} khung` : ''}`}
               </div>
             </div>
             <span className="etivi-chev">{openScheduleKey === 'bed' ? '▾' : '›'}</span>
@@ -398,31 +444,36 @@ export default function AppsScheduleTab({
             <div className="etivi-drawer">
               <div className="row" style={{ justifyContent: 'space-between', marginBottom: 8 }}>
                 <span style={{ fontSize: 12.5, fontWeight: 700 }}>
-                  Hôm nay: {bedWeekendEnabled ? (isTodayWeekend() ? 'Cuối tuần' : 'Ngày thường') : 'Mọi ngày'}
+                  Bật khung giờ cấm tự động ({isTodayWeekend() ? 'Cuối tuần' : 'Ngày thường'})
                 </span>
                 <label className="switch sm">
                   <input type="checkbox" checked={bedEnabled} onChange={(e) => setBedEnabled(e.target.checked)} />
                   <span className="slider" />
                 </label>
               </div>
-              <div className="row" style={{ marginBottom: 8 }}>
-                <div className="field" style={{ flex: 1, marginBottom: 0 }}>
-                  <label>Khóa lúc</label>
-                  <input type="time" value={bedStart} onChange={(e) => setBedStart(e.target.value)} style={{ width: '100%' }} />
+
+              {setBedMode && (
+                <div className="seg-3" style={{ marginBottom: 10 }}>
+                  <button type="button" className={`seg-btn ${bedMode === 'DAILY' ? 'active' : ''}`} onClick={() => { setBedMode('DAILY'); setBedWeekendEnabled(false); }}>Mọi ngày</button>
+                  <button type="button" className={`seg-btn ${bedMode === 'WEEKEND' ? 'active' : ''}`} onClick={() => { setBedMode('WEEKEND'); setBedWeekendEnabled(true); }}>T2–6 / T7–CN</button>
+                  <button type="button" className={`seg-btn ${bedMode === 'CUSTOM_DAYS' ? 'active' : ''}`} onClick={() => { setBedMode('CUSTOM_DAYS'); setBedWeekendEnabled(false); }}>Từng ngày</button>
                 </div>
-                <div className="field" style={{ flex: 1, marginBottom: 0 }}>
-                  <label>Mở lúc</label>
-                  <input type="time" value={bedEnd} onChange={(e) => setBedEnd(e.target.value)} style={{ width: '100%' }} />
+              )}
+
+              {bedMode !== 'CUSTOM_DAYS' && (
+                <div className="row" style={{ marginBottom: 8 }}>
+                  <div className="field" style={{ flex: 1, marginBottom: 0 }}>
+                    <label>{bedMode === 'WEEKEND' ? 'T2–T6 Khóa' : 'Khóa lúc'}</label>
+                    <input type="time" value={bedStart} onChange={(e) => setBedStart(e.target.value)} style={{ width: '100%' }} />
+                  </div>
+                  <div className="field" style={{ flex: 1, marginBottom: 0 }}>
+                    <label>Mở lại lúc</label>
+                    <input type="time" value={bedEnd} onChange={(e) => setBedEnd(e.target.value)} style={{ width: '100%' }} />
+                  </div>
                 </div>
-              </div>
-              <div className="row" style={{ justifyContent: 'space-between', marginBottom: 8 }}>
-                <span style={{ fontSize: 12.5, fontWeight: 600 }}>🎉 Riêng T7–CN</span>
-                <label className="switch sm">
-                  <input type="checkbox" checked={bedWeekendEnabled} onChange={(e) => setBedWeekendEnabled(e.target.checked)} />
-                  <span className="slider" />
-                </label>
-              </div>
-              {bedWeekendEnabled && (
+              )}
+
+              {bedMode === 'WEEKEND' && (
                 <div className="row" style={{ marginBottom: 8 }}>
                   <div className="field" style={{ flex: 1, marginBottom: 0 }}>
                     <label>T7–CN Khóa</label>
@@ -434,26 +485,91 @@ export default function AppsScheduleTab({
                   </div>
                 </div>
               )}
+
+              {bedMode === 'CUSTOM_DAYS' && (
+                <div style={{ display: 'flex', flexDirection: 'column', gap: 6, marginBottom: 10 }}>
+                  {DAY_LIST.map((d) => {
+                    const r = bedDaySchedules?.[d.key] || { enabled: true, start: d.isWeekend ? bedWeekendStart : bedStart, end: d.isWeekend ? bedWeekendEnd : bedEnd };
+                    return (
+                      <div key={d.key} className="row" style={{ justifyContent: 'space-between', padding: '5px 8px', borderRadius: 8, background: 'var(--card)', border: '1px solid var(--border)', opacity: r.enabled ? 1 : 0.55 }}>
+                        <label className="switch-wrap" style={{ fontSize: 12, gap: 6 }}>
+                          <span className="switch sm"><input type="checkbox" checked={!!r.enabled} onChange={(e) => updateDayRule(d.key, { enabled: e.target.checked })} /><span className="slider" /></span>
+                          <span>{d.label}</span>
+                        </label>
+                        <div className="row" style={{ gap: 4 }}>
+                          <input type="time" disabled={!r.enabled} value={r.start} onChange={(e) => updateDayRule(d.key, { start: e.target.value })} style={{ width: 82, padding: 4, fontSize: 11.5 }} />
+                          <span>→</span>
+                          <input type="time" disabled={!r.enabled} value={r.end} onChange={(e) => updateDayRule(d.key, { end: e.target.value })} style={{ width: 82, padding: 4, fontSize: 11.5 }} />
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
+
+              {setBedExtraSlots && (
+                <div style={{ marginBottom: 10 }}>
+                  <div style={{ fontSize: 12, fontWeight: 700, color: 'var(--cyan)', marginBottom: 6 }}>➕ Khung giờ cấm bổ sung:</div>
+                  {bedExtraSlots.map((slot, idx) => (
+                    <div key={idx} className="row" style={{ justifyContent: 'space-between', padding: '5px 8px', borderRadius: 8, background: 'var(--card)', border: '1px solid var(--border)', marginBottom: 5 }}>
+                      <span style={{ fontSize: 12 }}><b>{slot.label || `Khung ${idx + 2}`}</b>: {minToTime(slot.startMinutes)} → {minToTime(slot.endMinutes)}</span>
+                      <button className="sm danger" style={{ padding: '2px 7px' }} onClick={() => setBedExtraSlots(bedExtraSlots.filter((_, i) => i !== idx))}>✕</button>
+                    </div>
+                  ))}
+                  <div className="chips" style={{ marginBottom: 6 }}>
+                    {QUICK_SLOT_PRESETS.map((p) => (
+                      <span key={p.label} className="chip" style={{ padding: '3px 8px', fontSize: 11 }} onClick={() => addExtraSlot(p.label, p.start, p.end)}>+ {p.label}</span>
+                    ))}
+                  </div>
+                  <div className="row" style={{ gap: 5 }}>
+                    <input value={newSlotLabel} onChange={(e) => setNewSlotLabel(e.target.value)} placeholder="Tên khung" style={{ flex: 1, minWidth: 80, fontSize: 12 }} />
+                    <input type="time" value={newSlotStart} onChange={(e) => setNewSlotStart(e.target.value)} style={{ width: 82, fontSize: 11.5 }} />
+                    <input type="time" value={newSlotEnd} onChange={(e) => setNewSlotEnd(e.target.value)} style={{ width: 82, fontSize: 11.5 }} />
+                    <button className="sm cyan" onClick={() => addExtraSlot(newSlotLabel.trim() || 'Cấm xem', newSlotStart, newSlotEnd)}>+</button>
+                  </div>
+                </div>
+              )}
+
               <button
                 className="primary"
                 style={{ width: '100%', padding: 9 }}
                 onClick={async () => {
-                  await onUpdateGlobalConfig({
-                    bedtime: {
-                      enabled: bedEnabled,
-                      startMinutes: timeToMin(bedStart),
-                      endMinutes: timeToMin(bedEnd),
-                      weekendEnabled: bedWeekendEnabled,
-                      weekendStartMinutes: timeToMin(bedWeekendStart),
-                      weekendEndMinutes: timeToMin(bedWeekendEnd),
-                      extraSlots: bedExtraSlots
-                    }
-                  });
-                  notify('Đã lưu khung giờ ngủ!');
+                  if (onSaveBedtimeFull) {
+                    await onSaveBedtimeFull();
+                  } else {
+                    await onUpdateGlobalConfig({
+                      bedtime: {
+                        enabled: bedEnabled,
+                        mode: bedMode,
+                        startMinutes: timeToMin(bedStart),
+                        endMinutes: timeToMin(bedEnd),
+                        weekendEnabled: bedWeekendEnabled,
+                        weekendStartMinutes: timeToMin(bedWeekendStart),
+                        weekendEndMinutes: timeToMin(bedWeekendEnd),
+                        extraSlots: bedExtraSlots
+                      }
+                    });
+                    notify('Đã lưu khung giờ ngủ!');
+                  }
                 }}
               >
-                💾 Lưu khung giờ ngủ
+                💾 Lưu tất cả khung giờ cấm
               </button>
+            </div>
+          )}
+
+          {/* 2b. Safe Social Mode (Zalo / Facebook / Messenger) */}
+          {onToggleSafeSocial && (
+            <div className="etivi-row" style={{ cursor: 'default' }}>
+              <div className="etivi-ic ic-green">💬</div>
+              <div className="etivi-row-main">
+                <div className="etivi-row-title">Lá chắn MXH an toàn (Zalo, FB, Mess)</div>
+                <div className="etivi-row-sub">Cho nhắn tin/gọi — chặn Zalo Video, FB Reels/Watch &amp; Game</div>
+              </div>
+              <label className="switch sm">
+                <input type="checkbox" checked={!!cfSafeSocial} onChange={(e) => onToggleSafeSocial(e.target.checked)} />
+                <span className="slider" />
+              </label>
             </div>
           )}
 

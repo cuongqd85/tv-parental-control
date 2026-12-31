@@ -20,7 +20,6 @@ import android.view.WindowManager
 import android.widget.Button
 import android.widget.FrameLayout
 import android.widget.LinearLayout
-import android.widget.ScrollView
 import android.widget.TextView
 import com.tvguard.parental.data.PolicyRepository
 import com.tvguard.parental.util.TvStrings
@@ -32,11 +31,13 @@ import java.util.Date
 import java.util.Locale
 
 /**
- * Phase 9.9: High-Contrast Native WindowManager Overlay for Multi-Child Study Board on TV & Tablet.
- * - Shows ALL teacher Zalo assignments without truncation (scrollable + gentle auto-scroll for long lists)
- * - Automatic calendar date expiration (Mon-Thu -> next day, Fri/Sat/Sun -> Monday, multi-day deadlines)
- * - Supports "all_grid" (Hiện tất cả các bé), "single" (Chỉ 1 bé), and "spotlight" (Xoay vòng từng bé)
- * - Displays Extra Classes (Học thêm) + Uniform Days + Tomorrow Pack Checklist prominently
+ * Phase 11.0: Static Auto-Fit Native WindowManager Overlay for Multi-Child Study Board on TV & Tablet.
+ * - ZERO auto-scrolling / ZERO moving text (100% static & easy to read from 3-4m away)
+ * - Smart Auto-Fit typography (scales text size smoothly to fit 1 screen cleanly)
+ * - Static pagination (Trang 1/N) navigated with Remote ◀ / ▶ if content is long
+ * - Supports parent-selected TV content scope:
+ *     - "school_only": Only school teacher reminders + school timetable & pack checklist
+ *     - "school_and_extra": Includes school reminders + timetable + Extra Classes homework & child-specific comments
  */
 object StudyBoardOverlayManager {
 
@@ -54,38 +55,25 @@ object StudyBoardOverlayManager {
     private var currentMode: String = "all_grid"
     private var spotlightIndex: Int = 0
     private var rotateSeconds: Int = 15
-    private val activeScrollViews = mutableListOf<ScrollView>()
-    private var autoScrollStep = 0
+    private var currentPage: Int = 0
+    private var totalPages: Int = 1
 
     private val rotateRunnable = object : Runnable {
         override fun run() {
             if (!isShowing || currentMode != "spotlight") return
             val ctx = activeAppCtx ?: return
             spotlightIndex += 1
+            currentPage = 0
             showOnMain(ctx, currentMode, null, isRotateTick = true)
             mainHandler.postDelayed(this, rotateSeconds.coerceIn(8, 60) * 1000L)
         }
     }
 
-    // Gentle auto-scroll so long Zalo teacher messages are 100% readable from 3-4m away
-    private val autoScrollRunnable = object : Runnable {
-        override fun run() {
-            if (!isShowing) return
-            autoScrollStep++
-            for (sv in activeScrollViews) {
-                val child = sv.getChildAt(0) ?: continue
-                val maxScroll = (child.height - sv.height).coerceAtLeast(0)
-                if (maxScroll <= 12) continue
-                val curY = sv.scrollY
-                if (curY >= maxScroll - 4) {
-                    if (autoScrollStep % 5 == 0) sv.smoothScrollTo(0, 0)
-                } else {
-                    sv.smoothScrollBy(0, 42)
-                }
-            }
-            mainHandler.postDelayed(this, 1600L)
-        }
-    }
+    private data class DisplayBullet(
+        val text: String,
+        val badge: String = "",
+        val kind: String = "school" // "school" | "extra_comment" | "extra_hw" | "extra_class" | "urgent" | "overdue"
+    )
 
     fun show(
         context: Context,
@@ -105,6 +93,7 @@ object StudyBoardOverlayManager {
                 onResult?.invoke(false, "Thiết bị chưa bật quyền 'Hiển thị trên ứng dụng khác' (Overlay).")
                 return@Runnable
             }
+            currentPage = 0
             val (ok, msg) = showOnMain(appCtx, forcedLayoutMode, focusChildId, isRotateTick = false)
             onResult?.invoke(ok, msg)
         }
@@ -119,10 +108,8 @@ object StudyBoardOverlayManager {
 
     private fun dismissOnMain() {
         mainHandler.removeCallbacks(rotateRunnable)
-        mainHandler.removeCallbacks(autoScrollRunnable)
         pinPrompt?.dismiss(cancelled = false)
         pinPrompt = null
-        activeScrollViews.clear()
         rootView?.let { v ->
             runCatching { wm?.removeViewImmediate(v) }
                 .onFailure { runCatching { wm?.removeView(v) } }
@@ -152,6 +139,11 @@ object StudyBoardOverlayManager {
             }
 
             val rulesArr = board.optJSONArray("subjectPackRules") ?: JSONArray()
+            val extraJson = runCatching {
+                val rawExtra = PolicyRepository.getExtraStudyJson()
+                if (rawExtra.isNotBlank()) JSONObject(rawExtra) else null
+            }.getOrNull()
+
             val layoutMode = (forcedLayoutMode?.takeIf { it.isNotBlank() }
                 ?: tvDisplay.optString("layoutMode", "all_grid")).let {
                 when (it) {
@@ -176,16 +168,13 @@ object StudyBoardOverlayManager {
             if (spotlightIndex >= childrenArr.length() || spotlightIndex < 0) spotlightIndex = 0
 
             mainHandler.removeCallbacks(rotateRunnable)
-            mainHandler.removeCallbacks(autoScrollRunnable)
-            activeScrollViews.clear()
-            autoScrollStep = 0
             rootView?.let { old -> runCatching { wm?.removeViewImmediate(old) } }
 
             activeAppCtx = appCtx
             val windowManager = appCtx.getSystemService(Context.WINDOW_SERVICE) as WindowManager
             wm = windowManager
 
-            val container = buildStudyRootView(appCtx, tvDisplay, childrenArr, rulesArr, layoutMode)
+            val container = buildStudyRootView(appCtx, tvDisplay, childrenArr, rulesArr, extraJson, layoutMode)
             val type = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
                 WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY
             } else {
@@ -211,14 +200,13 @@ object StudyBoardOverlayManager {
             if (layoutMode == "spotlight" && childrenArr.length() > 1) {
                 mainHandler.postDelayed(rotateRunnable, rotateSeconds * 1000L)
             }
-            mainHandler.postDelayed(autoScrollRunnable, 3500L)
 
-            val modeLabel = when (layoutMode) {
-                "all_grid" -> "tất cả ${childrenArr.length()} bé"
-                "single" -> "riêng 1 bé"
-                else -> "xoay vòng từng bé"
+            val scopeLabel = if (tvDisplay.optString("contentScope", "school_only") == "school_and_extra") {
+                "Trường + Học thêm"
+            } else {
+                "Trường & TKB"
             }
-            true to "Đã hiển thị bảng lịch học nổi bật ($modeLabel) lên màn hình!"
+            true to "Đã chiếu bảng học tập Fit tĩnh ($scopeLabel) lên màn hình!"
         } catch (e: Exception) {
             Log.e(TAG, "Failed to show StudyBoard overlay", e)
             false to "Lỗi hiển thị bảng học tập: ${e.localizedMessage ?: e.javaClass.simpleName}"
@@ -259,6 +247,7 @@ object StudyBoardOverlayManager {
         tvDisplay: JSONObject,
         childrenArr: JSONArray,
         rulesArr: JSONArray,
+        extraJson: JSONObject?,
         layoutMode: String
     ): View {
         val cal = Calendar.getInstance()
@@ -273,14 +262,28 @@ object StudyBoardOverlayManager {
         ).format(nowDate)
         val todayYmd = SimpleDateFormat("yyyy-MM-dd", Locale.US).format(nowDate)
         val requirePinToDismiss = PolicyRepository.getOverlayDismissMode() != "REMOTE_DIRECT"
+        val includeExtra = tvDisplay.optString("contentScope", "school_only") == "school_and_extra"
 
         val todayKey = dayKeyFromCalendar(cal)
         val tomorrowCal = (cal.clone() as Calendar).apply { add(Calendar.DAY_OF_YEAR, 1) }
-        val dayAfterCal = (cal.clone() as Calendar).apply { add(Calendar.DAY_OF_YEAR, 2) }
         val tomorrowKey = dayKeyFromCalendar(tomorrowCal)
         val tomorrowLabel = dayLabelFromCalendar(tomorrowCal)
-        val dayAfterKey = dayKeyFromCalendar(dayAfterCal)
-        val dayAfterLabel = dayLabelFromCalendar(dayAfterCal)
+
+        // Pre-compute items per child so we know exact static page count
+        val perPageLimit = if (layoutMode == "all_grid" && childrenArr.length() >= 3) 4 else 5
+        var maxPages = 1
+        val childBulletsList = ArrayList<List<DisplayBullet>>(childrenArr.length())
+        for (i in 0 until childrenArr.length()) {
+            val child = childrenArr.optJSONObject(i) ?: continue
+            val bullets = collectChildBullets(child, extraJson, todayYmd, todayKey, nowMin, includeExtra)
+            childBulletsList.add(bullets)
+            val pagesForChild = ((bullets.size + perPageLimit - 1) / perPageLimit).coerceAtLeast(1)
+            if (layoutMode == "all_grid" || i == spotlightIndex) {
+                maxPages = maxOf(maxPages, pagesForChild)
+            }
+        }
+        totalPages = maxPages
+        if (currentPage >= totalPages) currentPage = 0
 
         val bgColor = if (isLate) Color.parseColor("#3B0812") else Color.parseColor("#061028")
 
@@ -316,24 +319,28 @@ object StudyBoardOverlayManager {
                             requestDismiss()
                             return true
                         }
-                        KeyEvent.KEYCODE_DPAD_UP -> {
-                            for (sv in activeScrollViews) sv.smoothScrollBy(0, -110)
-                            return true
-                        }
-                        KeyEvent.KEYCODE_DPAD_DOWN -> {
-                            for (sv in activeScrollViews) sv.smoothScrollBy(0, 110)
-                            return true
-                        }
                         KeyEvent.KEYCODE_DPAD_LEFT -> {
+                            if (totalPages > 1) {
+                                currentPage = (currentPage - 1 + totalPages) % totalPages
+                                showOnMain(ctx, currentMode, null, isRotateTick = true)
+                                return true
+                            }
                             if (currentMode != "all_grid" && childrenArr.length() > 1 && findFocus() !== btnCloseRef) {
                                 spotlightIndex = (spotlightIndex - 1 + childrenArr.length()) % childrenArr.length()
+                                currentPage = 0
                                 showOnMain(ctx, currentMode, null, isRotateTick = true)
                                 return true
                             }
                         }
                         KeyEvent.KEYCODE_DPAD_RIGHT -> {
+                            if (totalPages > 1) {
+                                currentPage = (currentPage + 1) % totalPages
+                                showOnMain(ctx, currentMode, null, isRotateTick = true)
+                                return true
+                            }
                             if (currentMode != "all_grid" && childrenArr.length() > 1 && findFocus() !== btnCloseRef) {
                                 spotlightIndex = (spotlightIndex + 1) % childrenArr.length()
+                                currentPage = 0
                                 showOnMain(ctx, currentMode, null, isRotateTick = true)
                                 return true
                             }
@@ -353,11 +360,11 @@ object StudyBoardOverlayManager {
 
         val root = LinearLayout(ctx).apply {
             orientation = LinearLayout.VERTICAL
-            setPadding(dp(ctx, 22), dp(ctx, 14), dp(ctx, 22), dp(ctx, 12))
+            setPadding(dp(ctx, 20), dp(ctx, 12), dp(ctx, 20), dp(ctx, 10))
         }
         wrapper.addView(root, FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT))
 
-        // 1. VIVID TOP BAR
+        // 1. TOP BAR (Clock + Scope Pill + Static Page Pill + Close)
         val topBar = LinearLayout(ctx).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
@@ -365,61 +372,50 @@ object StudyBoardOverlayManager {
         val clockTv = TextView(ctx).apply {
             text = "⏰ $clockStr  •  ${dateStr.replaceFirstChar { it.uppercase() }}"
             setTextColor(Color.WHITE)
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 22f)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 20f)
             setTypeface(null, Typeface.BOLD)
         }
         topBar.addView(clockTv, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
 
-        val statusTv = TextView(ctx).apply {
-            text = if (isLate) {
-                TvStrings.t("🚨 ĐÃ MUỘN — HOÀN THÀNH NỐT & ĐI NGỦ", "🚨 IT'S LATE — WRAP UP & BEDTIME")
-            } else {
-                TvStrings.t(
-                    "📚 BẢNG HỌC TẬP & BÀI CÔ GIAO (${childrenArr.length()} BÉ)",
-                    "📚 STUDY BOARD & TEACHER NOTES (${childrenArr.length()} KIDS)"
-                )
-            }
-            setTextColor(if (isLate) Color.parseColor("#FEF08A") else Color.parseColor("#E0F2FE"))
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f)
-            setTypeface(null, Typeface.BOLD)
-            background = roundedBg(if (isLate) Color.parseColor("#991B1B") else Color.parseColor("#1D4ED8"), Color.parseColor("#60A5FA"), 22, 1, ctx)
-            setPadding(dp(ctx, 14), dp(ctx, 6), dp(ctx, 14), dp(ctx, 6))
+        val scopeBadgeText = if (includeExtra) {
+            TvStrings.t("📚 TRƯỜNG + HỌC THÊM", "📚 SCHOOL + EXTRA")
+        } else {
+            TvStrings.t("🏫 LỜI CÔ TRÊN TRƯỜNG & TKB", "🏫 SCHOOL NOTES & TIMETABLE")
         }
-        topBar.addView(statusTv)
+        topBar.addView(TextView(ctx).apply {
+            text = if (isLate) TvStrings.t("🚨 ĐÃ MUỘN — ĐI NGỦ SỚM", "🚨 LATE — BEDTIME") else scopeBadgeText
+            setTextColor(if (isLate) Color.parseColor("#FEF08A") else Color.parseColor("#E0F2FE"))
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f)
+            setTypeface(null, Typeface.BOLD)
+            background = roundedBg(if (isLate) Color.parseColor("#991B1B") else Color.parseColor("#1D4ED8"), Color.parseColor("#60A5FA"), 20, 1, ctx)
+            setPadding(dp(ctx, 12), dp(ctx, 5), dp(ctx, 12), dp(ctx, 5))
+        })
 
-        if (childrenArr.length() > 1) {
-            val btnSwitchMode = Button(ctx).apply {
-                text = if (layoutMode == "all_grid") {
-                    TvStrings.t("🔄 Từng bé", "🔄 Rotate kids")
-                } else {
-                    TvStrings.t("👥 Cả ${childrenArr.length()} bé", "👥 All ${childrenArr.length()} kids")
-                }
+        if (totalPages > 1) {
+            val btnPage = Button(ctx).apply {
+                text = "◀ ${TvStrings.t("Trang", "Page")} ${currentPage + 1}/$totalPages ▶"
                 isAllCaps = false
-                setTextColor(Color.WHITE)
-                setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f)
+                setTextColor(Color.parseColor("#FEF08A"))
+                setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f)
                 setTypeface(null, Typeface.BOLD)
-                background = focusableBtnBg(ctx, Color.parseColor("#334155"), Color.parseColor("#0284C7"), Color.parseColor("#94A3B8"))
-                setPadding(dp(ctx, 12), dp(ctx, 4), dp(ctx, 12), dp(ctx, 4))
+                background = focusableBtnBg(ctx, Color.parseColor("#1E293B"), Color.parseColor("#0284C7"), Color.parseColor("#FACC15"))
+                setPadding(dp(ctx, 10), dp(ctx, 4), dp(ctx, 10), dp(ctx, 4))
                 isFocusable = true
                 setOnClickListener {
-                    val nextMode = if (currentMode == "all_grid") "spotlight" else "all_grid"
-                    showOnMain(ctx, nextMode, null, isRotateTick = false)
+                    currentPage = (currentPage + 1) % totalPages
+                    showOnMain(ctx, currentMode, null, isRotateTick = true)
                 }
             }
-            topBar.addView(btnSwitchMode, LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, dp(ctx, 38)).apply {
-                leftMargin = dp(ctx, 10)
+            topBar.addView(btnPage, LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, dp(ctx, 36)).apply {
+                leftMargin = dp(ctx, 8)
             })
         }
 
         btnCloseRef = Button(ctx).apply {
-            text = if (requirePinToDismiss) {
-                TvStrings.t("🔒 Đóng (PIN)", "🔒 Close (PIN)")
-            } else {
-                TvStrings.t("▶ Đóng", "▶ Close")
-            }
+            text = if (requirePinToDismiss) TvStrings.t("🔒 Đóng (PIN)", "🔒 Close (PIN)") else TvStrings.t("▶ Đóng", "▶ Close")
             isAllCaps = false
             setTextColor(Color.WHITE)
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f)
             setTypeface(null, Typeface.BOLD)
             background = focusableBtnBg(
                 ctx,
@@ -427,72 +423,66 @@ object StudyBoardOverlayManager {
                 Color.parseColor("#22C55E"),
                 if (requirePinToDismiss) Color.parseColor("#FACC15") else Color.parseColor("#4ADE80")
             )
-            setPadding(dp(ctx, 14), dp(ctx, 4), dp(ctx, 14), dp(ctx, 4))
+            setPadding(dp(ctx, 12), dp(ctx, 4), dp(ctx, 12), dp(ctx, 4))
             isFocusable = true
             setOnClickListener { requestDismiss() }
         }
-        topBar.addView(btnCloseRef, LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, dp(ctx, 38)).apply {
+        topBar.addView(btnCloseRef, LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, dp(ctx, 36)).apply {
             leftMargin = dp(ctx, 8)
         })
         root.addView(topBar, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply {
-            bottomMargin = dp(ctx, 12)
+            bottomMargin = dp(ctx, 10)
         })
 
-        // 2. MAIN CONTENT AREA
+        // 2. STATIC AUTO-FIT CONTENT HOST (NO SCROLLVIEW, NO MOVING TEXT)
         val contentHost = LinearLayout(ctx).apply { orientation = LinearLayout.VERTICAL }
         if (layoutMode == "all_grid") {
-            buildAllChildrenGrid(ctx, contentHost, childrenArr, rulesArr, todayYmd, todayKey, tomorrowKey, tomorrowLabel, dayAfterKey, dayAfterLabel, nowMin)
+            buildStaticGrid(ctx, contentHost, childrenArr, childBulletsList, rulesArr, tomorrowKey, tomorrowLabel, includeExtra, perPageLimit)
         } else {
             val childObj = childrenArr.optJSONObject(spotlightIndex) ?: childrenArr.optJSONObject(0)
+            val bullets = childBulletsList.getOrElse(spotlightIndex) { emptyList() }
             if (childObj != null) {
-                buildSpotlightView(ctx, contentHost, childObj, rulesArr, todayYmd, todayKey, tomorrowKey, tomorrowLabel, dayAfterKey, dayAfterLabel, nowMin)
+                buildStaticSpotlight(ctx, contentHost, childObj, bullets, rulesArr, tomorrowKey, tomorrowLabel, includeExtra, perPageLimit)
             }
         }
         root.addView(contentHost, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f))
 
-        // 3. BRIGHT FOOTER BANNER + REMOTE CONTROL HINT
+        // 3. COMPACT FOOTER
         val rawBanner = tvDisplay.optString("bannerMessage", "")
-        val bannerMsg = if (rawBanner.isBlank() || (TvStrings.isEn() && rawBanner.contains("Các con nhớ hoàn thành"))) {
-            TvStrings.t(
-                "Các con nhớ hoàn thành bài tập tối nay & soạn cặp cho ngày mai nhé!",
-                "Finish tonight's homework & pack your school bag for tomorrow!"
-            )
+        val bannerMsg = if (rawBanner.isBlank()) {
+            TvStrings.t("Các con nhớ hoàn thành bài tập & soạn cặp ngày mai nhé!", "Finish homework & pack your school bag for tomorrow!")
         } else rawBanner
-        val remoteHint = if (requirePinToDismiss) {
-            TvStrings.t("🎮 Remote: BACK / OK → Nhập PIN tắt", "🎮 Remote: BACK / OK → Enter PIN to close")
-        } else {
-            TvStrings.t("🎮 Remote: BACK / OK để đóng", "🎮 Remote: BACK / OK to close")
+        val navHint = buildString {
+            if (totalPages > 1) append(TvStrings.t("◀ ▶ Lật trang  •  ", "◀ ▶ Next page  •  "))
+            append(if (requirePinToDismiss) TvStrings.t("BACK: Nhập PIN đóng", "BACK: Enter PIN to close") else TvStrings.t("BACK: Đóng", "BACK: Close"))
         }
-        val footer = TextView(ctx).apply {
-            text = "💬 $bannerMsg   •   $remoteHint"
+        root.addView(TextView(ctx).apply {
+            text = "💬 $bannerMsg   •   🎮 $navHint"
             setTextColor(Color.parseColor("#FEF08A"))
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f)
             setTypeface(null, Typeface.BOLD)
-            background = roundedBg(Color.parseColor("#CC0F172A"), Color.parseColor("#66FACC15"), 12, 1, ctx)
-            setPadding(dp(ctx, 14), dp(ctx, 8), dp(ctx, 14), dp(ctx, 8))
+            background = roundedBg(Color.parseColor("#CC0F172A"), Color.parseColor("#66FACC15"), 10, 1, ctx)
+            setPadding(dp(ctx, 12), dp(ctx, 6), dp(ctx, 12), dp(ctx, 6))
             maxLines = 1
             ellipsize = TextUtils.TruncateAt.END
-        }
-        root.addView(footer, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply {
-            topMargin = dp(ctx, 10)
+        }, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply {
+            topMargin = dp(ctx, 8)
         })
 
         wrapper.post { btnCloseRef.requestFocus() }
         return wrapper
     }
 
-    private fun buildAllChildrenGrid(
+    private fun buildStaticGrid(
         ctx: Context,
         host: LinearLayout,
         childrenArr: JSONArray,
+        childBulletsList: List<List<DisplayBullet>>,
         rulesArr: JSONArray,
-        todayYmd: String,
-        todayKey: String,
         tomorrowKey: String,
         tomorrowLabel: String,
-        dayAfterKey: String,
-        dayAfterLabel: String,
-        nowMin: Int
+        includeExtra: Boolean,
+        perPageLimit: Int
     ) {
         val count = childrenArr.length()
         val cols = when {
@@ -503,7 +493,6 @@ object StudyBoardOverlayManager {
             else -> 3
         }
         val rows = (count + cols - 1) / cols
-
         for (r in 0 until rows) {
             val rowLayout = LinearLayout(ctx).apply { orientation = LinearLayout.HORIZONTAL }
             for (c in 0 until cols) {
@@ -513,154 +502,109 @@ object StudyBoardOverlayManager {
                     continue
                 }
                 val child = childrenArr.optJSONObject(idx) ?: continue
-                val card = buildChildColumnCard(ctx, child, rulesArr, todayYmd, todayKey, tomorrowKey, tomorrowLabel, dayAfterKey, dayAfterLabel, nowMin, count)
+                val bullets = childBulletsList.getOrElse(idx) { emptyList() }
+                val card = buildStaticChildCard(ctx, child, bullets, rulesArr, tomorrowKey, tomorrowLabel, includeExtra, count, perPageLimit)
                 rowLayout.addView(card, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.MATCH_PARENT, 1f).apply {
-                    if (c > 0) leftMargin = dp(ctx, 12)
+                    if (c > 0) leftMargin = dp(ctx, 10)
                 })
             }
             host.addView(rowLayout, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f).apply {
-                if (r > 0) topMargin = dp(ctx, 12)
+                if (r > 0) topMargin = dp(ctx, 10)
             })
         }
     }
 
-    private fun buildChildColumnCard(
+    private fun buildStaticChildCard(
         ctx: Context,
         child: JSONObject,
+        allBullets: List<DisplayBullet>,
         rulesArr: JSONArray,
-        todayYmd: String,
-        todayKey: String,
         tomorrowKey: String,
         tomorrowLabel: String,
-        dayAfterKey: String,
-        dayAfterLabel: String,
-        nowMin: Int,
-        totalChildren: Int
+        includeExtra: Boolean,
+        totalChildren: Int,
+        perPageLimit: Int
     ): View {
         val accentColor = runCatching { Color.parseColor(child.optString("color", "#0284c7")) }.getOrDefault(Color.parseColor("#0284c7"))
         val card = LinearLayout(ctx).apply {
             orientation = LinearLayout.VERTICAL
-            background = roundedBg(Color.parseColor("#E60F1D3D"), accentColor, 16, 3, ctx)
-            setPadding(dp(ctx, 14), dp(ctx, 11), dp(ctx, 14), dp(ctx, 11))
+            background = roundedBg(Color.parseColor("#E60F1D3D"), accentColor, 14, 2, ctx)
+            setPadding(dp(ctx, 12), dp(ctx, 10), dp(ctx, 12), dp(ctx, 10))
         }
 
         val name = child.optString("name", "Bé")
         val grade = child.optString("grade", "")
         val avatar = child.optString("avatar", "👦")
 
-        // Vivid Header Pill
-        val head = TextView(ctx).apply {
+        card.addView(TextView(ctx).apply {
             text = "$avatar ${name.uppercase()}" + if (grade.isNotBlank()) "  •  $grade" else ""
             setTextColor(Color.WHITE)
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, if (totalChildren <= 2) 19f else 17f)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, if (totalChildren <= 2) 17f else 15f)
             setTypeface(null, Typeface.BOLD)
-            background = roundedBg(accentColor, 0, 10, 0, ctx)
-            setPadding(dp(ctx, 12), dp(ctx, 6), dp(ctx, 12), dp(ctx, 6))
+            background = roundedBg(accentColor, 0, 9, 0, ctx)
+            setPadding(dp(ctx, 10), dp(ctx, 5), dp(ctx, 10), dp(ctx, 5))
             maxLines = 1
             ellipsize = TextUtils.TruncateAt.END
-        }
-        card.addView(head, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply {
-            bottomMargin = dp(ctx, 8)
+        }, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply {
+            bottomMargin = dp(ctx, 7)
         })
 
-        // Scrollable Full Zalo + Today Items (NO TRUNCATION!)
-        val scroll = ScrollView(ctx).apply { isVerticalScrollBarEnabled = false }
-        val listWrap = LinearLayout(ctx).apply { orientation = LinearLayout.VERTICAL }
-        val textSp = if (totalChildren <= 2) 15.5f else 14f
+        // Slice static page items (ZERO scrolling!)
+        val startIdx = currentPage * perPageLimit
+        val pageItems = if (startIdx < allBullets.size) {
+            allBullets.subList(startIdx, minOf(startIdx + perPageLimit, allBullets.size))
+        } else emptyList()
 
-        // 1) Today Extra Classes
-        for (ec in getExtraClassesForDay(child, todayKey)) {
-            val start = ec.optString("startTime", "")
-            val end = ec.optString("endTime", "")
-            val note = ec.optString("note", "")
-            listWrap.addView(TextView(ctx).apply {
-                text = TvStrings.t("🏫 Học thêm: ", "🏫 Extra class: ") + ec.optString("name", "") +
-                    (if (start.isNotBlank()) " [$start–$end]" else "") +
-                    (if (note.isNotBlank()) " • 🎒 $note" else "")
-                setTextColor(Color.parseColor("#E0F2FE"))
-                setTextSize(TypedValue.COMPLEX_UNIT_SP, textSp)
-                setTypeface(null, Typeface.BOLD)
-                background = roundedBg(Color.parseColor("#440284C7"), Color.parseColor("#38BDF8"), 9, 1, ctx)
-                setPadding(dp(ctx, 10), dp(ctx, 6), dp(ctx, 10), dp(ctx, 6))
-            }, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply {
-                bottomMargin = dp(ctx, 6)
-            })
+        // Smart Auto-Fit font size based on total text density on screen
+        val totalChars = pageItems.sumOf { it.text.length }
+        val textSp = when {
+            totalChildren >= 3 && (pageItems.size >= 4 || totalChars > 260) -> 12f
+            totalChildren >= 3 -> 13f
+            pageItems.size >= 4 || totalChars > 340 -> 13f
+            pageItems.size == 3 || totalChars > 200 -> 14.5f
+            else -> 16f
+        }
+        val maxLinesPerBullet = when {
+            pageItems.size >= 4 -> 3
+            pageItems.size == 3 -> 4
+            else -> 5
         }
 
-        // 2) ALL Active Today & Zalo Assignments (auto-filtered by startDate / validUntil!)
-        val activeItems = getActiveTodayItems(child, todayYmd)
-        if (activeItems.isEmpty()) {
-            listWrap.addView(TextView(ctx).apply {
-                text = TvStrings.t(
-                    "✨ Hôm nay chưa có bài tập cô giao thêm — con nhớ ôn bài và soạn sách vở ngày mai!",
-                    "✨ No extra teacher assignments today — review your notes & pack for tomorrow!"
-                )
+        val middleWrap = LinearLayout(ctx).apply { orientation = LinearLayout.VERTICAL }
+        if (pageItems.isEmpty()) {
+            middleWrap.addView(TextView(ctx).apply {
+                text = if (allBullets.isEmpty()) {
+                    TvStrings.t("✨ Chưa có bài cô giao thêm — con nhớ ôn bài và soạn sách vở ngày mai!", "✨ No extra assignments today — pack for tomorrow!")
+                } else {
+                    TvStrings.t("✓ Đã xem hết mục của $name ở trang trước.", "✓ All items for $name shown on previous page.")
+                }
                 setTextColor(Color.parseColor("#CBD5E1"))
-                setTextSize(TypedValue.COMPLEX_UNIT_SP, textSp - 0.5f)
+                setTextSize(TypedValue.COMPLEX_UNIT_SP, textSp)
                 setPadding(dp(ctx, 4), dp(ctx, 6), dp(ctx, 4), dp(ctx, 6))
             })
         } else {
-            for (item in activeItems) {
-                val text = item.optString("text", "").trim()
-                val timeStr = item.optString("time", "").trim()
-                val source = item.optString("source", "")
-                val validUntil = item.optString("validUntil", "").trim()
-                val dayLabel = item.optString("dayLabel", "").trim()
-                val overdue = isOverdue(timeStr, nowMin)
-                val isLastDay = validUntil.isNotBlank() && validUntil == todayYmd
-
-                val badgeParts = mutableListOf<String>()
-                if (timeStr.isNotBlank()) badgeParts.add(if (overdue) TvStrings.t("⏰ Quá giờ $timeStr", "⏰ Overdue $timeStr") else "⏰ $timeStr")
-                if (isLastDay) badgeParts.add(TvStrings.t("🔥 Hạn cuối hôm nay", "🔥 Due today"))
-                else if (validUntil.isNotBlank()) badgeParts.add(TvStrings.t("⏳ Đến ${shortDateVn(validUntil)}", "⏳ Until ${shortDateVn(validUntil)}"))
-                if (dayLabel.isNotBlank()) badgeParts.add(dayLabel)
-
-                val icon = if (source == "zalo") "💬 " else if (overdue) "⏰ " else "📌 "
-                val fullText = buildString {
-                    append(icon).append(text)
-                    if (badgeParts.isNotEmpty()) append("\n   ").append(badgeParts.joinToString("  •  "))
-                }
-
-                val fill = when {
-                    isLastDay -> Color.parseColor("#55E11D48")
-                    overdue -> Color.parseColor("#55D97706")
-                    else -> Color.parseColor("#24FFFFFF")
-                }
-                val stroke = when {
-                    isLastDay -> Color.parseColor("#FB7185")
-                    overdue -> Color.parseColor("#FACC15")
-                    else -> Color.parseColor("#44FFFFFF")
-                }
-
-                listWrap.addView(TextView(ctx).apply {
-                    this.text = fullText
-                    setTextColor(Color.WHITE)
-                    setTextSize(TypedValue.COMPLEX_UNIT_SP, textSp)
-                    setTypeface(null, Typeface.BOLD)
-                    background = roundedBg(fill, stroke, 10, 1, ctx)
-                    setPadding(dp(ctx, 10), dp(ctx, 7), dp(ctx, 10), dp(ctx, 7))
-                    setLineSpacing(dp(ctx, 2).toFloat(), 1.05f)
-                }, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply {
-                    bottomMargin = dp(ctx, 6)
+            for (b in pageItems) {
+                middleWrap.addView(buildBulletView(ctx, b, textSp, maxLinesPerBullet), LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.MATCH_PARENT,
+                    LinearLayout.LayoutParams.WRAP_CONTENT
+                ).apply {
+                    bottomMargin = dp(ctx, 5)
                 })
             }
         }
+        card.addView(middleWrap, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f))
 
-        scroll.addView(listWrap)
-        activeScrollViews.add(scroll)
-        card.addView(scroll, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f))
-
-        // 3) High-Contrast Tomorrow + Yellow Pack Box + Day After at bottom
-        val (tomSubjects, packSummary) = resolveTomorrowAndPack(child, tomorrowKey, rulesArr)
+        // Static Footer inside card: Tomorrow Timetable + Pack Checklist
+        val (tomSubjects, packSummary) = resolveTomorrowAndPack(child, tomorrowKey, rulesArr, includeExtra)
         val bottomWrap = LinearLayout(ctx).apply {
             orientation = LinearLayout.VERTICAL
-            setPadding(0, dp(ctx, 6), 0, 0)
+            setPadding(0, dp(ctx, 5), 0, 0)
         }
         if (tomSubjects.isNotBlank()) {
             bottomWrap.addView(TextView(ctx).apply {
                 text = TvStrings.t("📘 Mai ($tomorrowLabel): $tomSubjects", "📘 Tomorrow ($tomorrowLabel): $tomSubjects")
                 setTextColor(Color.parseColor("#7DD3FC"))
-                setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f)
+                setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f)
                 setTypeface(null, Typeface.BOLD)
                 maxLines = 2
                 ellipsize = TextUtils.TruncateAt.END
@@ -668,225 +612,235 @@ object StudyBoardOverlayManager {
         }
         if (packSummary.isNotBlank()) {
             bottomWrap.addView(TextView(ctx).apply {
-                text = TvStrings.t("🎒 MANG THEO / ĐỒNG PHỤC: $packSummary", "🎒 PACK / UNIFORM: $packSummary")
+                text = TvStrings.t("🎒 MANG THEO: $packSummary", "🎒 PACK: $packSummary")
                 setTextColor(Color.parseColor("#FEF08A"))
-                setTextSize(TypedValue.COMPLEX_UNIT_SP, 13.5f)
+                setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f)
                 setTypeface(null, Typeface.BOLD)
-                background = roundedBg(Color.parseColor("#44CA8A04"), Color.parseColor("#FACC15"), 9, 1, ctx)
-                setPadding(dp(ctx, 9), dp(ctx, 5), dp(ctx, 9), dp(ctx, 5))
+                background = roundedBg(Color.parseColor("#44CA8A04"), Color.parseColor("#FACC15"), 8, 1, ctx)
+                setPadding(dp(ctx, 8), dp(ctx, 4), dp(ctx, 8), dp(ctx, 4))
                 maxLines = 2
                 ellipsize = TextUtils.TruncateAt.END
             }, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply {
                 topMargin = dp(ctx, 4)
             })
         }
-        val dayAfterArr = child.optJSONArray("dayAfterItems")
-        val dayAfterEc = getExtraClassesForDay(child, dayAfterKey)
-        val firstDayAfter = dayAfterArr?.optJSONObject(0)?.optString("text", "")?.trim().orEmpty()
-            .ifBlank {
-                dayAfterEc.firstOrNull()?.let { ec ->
-                    "🏫 Học thêm ${ec.optString("name", "")} (${ec.optString("startTime", "")})"
-                } ?: ""
-            }
-        if (firstDayAfter.isNotBlank()) {
-            bottomWrap.addView(TextView(ctx).apply {
-                text = "📅 $dayAfterLabel: $firstDayAfter"
-                setTextColor(Color.parseColor("#E9D5FF"))
-                setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f)
-                setTypeface(null, Typeface.BOLD)
-                maxLines = 1
-                ellipsize = TextUtils.TruncateAt.END
-            }, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply {
-                topMargin = dp(ctx, 3)
-            })
-        }
         card.addView(bottomWrap, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT))
         return card
     }
 
-    private fun buildSpotlightView(
+    private fun buildStaticSpotlight(
         ctx: Context,
         host: LinearLayout,
         child: JSONObject,
+        allBullets: List<DisplayBullet>,
         rulesArr: JSONArray,
-        todayYmd: String,
-        todayKey: String,
         tomorrowKey: String,
         tomorrowLabel: String,
-        dayAfterKey: String,
-        dayAfterLabel: String,
-        nowMin: Int
+        includeExtra: Boolean,
+        perPageLimit: Int
     ) {
         val accentColor = runCatching { Color.parseColor(child.optString("color", "#0284c7")) }.getOrDefault(Color.parseColor("#0284c7"))
         val row = LinearLayout(ctx).apply { orientation = LinearLayout.HORIZONTAL }
 
-        // Left: Full Today + Zalo Assignments
         val left = LinearLayout(ctx).apply {
             orientation = LinearLayout.VERTICAL
-            background = roundedBg(Color.parseColor("#E60F1D3D"), accentColor, 18, 3, ctx)
-            setPadding(dp(ctx, 18), dp(ctx, 14), dp(ctx, 18), dp(ctx, 14))
+            background = roundedBg(Color.parseColor("#E60F1D3D"), accentColor, 16, 2, ctx)
+            setPadding(dp(ctx, 16), dp(ctx, 12), dp(ctx, 16), dp(ctx, 12))
         }
         val name = child.optString("name", "Bé")
         val grade = child.optString("grade", "")
         val avatar = child.optString("avatar", "👦")
         left.addView(TextView(ctx).apply {
-            text = TvStrings.t(
-                "📢 BÀI CÔ GIAO & HÔM NAY — $avatar ${name.uppercase()} ${if (grade.isNotBlank()) "($grade)" else ""}",
-                "📢 TEACHER NOTES & TODAY — $avatar ${name.uppercase()} ${if (grade.isNotBlank()) "($grade)" else ""}"
-            )
+            text = "📢 $avatar ${name.uppercase()}" + if (grade.isNotBlank()) " ($grade)" else ""
             setTextColor(Color.WHITE)
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 19f)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 18f)
             setTypeface(null, Typeface.BOLD)
             background = roundedBg(accentColor, 0, 10, 0, ctx)
-            setPadding(dp(ctx, 12), dp(ctx, 7), dp(ctx, 12), dp(ctx, 7))
+            setPadding(dp(ctx, 12), dp(ctx, 6), dp(ctx, 12), dp(ctx, 6))
         }, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply {
-            bottomMargin = dp(ctx, 10)
+            bottomMargin = dp(ctx, 8)
         })
 
-        val scroll = ScrollView(ctx).apply { isVerticalScrollBarEnabled = false }
+        val startIdx = currentPage * perPageLimit
+        val pageItems = if (startIdx < allBullets.size) {
+            allBullets.subList(startIdx, minOf(startIdx + perPageLimit, allBullets.size))
+        } else emptyList()
+        val totalChars = pageItems.sumOf { it.text.length }
+        val textSp = when {
+            pageItems.size >= 5 || totalChars > 420 -> 13.5f
+            pageItems.size >= 4 || totalChars > 280 -> 15f
+            else -> 16.5f
+        }
         val listWrap = LinearLayout(ctx).apply { orientation = LinearLayout.VERTICAL }
+        for (b in pageItems) {
+            listWrap.addView(buildBulletView(ctx, b, textSp, if (pageItems.size >= 4) 3 else 5), LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT
+            ).apply { bottomMargin = dp(ctx, 6) })
+        }
+        left.addView(listWrap, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f))
+        row.addView(left, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.MATCH_PARENT, 1.35f))
 
-        for (ec in getExtraClassesForDay(child, todayKey)) {
-            val start = ec.optString("startTime", "")
-            val end = ec.optString("endTime", "")
-            val note = ec.optString("note", "")
-            listWrap.addView(TextView(ctx).apply {
-                text = "🏫 Học thêm: ${ec.optString("name", "")} ($start–$end)" + if (note.isNotBlank()) " • 🎒 $note" else ""
-                setTextColor(Color.parseColor("#E0F2FE"))
-                setTextSize(TypedValue.COMPLEX_UNIT_SP, 16.5f)
+        // Right column: Tomorrow timetable & Pack checklist
+        val right = LinearLayout(ctx).apply {
+            orientation = LinearLayout.VERTICAL
+            background = roundedBg(Color.parseColor("#E60F1D3D"), Color.parseColor("#38BDF8"), 16, 2, ctx)
+            setPadding(dp(ctx, 14), dp(ctx, 12), dp(ctx, 14), dp(ctx, 12))
+        }
+        val (tomSubjects, packSummary) = resolveTomorrowAndPack(child, tomorrowKey, rulesArr, includeExtra)
+        right.addView(TextView(ctx).apply {
+            text = TvStrings.t("📘 NGÀY MAI (${tomorrowLabel.uppercase()})", "📘 TOMORROW (${tomorrowLabel.uppercase()})")
+            setTextColor(Color.parseColor("#7DD3FC"))
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 16.5f)
+            setTypeface(null, Typeface.BOLD)
+        })
+        right.addView(TextView(ctx).apply {
+            text = if (tomSubjects.isNotBlank()) tomSubjects else TvStrings.t("Chưa cập nhật TKB ngày mai", "No classes tomorrow")
+            setTextColor(Color.WHITE)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 15f)
+            setTypeface(null, Typeface.BOLD)
+        }, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply {
+            topMargin = dp(ctx, 8)
+        })
+        if (packSummary.isNotBlank()) {
+            right.addView(TextView(ctx).apply {
+                text = TvStrings.t("🎒 TỐI NAY CẦN CHUẨN BỊ:\n$packSummary", "🎒 PACK TONIGHT:\n$packSummary")
+                setTextColor(Color.parseColor("#FEF08A"))
+                setTextSize(TypedValue.COMPLEX_UNIT_SP, 14.5f)
                 setTypeface(null, Typeface.BOLD)
-                background = roundedBg(Color.parseColor("#440284C7"), Color.parseColor("#38BDF8"), 10, 1, ctx)
-                setPadding(dp(ctx, 12), dp(ctx, 8), dp(ctx, 12), dp(ctx, 8))
+                background = roundedBg(Color.parseColor("#44CA8A04"), Color.parseColor("#FACC15"), 10, 1, ctx)
+                setPadding(dp(ctx, 10), dp(ctx, 8), dp(ctx, 10), dp(ctx, 8))
             }, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply {
-                bottomMargin = dp(ctx, 8)
+                topMargin = dp(ctx, 12)
             })
         }
+        row.addView(right, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.MATCH_PARENT, 0.95f).apply {
+            leftMargin = dp(ctx, 10)
+        })
+        host.addView(row, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.MATCH_PARENT))
+    }
 
-        val activeItems = getActiveTodayItems(child, todayYmd)
-        for (item in activeItems) {
-            val text = item.optString("text", "").trim()
+    private fun buildBulletView(ctx: Context, b: DisplayBullet, textSp: Float, maxLines: Int): TextView {
+        val (fill, stroke) = when (b.kind) {
+            "urgent" -> Color.parseColor("#55E11D48") to Color.parseColor("#FB7185")
+            "extra_comment" -> Color.parseColor("#55CA8A04") to Color.parseColor("#FACC15")
+            "extra_hw", "extra_class" -> Color.parseColor("#440284C7") to Color.parseColor("#38BDF8")
+            "overdue" -> Color.parseColor("#55D97706") to Color.parseColor("#FACC15")
+            else -> Color.parseColor("#24FFFFFF") to Color.parseColor("#44FFFFFF")
+        }
+        return TextView(ctx).apply {
+            text = if (b.badge.isNotBlank()) "${b.text}  (${b.badge})" else b.text
+            setTextColor(Color.WHITE)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, textSp)
+            setTypeface(null, Typeface.BOLD)
+            background = roundedBg(fill, stroke, 9, 1, ctx)
+            setPadding(dp(ctx, 9), dp(ctx, 6), dp(ctx, 9), dp(ctx, 6))
+            this.maxLines = maxLines
+            ellipsize = TextUtils.TruncateAt.END
+            setLineSpacing(dp(ctx, 1).toFloat(), 1.04f)
+        }
+    }
+
+    private fun collectChildBullets(
+        child: JSONObject,
+        extraJson: JSONObject?,
+        todayYmd: String,
+        todayKey: String,
+        nowMin: Int,
+        includeExtra: Boolean
+    ): List<DisplayBullet> {
+        val out = ArrayList<DisplayBullet>()
+
+        // 1. School Teacher / Today Assignments (ALWAYS shown)
+        for (item in getActiveTodayItems(child, todayYmd)) {
+            val txt = item.optString("text", "").trim()
+            if (txt.isBlank()) continue
             val timeStr = item.optString("time", "").trim()
             val source = item.optString("source", "")
             val validUntil = item.optString("validUntil", "").trim()
             val overdue = isOverdue(timeStr, nowMin)
             val isLastDay = validUntil.isNotBlank() && validUntil == todayYmd
             val badge = buildString {
-                if (timeStr.isNotBlank()) append(if (overdue) "⏰ Quá giờ $timeStr" else "⏰ $timeStr")
-                if (isLastDay) append(if (isNotEmpty()) "  •  " else "").append("🔥 Hạn cuối hôm nay")
-                else if (validUntil.isNotBlank()) append(if (isNotEmpty()) "  •  " else "").append("⏳ Đến ${shortDateVn(validUntil)}")
+                if (timeStr.isNotBlank()) append(if (overdue) "Quá giờ $timeStr" else timeStr)
+                if (isLastDay) append(if (isNotEmpty()) " • " else "").append("Hạn hôm nay")
+                else if (validUntil.isNotBlank()) append(if (isNotEmpty()) " • " else "").append("Đến ${shortDateVn(validUntil)}")
             }
-            listWrap.addView(TextView(ctx).apply {
-                this.text = "${if (source == "zalo") "💬" else if (overdue) "⏰" else "📌"} $text" + if (badge.isNotBlank()) "\n   $badge" else ""
-                setTextColor(Color.WHITE)
-                setTextSize(TypedValue.COMPLEX_UNIT_SP, 16.5f)
-                setTypeface(null, Typeface.BOLD)
-                background = roundedBg(
-                    if (isLastDay) Color.parseColor("#55E11D48") else if (overdue) Color.parseColor("#55D97706") else Color.parseColor("#24FFFFFF"),
-                    if (isLastDay) Color.parseColor("#FB7185") else if (overdue) Color.parseColor("#FACC15") else Color.parseColor("#44FFFFFF"),
-                    11,
-                    1,
-                    ctx
+            val icon = if (source == "zalo") "💬" else if (overdue) "⏰" else "📌"
+            out.add(
+                DisplayBullet(
+                    text = "$icon $txt",
+                    badge = badge,
+                    kind = when {
+                        isLastDay -> "urgent"
+                        overdue -> "overdue"
+                        else -> "school"
+                    }
                 )
-                setPadding(dp(ctx, 12), dp(ctx, 9), dp(ctx, 12), dp(ctx, 9))
-            }, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply {
-                bottomMargin = dp(ctx, 8)
-            })
+            )
         }
-        scroll.addView(listWrap)
-        activeScrollViews.add(scroll)
-        left.addView(scroll, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f))
-        row.addView(left, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.MATCH_PARENT, 1.3f))
 
-        // Right: Tomorrow + Pack + Day After
-        val right = LinearLayout(ctx).apply { orientation = LinearLayout.VERTICAL }
-        val (tomSubjects, packSummary) = resolveTomorrowAndPack(child, tomorrowKey, rulesArr)
-
-        val tomBox = LinearLayout(ctx).apply {
-            orientation = LinearLayout.VERTICAL
-            background = roundedBg(Color.parseColor("#E60F1D3D"), Color.parseColor("#38BDF8"), 18, 2, ctx)
-            setPadding(dp(ctx, 16), dp(ctx, 14), dp(ctx, 16), dp(ctx, 14))
-        }
-        tomBox.addView(TextView(ctx).apply {
-            text = TvStrings.t("📘 NGÀY MAI (${tomorrowLabel.uppercase()})", "📘 TOMORROW (${tomorrowLabel.uppercase()})")
-            setTextColor(Color.parseColor("#7DD3FC"))
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 17.5f)
-            setTypeface(null, Typeface.BOLD)
-        })
-        tomBox.addView(TextView(ctx).apply {
-            text = if (tomSubjects.isNotBlank()) tomSubjects else TvStrings.t("Chưa cập nhật TKB ngày mai", "No classes scheduled tomorrow")
-            setTextColor(Color.WHITE)
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 15.5f)
-            setTypeface(null, Typeface.BOLD)
-        }, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply {
-            topMargin = dp(ctx, 7)
-        })
-        if (packSummary.isNotBlank()) {
-            tomBox.addView(TextView(ctx).apply {
-                text = TvStrings.t("🎒 TỐI NAY CẦN CHUẨN BỊ:\n$packSummary", "🎒 PACK TONIGHT:\n$packSummary")
-                setTextColor(Color.parseColor("#FEF08A"))
-                setTextSize(TypedValue.COMPLEX_UNIT_SP, 15f)
-                setTypeface(null, Typeface.BOLD)
-                background = roundedBg(Color.parseColor("#44CA8A04"), Color.parseColor("#FACC15"), 11, 2, ctx)
-                setPadding(dp(ctx, 12), dp(ctx, 8), dp(ctx, 12), dp(ctx, 8))
-            }, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply {
-                topMargin = dp(ctx, 10)
-            })
-        }
-        right.addView(tomBox, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, 0, 1.15f))
-
-        val daBox = LinearLayout(ctx).apply {
-            orientation = LinearLayout.VERTICAL
-            background = roundedBg(Color.parseColor("#E60F1D3D"), Color.parseColor("#A78BFA"), 18, 2, ctx)
-            setPadding(dp(ctx, 16), dp(ctx, 14), dp(ctx, 16), dp(ctx, 14))
-        }
-        daBox.addView(TextView(ctx).apply {
-            text = TvStrings.t("📅 NGÀY KIA (${dayAfterLabel.uppercase()}) & SẮP TỚI", "📅 UPCOMING (${dayAfterLabel.uppercase()})")
-            setTextColor(Color.parseColor("#D8B4FE"))
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 16.5f)
-            setTypeface(null, Typeface.BOLD)
-        })
-        val daArr = child.optJSONArray("dayAfterItems") ?: JSONArray()
-        val daExtra = getExtraClassesForDay(child, dayAfterKey)
-        if (daArr.length() == 0 && daExtra.isEmpty()) {
-            daBox.addView(TextView(ctx).apply {
-                text = TvStrings.t("Chưa có lịch kiểm tra hoặc sự kiện đặc biệt.", "No upcoming tests or events.")
-                setTextColor(Color.parseColor("#94A3B8"))
-                setTextSize(TypedValue.COMPLEX_UNIT_SP, 14.5f)
-            }, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply {
-                topMargin = dp(ctx, 6)
-            })
-        } else {
-            for (ec in daExtra.take(2)) {
-                daBox.addView(TextView(ctx).apply {
-                    text = "🏫 Học thêm: ${ec.optString("name", "")} (${ec.optString("startTime", "")}–${ec.optString("endTime", "")})"
-                    setTextColor(Color.parseColor("#BAE6FD"))
-                    setTextSize(TypedValue.COMPLEX_UNIT_SP, 15f)
-                    setTypeface(null, Typeface.BOLD)
-                }, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply {
-                    topMargin = dp(ctx, 6)
-                })
+        // 2. Extra Classes & Extra Study Google Sheet lessons (ONLY when parent enables "school_and_extra")
+        if (includeExtra) {
+            for (ec in getExtraClassesForDay(child, todayKey)) {
+                val start = ec.optString("startTime", "")
+                val end = ec.optString("endTime", "")
+                val note = ec.optString("note", "")
+                out.add(
+                    DisplayBullet(
+                        text = "🏫 Học thêm: ${ec.optString("name", "")}" +
+                            (if (start.isNotBlank()) " [$start–$end]" else "") +
+                            (if (note.isNotBlank()) " • 🎒 $note" else ""),
+                        kind = "extra_class"
+                    )
+                )
             }
-            for (i in 0 until minOf(daArr.length(), 4)) {
-                val txt = daArr.optJSONObject(i)?.optString("text", "")?.trim() ?: ""
-                if (txt.isBlank()) continue
-                daBox.addView(TextView(ctx).apply {
-                    text = "• $txt"
-                    setTextColor(Color.WHITE)
-                    setTextSize(TypedValue.COMPLEX_UNIT_SP, 15f)
-                    setTypeface(null, Typeface.BOLD)
-                }, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply {
-                    topMargin = dp(ctx, 5)
-                })
+
+            // Pull latest Extra Study Sheet items matching this child
+            val childId = child.optString("id", "")
+            val childName = child.optString("name", "").trim()
+            val extraChildren = extraJson?.optJSONArray("children")
+            if (extraChildren != null) {
+                for (i in 0 until extraChildren.length()) {
+                    val ecChild = extraChildren.optJSONObject(i) ?: continue
+                    val eId = ecChild.optString("id", "")
+                    val eName = ecChild.optString("name", "").trim()
+                    val eKw = ecChild.optString("commentKeyword", "").trim()
+                    val matched = (childId.isNotBlank() && eId == childId) ||
+                        (childName.isNotBlank() && (eName.equals(childName, ignoreCase = true) || eKw.equals(childName, ignoreCase = true)))
+                    if (!matched) continue
+
+                    val classesArr = ecChild.optJSONArray("classes") ?: continue
+                    for (j in 0 until classesArr.length()) {
+                        val cls = classesArr.optJSONObject(j) ?: continue
+                        val clsName = cls.optString("name", "Học thêm")
+                        val lessons = cls.optJSONArray("lessons") ?: continue
+                        val latest = lessons.optJSONObject(0) ?: continue
+                        val date = latest.optString("date", "")
+                        val childCmt = latest.optString("childComment", "").trim()
+                        val hw = latest.optString("viHomework", "").trim()
+                            .ifBlank { latest.optString("viSummary", "").trim() }
+                        if (childCmt.isNotBlank()) {
+                            out.add(
+                                DisplayBullet(
+                                    text = "🌟 Cô nhắc ($clsName${if (date.isNotBlank()) " $date" else ""}): $childCmt",
+                                    kind = "extra_comment"
+                                )
+                            )
+                        }
+                        if (hw.isNotBlank()) {
+                            out.add(
+                                DisplayBullet(
+                                    text = "📝 BTVN $clsName: $hw",
+                                    badge = date,
+                                    kind = "extra_hw"
+                                )
+                            )
+                        }
+                    }
+                }
             }
         }
-        right.addView(daBox, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, 0, 0.85f).apply {
-            topMargin = dp(ctx, 10)
-        })
-
-        row.addView(right, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.MATCH_PARENT, 1f).apply {
-            leftMargin = dp(ctx, 12)
-        })
-        host.addView(row, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.MATCH_PARENT))
+        return out
     }
 
     private fun getActiveTodayItems(child: JSONObject, todayYmd: String): List<JSONObject> {
@@ -923,7 +877,12 @@ object StudyBoardOverlayManager {
         return out.sortedBy { it.optString("startTime", "99:99") }
     }
 
-    private fun resolveTomorrowAndPack(child: JSONObject, tomorrowKey: String, rulesArr: JSONArray): Pair<String, String> {
+    private fun resolveTomorrowAndPack(
+        child: JSONObject,
+        tomorrowKey: String,
+        rulesArr: JSONArray,
+        includeExtra: Boolean
+    ): Pair<String, String> {
         val tt = child.optJSONObject("weeklyTimetable")?.optJSONObject(tomorrowKey)
         val morning = mutableListOf<String>()
         val afternoon = mutableListOf<String>()
@@ -933,7 +892,7 @@ object StudyBoardOverlayManager {
         tt?.optJSONArray("afternoon")?.let { a ->
             for (i in 0 until a.length()) a.optString(i).trim().takeIf { it.isNotBlank() }?.let { afternoon.add(it) }
         }
-        val tomExtra = getExtraClassesForDay(child, tomorrowKey)
+        val tomExtra = if (includeExtra) getExtraClassesForDay(child, tomorrowKey) else emptyList()
         val all = morning + afternoon
         val subjText = buildString {
             if (morning.isNotEmpty()) append(morning.joinToString(" · "))

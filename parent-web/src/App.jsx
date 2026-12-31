@@ -8,7 +8,7 @@ import {
 } from 'firebase/auth';
 import { get, limitToLast, onValue, push, query, ref, remove, serverTimestamp, set, update } from 'firebase/database';
 import { clearFirebaseConfig, getFirebaseServices, saveFirebaseConfig } from './firebase';
-import { encodePkgKey, hashSecret, normalizeDpad } from './crypto';
+import { encodePkgKey, hashSecret } from './crypto';
 import {
   attachForegroundFcmListener,
   getNotificationPermission,
@@ -41,6 +41,8 @@ import SettingsTab from './components/SettingsTab';
 import AppDetailModal from './components/AppDetailModal';
 import DonatePopup, { openDonatePopup } from './components/DonatePopup';
 import { createDefaultStudyBoard, normalizeStudyBoard } from './utils/studyHelper';
+import { createDefaultExtraStudy, normalizeExtraStudy } from './utils/extraStudyHelper';
+import { DEFAULT_AUTO_CONTEXT, normalizeAutoContext } from './utils/autoContextHelper';
 import { useI18n } from './i18n';
 
 function FirebaseSetupScreen({ onSaved }) {
@@ -128,10 +130,16 @@ export default function App() {
     try { return localStorage.getItem('tvguard_ui_theme') || 'light'; } catch { return 'light'; }
   });
   const [studyBoard, setStudyBoard] = useState(() => createDefaultStudyBoard());
+  const [extraStudy, setExtraStudy] = useState(() => createDefaultExtraStudy());
+  const [studySubTab, setStudySubTab] = useState('extra');
+  const [autoContext, setAutoContext] = useState(() => structuredClone(DEFAULT_AUTO_CONTEXT));
+  const [allDeviceStates, setAllDeviceStates] = useState({});
+  const [allDevicePresences, setAllDevicePresences] = useState({});
+  const [allDeviceWatchHistories, setAllDeviceWatchHistories] = useState({});
   const [personalAiKeys, setPersonalAiKeys] = useState([]);
   const [sharedAiKeys, setSharedAiKeys] = useState([]);
   const [appsSubTab, setAppsSubTab] = useState('list');
-  const [warningSubTab, setWarningSubTab] = useState('warning');
+  const [warningSubTab, setWarningSubTab] = useState('ai');
   const [toast, setToast] = useState('');
   const [modalApp, setModalApp] = useState(null);
 
@@ -229,7 +237,6 @@ export default function App() {
   });
   const [bedExtraSlots, setBedExtraSlots] = useState([]);
   const [masterMode, setMasterMode] = useState('PIN_ONLY');
-  const [masterDpad, setMasterDpad] = useState([]);
   const [masterPin, setMasterPin] = useState('');
 
   const formsHydratedDevRef = useRef('');
@@ -268,6 +275,34 @@ export default function App() {
       ...normalized,
       updatedAt: serverTimestamp()
     });
+  };
+
+  const saveExtraStudy = async (nextExtra) => {
+    const normalized = normalizeExtraStudy(nextExtra, studyBoard?.children);
+    setExtraStudy(normalized);
+    if (!services || !user) return;
+    await set(ref(services.db, `family_quotas/${user.uid}/extraStudy`), {
+      ...normalized,
+      updatedAt: serverTimestamp()
+    });
+  };
+
+  const saveAutoContext = async (nextCfg, syncAllDevices = true) => {
+    const normalized = normalizeAutoContext(nextCfg);
+    setAutoContext(normalized);
+    if (!services || !selectedDevId) return;
+    const targetIds = syncAllDevices && Object.keys(devices).length > 0 ? Object.keys(devices) : [selectedDevId];
+    for (const devId of targetIds) {
+      await update(ref(services.db, `devices/${devId}/config`), {
+        updatedAt: serverTimestamp(),
+        autoContext: normalized
+      });
+    }
+    notify(
+      targetIds.length > 1
+        ? `🤖 Đã đồng bộ AI Ngữ cảnh cho cả ${targetIds.length} thiết bị!`
+        : '🤖 Đã lưu cài đặt AI Ngữ cảnh!'
+    );
   };
 
   const savePersonalAiKeys = async (keysArr) => {
@@ -324,6 +359,9 @@ export default function App() {
       if (val?.studyBoard) {
         setStudyBoard(normalizeStudyBoard(val.studyBoard));
       }
+      if (val?.extraStudy) {
+        setExtraStudy(normalizeExtraStudy(val.extraStudy, val?.studyBoard?.children));
+      }
       // Load shared family Dad & Mom portraits if present and user hasn't modified locally
       const photos = val?.parentPhotos;
       if (photos) {
@@ -374,15 +412,40 @@ export default function App() {
 
   const deviceIdsKey = Object.keys(devices).sort().join(',');
 
-  // Watch events across ALL paired devices (TV + Tablet simultaneously) so BOTH Dad & Mom get notified even if viewing another device!
+  // Watch events, live states, presences & watchHistories across ALL paired devices (TV + Tablet simultaneously!)
   useEffect(() => {
     if (!services || !user || !deviceIdsKey) {
       setAllDeviceEvents([]);
+      setAllDeviceStates({});
+      setAllDevicePresences({});
+      setAllDeviceWatchHistories({});
       return;
     }
     const devIds = deviceIdsKey.split(',').filter(Boolean);
-    const unsubs = devIds.map((devId) =>
-      onValue(query(ref(services.db, `devices/${devId}/events`), limitToLast(15)), (snap) => {
+    const unsubs = [];
+    devIds.forEach((devId) => {
+      unsubs.push(
+        onValue(ref(services.db, `devices/${devId}/state`), (snap) => {
+          const val = snap.val();
+          setAllDeviceStates((prev) => ({ ...prev, [devId]: val || null }));
+        })
+      );
+      unsubs.push(
+        onValue(ref(services.db, `devices/${devId}/presence`), (snap) => {
+          const val = snap.val();
+          setAllDevicePresences((prev) => ({ ...prev, [devId]: val || { online: false, lastSeen: 0 } }));
+        })
+      );
+      unsubs.push(
+        onValue(ref(services.db, `devices/${devId}/watchHistory`), (snap) => {
+          const val = snap.val();
+          const raw = Array.isArray(val) ? val : val && typeof val === 'object' ? Object.values(val) : [];
+          const clean = raw.filter((i) => i && (i.title || i.channel)).sort((a, b) => (b.watchedAt || 0) - (a.watchedAt || 0)).slice(0, 40);
+          setAllDeviceWatchHistories((prev) => ({ ...prev, [devId]: clean }));
+        })
+      );
+      unsubs.push(
+        onValue(query(ref(services.db, `devices/${devId}/events`), limitToLast(15)), (snap) => {
         const val = snap.val() || {};
         const devInfo = devicesRef.current[devId] || {};
         const devName = devInfo.name || (devInfo.deviceType === 'tablet' ? 'Tablet' : 'TV');
@@ -431,7 +494,8 @@ export default function App() {
           }
         }
       })
-    );
+      );
+    });
     return () => {
       unsubs.forEach((fn) => fn());
     };
@@ -510,6 +574,9 @@ export default function App() {
           setCfBlockedChannels(toList(cf.blockedChannels));
           setCfAllowedChannels(toList(cf.allowedChannels));
           setCfBlockedKeywords(toList(cf.blockedKeywords));
+        }
+        if (s.autoContext) {
+          setAutoContext(normalizeAutoContext(s.autoContext));
         }
         if (s.videoWarning) {
           const vw = s.videoWarning;
@@ -607,6 +674,48 @@ export default function App() {
       await push(ref(services.db, `devices/${selectedDevId}/commands`), { ...payload, createdAt: Date.now() });
     } catch (err) {
       notify(`Lỗi gửi lệnh: ${err?.message || 'Kiểm tra mạng'}`);
+    }
+  };
+
+  const sendCommandToDevices = async (devIds, payload) => {
+    if (!services) return;
+    const targets = (devIds && devIds.length > 0) ? devIds : (selectedDevId ? [selectedDevId] : []);
+    try {
+      await Promise.all(
+        targets.map((devId) =>
+          push(ref(services.db, `devices/${devId}/commands`), { ...payload, createdAt: Date.now() })
+        )
+      );
+    } catch (err) {
+      notify(`Lỗi gửi lệnh đa máy: ${err?.message || 'Kiểm tra mạng'}`);
+    }
+  };
+
+  const updateAppRuleForDevice = async (devId, app, patch) => {
+    if (!services || !devId || !app?.packageName) return;
+    try {
+      const key = encodePkgKey(app.packageName);
+      const merged = {
+        packageName: app.packageName,
+        appName: app.appName,
+        lockOnLaunch: !!app.lockOnLaunch,
+        dailyLimitMinutes: app.dailyLimitMinutes || 0,
+        weekendScheduleEnabled: !!app.weekendScheduleEnabled,
+        weekendLimitMinutes: app.weekendLimitMinutes || 0,
+        isLearningApp: !!app.isLearningApp,
+        safeChatCallOnly: !!app.safeChatCallOnly,
+        forceLocked: !!app.forceLocked,
+        customAuthEnabled: !!app.customAuthEnabled,
+        customAuthMode: app.customAuthMode || 'PIN_ONLY',
+        ...patch
+      };
+      await update(ref(services.db, `devices/${devId}/config`), {
+        updatedAt: serverTimestamp(),
+        [`policies/${key}`]: merged
+      });
+      notify(`Đã cập nhật ${app.appName}!`);
+    } catch (err) {
+      notify(`Lỗi cập nhật app: ${err?.message || ''}`);
     }
   };
 
@@ -1382,53 +1491,30 @@ export default function App() {
           {/* Active Tab Content */}
           {tab === 'control' && (
             <ControlTab
+              deviceEntries={deviceEntries}
+              selectedDevId={selectedDevId}
+              allDeviceStates={allDeviceStates}
+              allDevicePresences={allDevicePresences}
+              allDeviceWatchHistories={allDeviceWatchHistories}
               tvState={tvState}
               presence={presence}
-              selectedIcon={selectedIcon}
               selectedTypeLabel={selectedTypeLabel}
-              isStudyActive={isStudyActive}
-              studyRemainMin={studyRemainMin}
               lastAck={lastAck}
               otaLatest={otaLatest}
-              allDeviceEvents={allDeviceEvents}
               webPushEnabled={webPushEnabled}
               notifPerm={notifPerm}
               onEnablePhoneNotifs={() => handleToggleWebPush(true)}
               onSelectDevice={setSelectedDevId}
-              vwEnabled={vwEnabled}
-              vwInterval={vwInterval}
-              vwScope={vwScope}
-              vwAutoLockSec={vwAutoLockSec}
-              vwDadPhoto={vwDadPhoto}
-              vwMomPhoto={vwMomPhoto}
-              onToggleWarningEnabled={handleToggleWarningEnabled}
-              deviceDailyLimit={deviceDailyLimit}
-              onSetDeviceDailyLimit={handleSetDeviceDailyLimit}
-              onGrantDeviceBonus={handleGrantDeviceBonus}
-              bedEnabled={bedEnabled} setBedEnabled={setBedEnabled}
-              bedMode={bedMode} setBedMode={setBedMode}
-              bedStart={bedStart} setBedStart={setBedStart}
-              bedEnd={bedEnd} setBedEnd={setBedEnd}
-              bedWeekendEnabled={bedWeekendEnabled} setBedWeekendEnabled={setBedWeekendEnabled}
-              bedWeekendStart={bedWeekendStart} setBedWeekendStart={setBedWeekendStart}
-              bedWeekendEnd={bedWeekendEnd} setBedWeekendEnd={setBedWeekendEnd}
-              bedDaySchedules={bedDaySchedules} setBedDaySchedules={setBedDaySchedules}
-              bedExtraSlots={bedExtraSlots} setBedExtraSlots={setBedExtraSlots}
-              onToggleBedtimeEnabled={handleToggleBedtimeEnabled}
-              onSaveBedtimeFull={handleSaveBedtimeFull}
-              cfSafeSocial={cfSafeSocial}
-              onToggleSafeSocial={handleToggleSafeSocial}
-              onSetZaloMode={handleSetZaloMode}
-              fqConfig={fqConfig}
-              fqTotalAllowedMin={fqTotalAllowedMin}
-              fqTotalUsedSec={fqTotalUsedSec}
-              fqPct={fqPct}
-              onGrantFamilyBonus={grantFamilyBonus}
-              studyBoard={studyBoard}
+              autoContext={autoContext}
+              onToggleAutoContext={(nextEnabled) => saveAutoContext({ ...autoContext, enabled: nextEnabled }, true)}
               onSendCommand={sendCommand}
+              onSendCommandToDevices={sendCommandToDevices}
               onQuickBlockChannel={quickBlockChannelNow}
+              onQuickUpdateDeviceAppRule={updateAppRuleForDevice}
+              extraStudy={extraStudy}
               onGoTab={(t, sub) => {
                 setTab(t);
+                if (t === 'study' && sub) setStudySubTab(sub);
                 if (t === 'apps' && sub) setAppsSubTab(sub);
                 if (t === 'warning' && sub) setWarningSubTab(sub);
               }}
@@ -1438,15 +1524,24 @@ export default function App() {
 
           {tab === 'study' && (
             <StudyTab
+              subTab={studySubTab}
+              setSubTab={setStudySubTab}
               studyBoard={studyBoard}
               onSaveStudyBoard={saveStudyBoard}
+              extraStudy={extraStudy}
+              onSaveExtraStudy={saveExtraStudy}
+              firebaseDbUrl={services?.app?.options?.databaseURL || ''}
+              familyUid={user?.uid || ''}
+              ntfyTopic={ntfyTopic}
+              onCastMediaToTv={(url, title) => {
+                sendCommand({ type: 'OPEN_STUDY_MEDIA', url, title });
+                notify(`📺 Đang mở "${title}" lên ${selectedTypeLabel} (miễn cảnh báo 30p)!`);
+              }}
               personalAiKeys={personalAiKeys}
               sharedAiKeys={sharedAiKeys}
               isAdminOwner={user?.uid === 'HtpCdbDlNbPHQEqdlDe8nQmxBGP2'}
               onSavePersonalAiKeys={savePersonalAiKeys}
               onSaveSharedAiKeys={saveSharedAiKeys}
-              overlayDismissMode={tvState?.overlayDismissMode || 'PIN_REQUIRED'}
-              onSetOverlayDismissMode={handleSetOverlayDismissMode}
               onSendCommand={sendCommand}
               selectedTypeLabel={selectedTypeLabel}
               notify={notify}
@@ -1466,12 +1561,17 @@ export default function App() {
               onSaveFamilyQuota={saveFamilyQuota}
               onGrantFamilyBonus={grantFamilyBonus}
               bedEnabled={bedEnabled} setBedEnabled={setBedEnabled}
+              bedMode={bedMode} setBedMode={setBedMode}
               bedStart={bedStart} setBedStart={setBedStart}
               bedEnd={bedEnd} setBedEnd={setBedEnd}
               bedWeekendEnabled={bedWeekendEnabled} setBedWeekendEnabled={setBedWeekendEnabled}
               bedWeekendStart={bedWeekendStart} setBedWeekendStart={setBedWeekendStart}
               bedWeekendEnd={bedWeekendEnd} setBedWeekendEnd={setBedWeekendEnd}
-              bedExtraSlots={bedExtraSlots}
+              bedDaySchedules={bedDaySchedules} setBedDaySchedules={setBedDaySchedules}
+              bedExtraSlots={bedExtraSlots} setBedExtraSlots={setBedExtraSlots}
+              onSaveBedtimeFull={handleSaveBedtimeFull}
+              cfSafeSocial={cfSafeSocial}
+              onToggleSafeSocial={handleToggleSafeSocial}
               onUpdateGlobalConfig={updateGlobalConfig}
               onUpdateAppRule={updateAppRule}
               onBulkSetGroupLock={bulkSetGroupLock}
@@ -1491,6 +1591,9 @@ export default function App() {
               selectedDeviceType={selectedDeviceType}
               selectedIcon={selectedIcon}
               selectedTypeLabel={selectedTypeLabel}
+              autoContext={autoContext}
+              setAutoContext={setAutoContext}
+              onSaveAutoContext={saveAutoContext}
               vwEnabled={vwEnabled} setVwEnabled={setVwEnabled}
               vwScope={vwScope} setVwScope={setVwScope}
               vwExemptLearning={vwExemptLearning} setVwExemptLearning={setVwExemptLearning}
@@ -1513,8 +1616,6 @@ export default function App() {
               onSaveVideoWarning={saveVideoWarning}
               onTestWarning={handleTestWarning}
               onDismissWarning={handleDismissWarning}
-              overlayDismissMode={tvState?.overlayDismissMode || 'PIN_REQUIRED'}
-              onSetOverlayDismissMode={handleSetOverlayDismissMode}
               cfEnabled={cfEnabled} setCfEnabled={setCfEnabled}
               cfBlockShorts={cfBlockShorts} setCfBlockShorts={setCfBlockShorts}
               cfShortMaxSec={cfShortMaxSec} setCfShortMaxSec={setCfShortMaxSec}
@@ -1623,10 +1724,10 @@ export default function App() {
           {/* Clean 5-Tab Mobile Bottom Navigation Bar */}
           <nav className="bottom-nav bottom-nav-5" aria-label={t('Điều hướng chính', 'Main Navigation')}>
             {[
-              ['control', '🏠', t('Điều khiển', 'Home')],
+              ['control', '🏠', t('Chính', 'Home')],
               ['study', '📚', t('Học tập', 'Study')],
               ['apps', '📱', t('Ứng dụng', 'Apps')],
-              ['warning', '👨‍👩‍👧', t('Cảnh báo', 'Alerts')],
+              ['warning', '🤖', t('AI & Lọc', 'AI & Filter')],
               ['settings', '⚙️', t('Cài đặt', 'Settings')]
             ].map(([k, ic, lbl]) => (
               <button key={k} className={`bottom-nav-btn ${tab === k ? 'active' : ''}`} onClick={() => setTab(k)}>

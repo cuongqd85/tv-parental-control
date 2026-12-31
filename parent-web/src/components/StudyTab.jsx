@@ -1,4 +1,5 @@
 import React, { useEffect, useMemo, useState } from 'react';
+import ExtraStudyPanel from './ExtraStudyPanel';
 import {
   addDaysYmd,
   AI_PROVIDER_GUIDES,
@@ -33,15 +34,21 @@ import {
 import { useI18n } from '../i18n';
 
 export default function StudyTab({
+  subTab = 'extra',
+  setSubTab,
   studyBoard,
   onSaveStudyBoard,
+  extraStudy,
+  onSaveExtraStudy,
+  firebaseDbUrl,
+  familyUid,
+  ntfyTopic,
+  onCastMediaToTv,
   personalAiKeys = [],
   sharedAiKeys = [],
   isAdminOwner = false,
   onSavePersonalAiKeys,
   onSaveSharedAiKeys,
-  overlayDismissMode = 'PIN_REQUIRED',
-  onSetOverlayDismissMode,
   onSendCommand,
   selectedTypeLabel,
   notify
@@ -596,8 +603,43 @@ export default function StudyTab({
   const gridPreviewCols =
     displayedPreviewChildren.length <= 1 ? 1 : displayedPreviewChildren.length === 2 ? 2 : displayedPreviewChildren.length === 3 ? 3 : 2;
 
+  const [localSubTab, setLocalSubTab] = useState('extra');
+  const activeSubTab = setSubTab ? subTab : localSubTab;
+  const changeSubTab = setSubTab || setLocalSubTab;
+
   return (
     <>
+      <div className="sub-tabs" style={{ marginBottom: 10 }}>
+        <button
+          type="button"
+          className={`sub-tab-btn ${activeSubTab === 'extra' ? 'active' : ''}`}
+          onClick={() => changeSubTab('extra')}
+        >
+          📝 {t('Dặn dò Học thêm', 'Extra Classes')}
+        </button>
+        <button
+          type="button"
+          className={`sub-tab-btn ${activeSubTab === 'tkb' ? 'active' : ''}`}
+          onClick={() => changeSubTab('tkb')}
+        >
+          🗓️ {t('TKB & Bảng TV', 'Timetable & TV')}
+        </button>
+      </div>
+
+      {activeSubTab === 'extra' ? (
+        <ExtraStudyPanel
+          extraStudy={extraStudy}
+          onSaveExtraStudy={onSaveExtraStudy}
+          studyChildren={children}
+          firebaseDbUrl={firebaseDbUrl}
+          familyUid={familyUid}
+          ntfyTopic={ntfyTopic}
+          onCastMediaToTv={onCastMediaToTv}
+          selectedTypeLabel={selectedTypeLabel}
+          notify={notify}
+        />
+      ) : (
+        <>
       {/* 1. Sticky Child Switcher Pills */}
       <div className="study-child-pills">
         {children.map((c) => {
@@ -1224,8 +1266,8 @@ export default function StudyTab({
             <div className="etivi-row-title">{t('Tần suất nhắc & Lời nhắn chân trang TV', 'Reminder Frequency & TV Footer Banner')}</div>
             <div className="etivi-row-sub">
               {tvCfg.intervalMinutes > 0
-                ? t(`Mỗi ${tvCfg.intervalMinutes}p xem • Tự cuộn hiện đủ nội dung cô giao`, `Every ${tvCfg.intervalMinutes}m • Auto-scrolls all teacher notes`)
-                : t('Chiếu theo yêu cầu hoặc buổi tối', 'Show on demand or every evening')}
+                ? t(`Mỗi ${tvCfg.intervalMinutes}p xem • Fit tĩnh không chạy chữ`, `Every ${tvCfg.intervalMinutes}m • Static auto-fit (no scroll)`)
+                : t('Chiếu theo yêu cầu hoặc buổi tối • Fit tĩnh', 'On demand or evening • Static auto-fit')}
             </div>
           </div>
           <span className="etivi-chev">{openSection === 'tv' ? '▾' : '›'}</span>
@@ -1240,9 +1282,38 @@ export default function StudyTab({
                 </button>
               ))}
             </div>
-            <input value={tvCfg.bannerMessage || ''} onChange={(e) => { const v = e.target.value; commit((b) => { b.tvDisplay.bannerMessage = v; }); }} style={{ width: '100%' }} placeholder={t('Lời nhắn chạy chân trang TV...', 'Footer banner message on TV...')} />
+            <input value={tvCfg.bannerMessage || ''} onChange={(e) => { const v = e.target.value; commit((b) => { b.tvDisplay.bannerMessage = v; }); }} style={{ width: '100%' }} placeholder={t('Lời nhắn chân trang TV...', 'Footer banner message on TV...')} />
           </div>
         )}
+
+        {/* TV Content Scope: School + Timetable Only vs Include Extra Classes */}
+        <div className="etivi-row" style={{ cursor: 'default', flexWrap: 'wrap', gap: 8 }}>
+          <div className="etivi-ic ic-indigo">📋</div>
+          <div className="etivi-row-main">
+            <div className="etivi-row-title">{t('Nội dung hiển thị trên TV', 'TV Study Board Content Scope')}</div>
+            <div className="etivi-row-sub">
+              {tvCfg.contentScope === 'school_and_extra'
+                ? t('Đang hiện: Lời nhắc cô trên trường + TKB + Dặn dò Học thêm', 'Showing: School notes + Timetable + Extra Classes')
+                : t('Đang hiện: Chỉ lời nhắc cô trên trường & Thời khóa biểu', 'Showing: School notes & Timetable only')}
+            </div>
+          </div>
+          <div className="seg-2" style={{ width: '100%' }}>
+            <button
+              type="button"
+              className={`seg-btn ${tvCfg.contentScope !== 'school_and_extra' ? 'active' : ''}`}
+              onClick={() => commit((b) => { b.tvDisplay.contentScope = 'school_only'; }, '🏫 TV chỉ hiện lời nhắc trên trường & TKB!')}
+            >
+              🏫 {t('Chỉ trường & TKB', 'School & TKB only')}
+            </button>
+            <button
+              type="button"
+              className={`seg-btn ${tvCfg.contentScope === 'school_and_extra' ? 'active' : ''}`}
+              onClick={() => commit((b) => { b.tvDisplay.contentScope = 'school_and_extra'; }, '📚 TV hiện cả trường, TKB & Dặn dò Học thêm!')}
+            >
+              📚 {t('Thêm cả Học thêm', '+ Extra Classes')}
+            </button>
+          </div>
+        </div>
 
         <div className="etivi-row" style={{ cursor: 'default' }}>
           <div className="etivi-ic ic-amber">🌙</div>
@@ -1255,43 +1326,13 @@ export default function StudyTab({
             <span className="slider" />
           </label>
         </div>
-
-        {onSetOverlayDismissMode && (
-          <div className="etivi-row" style={{ cursor: 'default', flexWrap: 'wrap', gap: 8 }}>
-            <div className="etivi-ic ic-indigo">🎮</div>
-            <div className="etivi-row-main">
-              <div className="etivi-row-title">{t('Tắt thông báo bằng điều khiển TV', 'Dismiss TV Notice with Remote')}</div>
-              <div className="etivi-row-sub">
-                {overlayDismissMode === 'REMOTE_DIRECT'
-                  ? t('Cho phép bấm BACK / OK tắt trực tiếp trên TV (cũng cài được trên TV)', 'Press BACK / OK to close directly (also editable on TV)')
-                  : t('Yêu cầu nhập mã PIN phụ huynh trên điều khiển TV mới tắt được', 'Requires Parent PIN on TV remote to close')}
-              </div>
-            </div>
-            <div className="seg-2" style={{ width: '100%' }}>
-              <button
-                type="button"
-                className={`seg-btn ${overlayDismissMode !== 'REMOTE_DIRECT' ? 'active' : ''}`}
-                onClick={() => onSetOverlayDismissMode('PIN_REQUIRED')}
-              >
-                🔒 {t('Cần mật khẩu PIN', 'Require PIN')}
-              </button>
-              <button
-                type="button"
-                className={`seg-btn ${overlayDismissMode === 'REMOTE_DIRECT' ? 'active' : ''}`}
-                onClick={() => onSetOverlayDismissMode('REMOTE_DIRECT')}
-              >
-                ▶ {t('Tắt trực tiếp Remote', 'Direct Remote')}
-              </button>
-            </div>
-          </div>
-        )}
       </div>
 
       {/* 6. Compact High-Contrast Live TV Preview */}
       <div className="card compact-card" style={{ background: '#07122b', color: '#f8fafc', borderColor: '#38bdf8' }}>
         <div className="row" style={{ justifyContent: 'space-between', marginBottom: 8 }}>
           <b style={{ fontSize: 12.5, color: '#fde047' }}>
-            📺 Xem trước trên TV (Hiện đầy đủ bài cô giao — Tự lọc hết hạn)
+            📺 Xem trước trên TV (Fit tĩnh 100% — Đứng yên, không chạy chữ)
           </b>
         </div>
         <div style={{ display: 'grid', gridTemplateColumns: `repeat(${gridPreviewCols}, minmax(0, 1fr))`, gap: 8 }}>
@@ -1344,6 +1385,8 @@ export default function StudyTab({
           })}
         </div>
       </div>
+        </>
+      )}
     </>
   );
 }

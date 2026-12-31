@@ -17,6 +17,8 @@ import java.util.UUID
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.Executors
+import org.json.JSONArray
+import org.json.JSONObject
 
 object PolicyRepository {
 
@@ -195,6 +197,65 @@ object PolicyRepository {
         "tv.twitch.android.app",
         "com.bilibili.app.in"
     )
+
+    // v11.0: TV, Sports & Adult media apps exempt from AI Auto-Pilot auto-shutdown
+    private val TV_SPORTS_EXEMPT_PACKAGES = setOf(
+        "vn.vtv.vtvgotv",
+        "com.fptplay.activity",
+        "com.fptplay.androidtv",
+        "com.vieon.tv",
+        "com.vieon.android",
+        "vn.tv360.tv",
+        "vn.tv360.app",
+        "vn.mytvnet.b2cott",
+        "com.kplus.tv",
+        "com.kplus.android",
+        "com.sports.tv",
+        "com.sportzx.live",
+        "com.espn.score_center",
+        "com.spotify.tv.android",
+        "com.spotify.music",
+        "com.tcl.tv",
+        "com.google.android.tv",
+        "com.android.tv",
+        "com.tcl.partnercustomizer",
+        "com.mediatek.wwtv.tvcenter"
+    )
+
+    // v11.0: YouTube & Kids short-video apps targeted by AI Auto-Pilot
+    private val KIDS_YOUTUBE_PACKAGES = setOf(
+        "com.google.android.youtube.tv",
+        "com.google.android.youtube",
+        "com.google.android.apps.youtube.kids",
+        "io.gh.reisxd.tizentube.cobalt",
+        "com.liskovsoft.smarttubetv",
+        "com.liskovsoft.smarttubetv.beta",
+        "com.ss.android.ugc.trill",
+        "com.zhiliaoapp.musically"
+    )
+
+    private val ADULT_NEWS_SPORTS_KEYWORDS = listOf(
+        "thoi su", "ban tin", "vtv1", "vtv24", "vtv2", "vtv3", "bong da", "football",
+        "soccer", "premier league", "champions league", "ngoai hang anh", "highlights",
+        "highlight", "tennis", "pickleball", "cau long", "badminton", "the thao", "sports",
+        "chung khoan", "tai chinh", "kinh te", "podcast", "phong van", "bbc news", "cnn",
+        "espn", "fpt bong da", "k+ sports", "tin tuc", "du bao thoi tiet", "chinh tri",
+        "quoc hoi", "bolero", "nhac vang", "nhac tru tinh", "hoa tau"
+    )
+
+    private val KIDS_CONTENT_KEYWORDS = listOf(
+        "hoat hinh", "cartoon", "kids", "tre em", "thieu nhi", "doraemon", "doremon",
+        "roblox", "minecraft", "sieu nhan", "do choi", "toy", "slime", "thu thach",
+        "anime", "pokemon", "conan", "peppa", "cocomelon", "bup be", "barbie",
+        "skibidi", "pops kids", "bibi", "baby shark", "tom and jerry", "naruto",
+        "dragon ball", "lego", "minecraft", "free fire", "subwaysurf", "brawl stars",
+        "shorts", "#shorts", "truyen co tich", "chu meo", "khung long", "xe tai",
+        "may xuc", "anh hung", "nguoi nhen", "spiderman", "elsa", "frozen"
+    )
+
+    private val appSessionsLock = Any()
+    private val appSessionsToday = ArrayList<AppSessionRecord>()
+    private var appSessionsDate: String = ""
 
     @Volatile
     var detectedDeviceType: String = DeviceProfile.TYPE_TV
@@ -711,6 +772,7 @@ object PolicyRepository {
         channel: String,
         durationSec: Long
     ): ContentBlockResult? {
+        if (isCleanUnlockActive()) return null
         val cfg = getContentFilterConfig()
         if (!cfg.enabled) return null
         if (packageName !in VIDEO_CONTENT_PACKAGES) return null
@@ -1470,6 +1532,7 @@ object PolicyRepository {
      * Evaluate whether [packageName] should currently be blocked, and why.
      */
     fun evaluateLockReason(packageName: String): LockReason? {
+        if (isCleanUnlockActive()) return null
         val policy = getPolicy(packageName)
         val global = getGlobalConfig()
         val tempUnlocked = isTemporarilyUnlocked(packageName)
@@ -1555,6 +1618,290 @@ object PolicyRepository {
 
     fun getStudyBoardJson(): String {
         return prefs.getString("study_board_json", "") ?: ""
+    }
+
+    // ==================== v11.0: EXTRA STUDY SYNC (PER-CHILD GOOGLE SHEET) ====================
+
+    fun saveExtraStudyJson(json: String) {
+        prefs.edit().putString("extra_study_json", json).apply()
+        notifyChanged()
+    }
+
+    fun getExtraStudyJson(): String {
+        return prefs.getString("extra_study_json", "") ?: ""
+    }
+
+    // ==================== v11.0: CLEAN / SILENT UNLOCK (NO WARNINGS OR POPUPS) ====================
+
+    fun grantCleanUnlock(minutes: Int) {
+        val until = if (minutes <= 0) {
+            Long.MAX_VALUE
+        } else {
+            System.currentTimeMillis() + minutes.coerceAtLeast(1) * 60_000L
+        }
+        prefs.edit().putLong("clean_unlock_until_ms", until).apply()
+        // Clear any forceLocked flag on active locked screen
+        notifyChanged()
+    }
+
+    fun cancelCleanUnlock() {
+        prefs.edit().putLong("clean_unlock_until_ms", 0L).apply()
+        notifyChanged()
+    }
+
+    fun getCleanUnlockUntilMs(): Long {
+        if (!initialized) return 0L
+        val until = prefs.getLong("clean_unlock_until_ms", 0L)
+        if (until == Long.MAX_VALUE) return Long.MAX_VALUE
+        if (until > 0L && System.currentTimeMillis() >= until) {
+            prefs.edit().putLong("clean_unlock_until_ms", 0L).apply()
+            return 0L
+        }
+        return until
+    }
+
+    fun isCleanUnlockActive(): Boolean {
+        val until = getCleanUnlockUntilMs()
+        return until == Long.MAX_VALUE || until > System.currentTimeMillis()
+    }
+
+    // ==================== v11.0: AI CONTEXTUAL AUTO-PILOT & TV/SPORTS EXEMPTION ====================
+
+    fun getAutoContextConfig(): AutoContextConfig {
+        if (!initialized) return AutoContextConfig()
+        val raw = prefs.getString("auto_context_config_json", "") ?: ""
+        if (raw.isBlank()) return AutoContextConfig()
+        return runCatching {
+            val j = JSONObject(raw)
+            val exemptArr = j.optJSONArray("exemptPackages")
+            val exemptList = ArrayList<String>()
+            if (exemptArr != null) {
+                for (i in 0 until exemptArr.length()) {
+                    val s = exemptArr.optString(i).trim()
+                    if (s.isNotBlank()) exemptList.add(s)
+                }
+            }
+            val slotsArr = j.optJSONArray("slots")
+            val slots = ArrayList<AutoContextSlot>()
+            if (slotsArr != null && slotsArr.length() > 0) {
+                for (i in 0 until slotsArr.length()) {
+                    val s = slotsArr.optJSONObject(i) ?: continue
+                    slots.add(
+                        AutoContextSlot(
+                            key = s.optString("key", "slot_$i"),
+                            label = s.optString("label", ""),
+                            startMinutes = s.optInt("startMinutes", 17 * 60),
+                            endMinutes = s.optInt("endMinutes", 19 * 60),
+                            title = s.optString("title", ""),
+                            message = s.optString("message", ""),
+                            enabled = s.optBoolean("enabled", true)
+                        )
+                    )
+                }
+            }
+            AutoContextConfig(
+                enabled = j.optBoolean("enabled", true),
+                exemptTvSports = j.optBoolean("exemptTvSports", true),
+                kidsYoutubeOnlyAutoLock = j.optBoolean("kidsYoutubeOnlyAutoLock", true),
+                exemptPackages = exemptList,
+                slots = if (slots.isNotEmpty()) slots else AutoContextConfig.defaultSlots()
+            )
+        }.getOrDefault(AutoContextConfig())
+    }
+
+    fun saveAutoContextConfig(cfg: AutoContextConfig, fromRemote: Boolean = false) {
+        val j = JSONObject().apply {
+            put("enabled", cfg.enabled)
+            put("exemptTvSports", cfg.exemptTvSports)
+            put("kidsYoutubeOnlyAutoLock", cfg.kidsYoutubeOnlyAutoLock)
+            put("exemptPackages", JSONArray(cfg.exemptPackages))
+            val sArr = JSONArray()
+            for (s in cfg.slots) {
+                sArr.put(
+                    JSONObject().apply {
+                        put("key", s.key)
+                        put("label", s.label)
+                        put("startMinutes", s.startMinutes)
+                        put("endMinutes", s.endMinutes)
+                        put("title", s.title)
+                        put("message", s.message)
+                        put("enabled", s.enabled)
+                    }
+                )
+            }
+            put("slots", sArr)
+        }
+        if (!fromRemote) lastLocalConfigChangeMs = System.currentTimeMillis()
+        prefs.edit().putString("auto_context_config_json", j.toString()).apply()
+        notifyChanged()
+    }
+
+    fun isExemptTvOrSportsApp(packageName: String?, cfg: AutoContextConfig = getAutoContextConfig()): Boolean {
+        if (packageName.isNullOrBlank()) return false
+        if (packageName in cfg.exemptPackages) return true
+        if (!cfg.exemptTvSports) return false
+        if (packageName in TV_SPORTS_EXEMPT_PACKAGES) return true
+        val lower = packageName.lowercase(Locale.ROOT)
+        return lower.contains("vtvgo") || lower.contains("fptplay") || lower.contains("vieon") ||
+            lower.contains("tv360") || lower.contains("mytv") || lower.contains("sport") ||
+            lower.contains("kplus") || lower.contains("livetv") || lower.contains("dvb")
+    }
+
+    fun isKidsYoutubePackage(packageName: String?): Boolean {
+        if (packageName.isNullOrBlank()) return false
+        return packageName in KIDS_YOUTUBE_PACKAGES || packageName in BROWSER_WATCH_PACKAGES
+    }
+
+    private fun normalizeAsciiVi(text: String): String {
+        val nfd = Normalizer.normalize(text.lowercase(Locale.ROOT), Normalizer.Form.NFD)
+        return nfd.replace(Regex("\\p{InCombiningDiacriticalMarks}+"), "").replace('đ', 'd')
+    }
+
+    fun classifyNowPlayingAsAdultTvOrSports(np: NowPlayingInfo?): Boolean {
+        if (np == null) return false
+        val hay = normalizeAsciiVi("${np.title} ${np.channel}")
+        if (hay.isBlank()) return false
+        if (KIDS_CONTENT_KEYWORDS.any { hay.contains(it) }) return false
+        return ADULT_NEWS_SPORTS_KEYWORDS.any { hay.contains(it) }
+    }
+
+    fun evaluateAutoContextForCurrentPlayback(
+        packageName: String?,
+        np: NowPlayingInfo? = nowPlaying
+    ): AutoContextDecision {
+        val cfg = getAutoContextConfig()
+        val cal = Calendar.getInstance()
+        val nowMin = cal.get(Calendar.HOUR_OF_DAY) * 60 + cal.get(Calendar.MINUTE)
+        val activeSlot = cfg.slots.firstOrNull { it.enabled && it.contains(nowMin) }
+            ?: AutoContextConfig.defaultSlots().firstOrNull { it.contains(nowMin) }
+            ?: AutoContextConfig.defaultSlots().first()
+
+        if (!cfg.enabled) {
+            return AutoContextDecision(
+                exempt = false,
+                shouldWarn = true,
+                allowAutoLock = true,
+                periodLabel = activeSlot.label,
+                title = "",
+                message = "",
+                reason = "AI tự động đang tắt"
+            )
+        }
+
+        // 1. Learning apps are always exempt
+        if (!packageName.isNullOrBlank() && getPolicy(packageName).isLearningApp) {
+            return AutoContextDecision(
+                exempt = true,
+                shouldWarn = false,
+                allowAutoLock = false,
+                periodLabel = activeSlot.label,
+                title = "",
+                message = "",
+                reason = "Ứng dụng Học tập được miễn trừ"
+            )
+        }
+
+        // 2. TV / Sports / Live TV apps are ALWAYS exempt when exemptTvSports is enabled
+        if (isExemptTvOrSportsApp(packageName, cfg)) {
+            return AutoContextDecision(
+                exempt = true,
+                shouldWarn = false,
+                allowAutoLock = false,
+                periodLabel = activeSlot.label,
+                title = "",
+                message = "",
+                reason = "App Truyền hình / Thể thao — không tự tắt"
+            )
+        }
+
+        // 3. YouTube Adult News / Sports detection
+        if (cfg.exemptTvSports && np != null && np.packageName == packageName &&
+            packageName != "com.google.android.apps.youtube.kids" &&
+            classifyNowPlayingAsAdultTvOrSports(np)
+        ) {
+            return AutoContextDecision(
+                exempt = true,
+                shouldWarn = false,
+                allowAutoLock = false,
+                periodLabel = activeSlot.label,
+                title = "",
+                message = "",
+                reason = "Nội dung Thời sự / Thể thao trên YouTube — miễn trừ"
+            )
+        }
+
+        // 4. Kids-YouTube-Only Auto-Lock rule
+        val isKidsYt = isKidsYoutubePackage(packageName) ||
+            (!packageName.isNullOrBlank() && packageName in com.tvguard.parental.util.AppDiscovery.KNOWN_GAME_PACKAGES)
+        if (cfg.kidsYoutubeOnlyAutoLock && !isKidsYt) {
+            return AutoContextDecision(
+                exempt = true,
+                shouldWarn = false,
+                allowAutoLock = false,
+                periodLabel = activeSlot.label,
+                title = "",
+                message = "",
+                reason = "Chỉ tự tắt YouTube / giải trí trẻ em"
+            )
+        }
+
+        return AutoContextDecision(
+            exempt = false,
+            shouldWarn = true,
+            allowAutoLock = isKidsYt,
+            periodLabel = activeSlot.label,
+            title = activeSlot.title,
+            message = activeSlot.message,
+            reason = "${activeSlot.label} • Canh YouTube/giải trí trẻ em"
+        )
+    }
+
+    // ==================== v11.0: PER-APP SESSIONS TRACKING (LEVEL 3 DRILL-DOWN) ====================
+
+    fun recordAppSessionTick(packageName: String, nowMs: Long = System.currentTimeMillis()) {
+        if (packageName.isBlank()) return
+        val today = todayDate()
+        synchronized(appSessionsLock) {
+            if (appSessionsDate != today) {
+                appSessionsToday.clear()
+                appSessionsDate = today
+            }
+            val lastIdx = appSessionsToday.indexOfLast { it.packageName == packageName }
+            if (lastIdx >= 0) {
+                val prev = appSessionsToday[lastIdx]
+                if (nowMs - prev.endMs <= 120_000L) {
+                    val newEnd = maxOf(prev.endMs, nowMs)
+                    val newDur = ((newEnd - prev.startMs) / 1000L).coerceAtLeast(prev.durationSec + 1L)
+                    appSessionsToday[lastIdx] = prev.copy(endMs = newEnd, durationSec = newDur)
+                    return
+                }
+            }
+            appSessionsToday.add(AppSessionRecord(packageName = packageName, startMs = nowMs, endMs = nowMs + 1000L, durationSec = 1L))
+            if (appSessionsToday.size > 60) {
+                appSessionsToday.removeAt(0)
+            }
+        }
+    }
+
+    fun getRecentAppSessionsToday(maxPerApp: Int = 6): Map<String, List<Map<String, Any>>> {
+        val today = todayDate()
+        synchronized(appSessionsLock) {
+            if (appSessionsDate != today) return emptyMap()
+            return appSessionsToday
+                .filter { it.durationSec >= 10L }
+                .groupBy { it.packageName }
+                .mapValues { (_, list) ->
+                    list.sortedByDescending { it.startMs }
+                        .take(maxPerApp)
+                        .map { s ->
+                            mapOf(
+                                "startMs" to s.startMs,
+                                "endMs" to s.endMs,
+                                "durationSec" to s.durationSec
+                            )
+                        }
+                }
+        }
     }
 
     fun verifyMasterSecret(pinInput: String?, dpadInput: String?): Boolean {

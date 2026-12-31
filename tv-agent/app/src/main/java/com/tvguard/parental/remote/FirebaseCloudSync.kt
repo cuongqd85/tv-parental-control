@@ -385,6 +385,15 @@ class FirebaseCloudSync(private val context: Context) {
                         PolicyRepository.saveStudyBoardJson(studyObj.toString())
                     }
                 }
+
+                // Phase 11.0: Sync shared family Extra Study (Google Sheet per child / class)
+                val extraSnap = snapshot.child("extraStudy")
+                if (extraSnap.exists()) {
+                    val extraObj = dataSnapshotToJson(extraSnap)
+                    if (extraObj is JSONObject) {
+                        PolicyRepository.saveExtraStudyJson(extraObj.toString())
+                    }
+                }
             }
 
             override fun onCancelled(error: DatabaseError) {
@@ -617,6 +626,39 @@ class FirebaseCloudSync(private val context: Context) {
                 )
             }
 
+            val acSnap = snapshot.child("autoContext")
+            if (acSnap.exists()) {
+                val curAc = PolicyRepository.getAutoContextConfig()
+                val slotsList = ArrayList<com.tvguard.parental.data.AutoContextSlot>()
+                val sSnap = acSnap.child("slots")
+                if (sSnap.exists()) {
+                    for (c in sSnap.children) {
+                        val key = c.child("key").getValue(String::class.java) ?: continue
+                        slotsList.add(
+                            com.tvguard.parental.data.AutoContextSlot(
+                                key = key,
+                                label = c.child("label").getValue(String::class.java) ?: key,
+                                startMinutes = c.child("startMinutes").getValue(Int::class.java) ?: (17 * 60),
+                                endMinutes = c.child("endMinutes").getValue(Int::class.java) ?: (19 * 60),
+                                title = c.child("title").getValue(String::class.java) ?: "",
+                                message = c.child("message").getValue(String::class.java) ?: "",
+                                enabled = c.child("enabled").getValue(Boolean::class.java) ?: true
+                            )
+                        )
+                    }
+                }
+                PolicyRepository.saveAutoContextConfig(
+                    com.tvguard.parental.data.AutoContextConfig(
+                        enabled = acSnap.child("enabled").getValue(Boolean::class.java) ?: curAc.enabled,
+                        exemptTvSports = acSnap.child("exemptTvSports").getValue(Boolean::class.java) ?: curAc.exemptTvSports,
+                        kidsYoutubeOnlyAutoLock = acSnap.child("kidsYoutubeOnlyAutoLock").getValue(Boolean::class.java) ?: curAc.kidsYoutubeOnlyAutoLock,
+                        exemptPackages = readStringListSnapshot(acSnap.child("exemptPackages")),
+                        slots = if (slotsList.isNotEmpty()) slotsList else curAc.slots
+                    ),
+                    fromRemote = true
+                )
+            }
+
             val pSnap = snapshot.child("policies")
             if (pSnap.exists()) {
                 for (child in pSnap.children) {
@@ -657,7 +699,7 @@ class FirebaseCloudSync(private val context: Context) {
         val createdAt = snapshot.child("createdAt").getValue(Long::class.java) ?: 0L
 
         // Drop stale transient commands older than 10 minutes (e.g. sent while device was offline yesterday)
-        val transientCommands = setOf("LOCK_NOW", "TEST_VIDEO_WARNING", "SEND_PARENT_NOTICE", "DISMISS_VIDEO_WARNING", "SHOW_STUDY_BOARD", "DISMISS_STUDY_BOARD", "TEST_ALERT")
+        val transientCommands = setOf("LOCK_NOW", "CLEAN_UNLOCK", "CANCEL_CLEAN_UNLOCK", "OPEN_STUDY_MEDIA", "TEST_VIDEO_WARNING", "SEND_PARENT_NOTICE", "DISMISS_VIDEO_WARNING", "SHOW_STUDY_BOARD", "DISMISS_STUDY_BOARD", "TEST_ALERT")
         val cmdId = snapshot.key ?: ""
         if (type in transientCommands && createdAt > 0L && System.currentTimeMillis() - createdAt > 10 * 60_000L) {
             snapshot.ref.removeValue()
@@ -666,6 +708,7 @@ class FirebaseCloudSync(private val context: Context) {
 
         when (type) {
             "LOCK_NOW" -> {
+                PolicyRepository.cancelCleanUnlock()
                 mainHandler.post {
                     VideoWarningActivity.dismissAll(resumeMedia = false)
                     com.tvguard.parental.ui.StudyBoardOverlayManager.dismiss()
@@ -698,7 +741,10 @@ class FirebaseCloudSync(private val context: Context) {
                 }
             }
             "UNLOCK_NOW" -> {
-                mainHandler.post { VideoWarningActivity.dismissAll(resumeMedia = false) }
+                mainHandler.post {
+                    VideoWarningActivity.dismissAll(resumeMedia = false)
+                    com.tvguard.parental.ui.StudyBoardOverlayManager.dismiss()
+                }
                 AppMonitorAccessibilityService.instance?.cancelPendingAutoLock()
                 val target = pkg.ifBlank {
                     LockOverlayActivity.activeLockedPackage
@@ -710,6 +756,52 @@ class FirebaseCloudSync(private val context: Context) {
                     PolicyRepository.unlockRemotely(target, minutes)
                     PolicyRepository.grantTemporaryUnlock("__DEVICE_SCREEN__", minutes)
                     writeCommandAck(cmdId, type, true, "Đã mở khóa tạm +${minutes} phút!")
+                }
+            }
+            "CLEAN_UNLOCK" -> {
+                val durMin = snapshot.child("minutes").getValue(Int::class.java) ?: 0
+                PolicyRepository.grantCleanUnlock(durMin)
+                mainHandler.post {
+                    VideoWarningActivity.dismissAll(resumeMedia = true)
+                    com.tvguard.parental.ui.StudyBoardOverlayManager.dismiss()
+                }
+                AppMonitorAccessibilityService.instance?.cancelPendingAutoLock()
+                val lockedTarget = LockOverlayActivity.activeLockedPackage ?: PolicyRepository.lastLockRequestPackage
+                if (!lockedTarget.isNullOrBlank()) {
+                    PolicyRepository.unlockRemotely(lockedTarget, if (durMin > 0) durMin else 1440)
+                }
+                val durText = if (durMin <= 0) "tự do (tắt hết cảnh báo & nhắc học)" else "+${durMin} phút (tắt cảnh báo & nhắc học)"
+                writeCommandAck(cmdId, type, true, "🔓 Đã mở khóa sạch $durText!")
+            }
+            "CANCEL_CLEAN_UNLOCK" -> {
+                PolicyRepository.cancelCleanUnlock()
+                writeCommandAck(cmdId, type, true, "🛡️ Đã bật lại chế độ giám sát & nhắc nhở bình thường!")
+            }
+            "OPEN_STUDY_MEDIA" -> {
+                val url = snapshot.child("url").getValue(String::class.java)?.trim() ?: ""
+                val title = snapshot.child("title").getValue(String::class.java)?.trim() ?: "Bài học thêm"
+                if (url.startsWith("http://") || url.startsWith("https://")) {
+                    PolicyRepository.grantTemporaryUnlock("__DEVICE_SCREEN__", 30)
+                    PolicyRepository.grantTemporaryUnlock("com.google.android.youtube.tv", 30)
+                    PolicyRepository.grantTemporaryUnlock("com.google.android.youtube", 30)
+                    PolicyRepository.grantTemporaryUnlock("com.android.chrome", 30)
+                    PolicyRepository.grantTemporaryUnlock("com.tcl.browser", 30)
+                    mainHandler.post {
+                        VideoWarningActivity.dismissAll(resumeMedia = false)
+                        com.tvguard.parental.ui.StudyBoardOverlayManager.dismiss()
+                        val viewIntent = android.content.Intent(android.content.Intent.ACTION_VIEW, android.net.Uri.parse(url)).apply {
+                            addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)
+                        }
+                        val ok = runCatching { appCtx.startActivity(viewIntent); true }.getOrDefault(false)
+                        writeCommandAck(
+                            cmdId,
+                            type,
+                            ok,
+                            if (ok) "📺 Đã mở \"$title\" trên màn hình (miễn cảnh báo 30p)!" else "Không tìm thấy trình duyệt/YouTube để mở link trên thiết bị."
+                        )
+                    }
+                } else {
+                    writeCommandAck(cmdId, type, false, "Link tài liệu không hợp lệ.")
                 }
             }
             "DEVICE_BONUS" -> {
@@ -987,6 +1079,35 @@ class FirebaseCloudSync(private val context: Context) {
             put("activeProfileName", cfg.activeProfileName)
             put("overlayDismissMode", cfg.overlayDismissMode)
             put("language", cfg.language)
+            put("cleanUnlockActive", PolicyRepository.isCleanUnlockActive())
+            put("cleanUnlockUntilMs", PolicyRepository.getCleanUnlockUntilMs().let { if (it == Long.MAX_VALUE) -1L else it })
+            put(
+                "autoContext",
+                PolicyRepository.getAutoContextConfig().let { ac ->
+                    val live = PolicyRepository.evaluateAutoContextForCurrentPlayback(fgPkg, PolicyRepository.nowPlaying)
+                    mapOf(
+                        "enabled" to ac.enabled,
+                        "exemptTvSports" to ac.exemptTvSports,
+                        "kidsYoutubeOnlyAutoLock" to ac.kidsYoutubeOnlyAutoLock,
+                        "exemptPackages" to ac.exemptPackages,
+                        "slots" to ac.slots.map { s ->
+                            mapOf(
+                                "key" to s.key,
+                                "label" to s.label,
+                                "startMinutes" to s.startMinutes,
+                                "endMinutes" to s.endMinutes,
+                                "title" to s.title,
+                                "message" to s.message,
+                                "enabled" to s.enabled
+                            )
+                        },
+                        "livePeriod" to live.periodLabel,
+                        "liveExempt" to live.exempt,
+                        "liveReason" to live.reason
+                    )
+                }
+            )
+            put("appSessions", PolicyRepository.getRecentAppSessionsToday())
             put("masterAuthMode", cfg.masterAuth.mode.name)
             put("countedUsedSecondsToday", PolicyRepository.getCountedUsedSecondsToday())
             put("totalFamilyUsedSecondsToday", PolicyRepository.getTotalFamilyUsedSecondsToday())

@@ -873,6 +873,7 @@ export function createDefaultStudyBoard() {
     tvDisplay: {
       enabled: true,
       layoutMode: 'all_grid',
+      contentScope: 'school_only', // 'school_only' | 'school_and_extra'
       singleChildId: '',
       intervalMinutes: 30,
       rotateSeconds: 15,
@@ -899,6 +900,7 @@ export function normalizeStudyBoard(raw) {
 
   const tv = { ...def.tvDisplay, ...(raw.tvDisplay || {}) };
   if (!['all_grid', 'spotlight', 'single'].includes(tv.layoutMode)) tv.layoutMode = 'all_grid';
+  if (!['school_only', 'school_and_extra'].includes(tv.contentScope)) tv.contentScope = 'school_only';
 
   const rulesRaw = toArray(raw.subjectPackRules);
   const subjectPackRules =

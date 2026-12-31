@@ -307,3 +307,91 @@ data class WatchHistoryEntry(
     val blockReason: String = "",
     val watchedAt: Long = System.currentTimeMillis()
 )
+
+data class AutoContextSlot(
+    val key: String, // morning | noon | afternoon | evening | late_night
+    val label: String,
+    val startMinutes: Int,
+    val endMinutes: Int,
+    val title: String,
+    val message: String,
+    val enabled: Boolean = true
+) {
+    fun contains(nowMin: Int): Boolean {
+        return if (startMinutes <= endMinutes) {
+            nowMin in startMinutes until endMinutes
+        } else {
+            nowMin >= startMinutes || nowMin < endMinutes
+        }
+    }
+}
+
+data class AutoContextConfig(
+    val enabled: Boolean = true,
+    val exemptTvSports: Boolean = true,
+    val kidsYoutubeOnlyAutoLock: Boolean = true,
+    val exemptPackages: List<String> = emptyList(),
+    val slots: List<AutoContextSlot> = defaultSlots()
+) {
+    companion object {
+        fun defaultSlots(): List<AutoContextSlot> = listOf(
+            AutoContextSlot(
+                key = "morning",
+                label = "🌅 Buổi sáng",
+                startMinutes = 6 * 60,
+                endMinutes = 7 * 60 + 30,
+                title = "Sáng rồi con ơi, chuẩn bị đi học nhé!",
+                message = "Tắt máy đi đánh răng, rửa mặt, thay quần áo và ăn sáng chuẩn bị đi học đúng giờ con nhé!"
+            ),
+            AutoContextSlot(
+                key = "noon",
+                label = "☀️ Buổi trưa",
+                startMinutes = 11 * 60 + 30,
+                endMinutes = 13 * 60 + 30,
+                title = "Nghỉ mắt ăn cơm trưa nào con!",
+                message = "Đến giờ ăn trưa và nghỉ mắt rồi — con tắt máy nghỉ ngơi một lát cho khỏe nhé!"
+            ),
+            AutoContextSlot(
+                key = "afternoon",
+                label = "🌇 Buổi chiều",
+                startMinutes = 17 * 60,
+                endMinutes = 19 * 60,
+                title = "Chiều rồi, đi tắm rửa & chuẩn bị cơm tối!",
+                message = "Con dừng xem đi tắm rửa sạch sẽ, phụ bố mẹ nấu cơm chuẩn bị bữa tối cùng cả nhà nhé!"
+            ),
+            AutoContextSlot(
+                key = "evening",
+                label = "🌙 Buổi tối",
+                startMinutes = 19 * 60 + 30,
+                endMinutes = 21 * 60 + 30,
+                title = "Buổi tối rồi, học bài & đi ngủ sớm nhé!",
+                message = "Con tắt máy vào bàn hoàn thành bài tập cô giao, soạn cặp ngày mai rồi đi ngủ sớm nhé!"
+            ),
+            AutoContextSlot(
+                key = "late_night",
+                label = "🌃 Đêm khuya",
+                startMinutes = 21 * 60 + 30,
+                endMinutes = 6 * 60,
+                title = "Khuya rồi, tắt máy đi ngủ ngay con nhé!",
+                message = "Đã quá giờ đi ngủ — con tắt máy ngay để giữ sức khỏe và mai dậy sớm đi học nhé!"
+            )
+        )
+    }
+}
+
+data class AutoContextDecision(
+    val exempt: Boolean,
+    val shouldWarn: Boolean,
+    val allowAutoLock: Boolean,
+    val periodLabel: String,
+    val title: String,
+    val message: String,
+    val reason: String
+)
+
+data class AppSessionRecord(
+    val packageName: String,
+    val startMs: Long,
+    val endMs: Long,
+    val durationSec: Long
+)

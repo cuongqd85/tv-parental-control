@@ -121,6 +121,7 @@ class AppMonitorAccessibilityService : AccessibilityService() {
                 val shouldPersist = ticksSincePersist >= 5
                 if (shouldPersist) ticksSincePersist = 0
                 PolicyRepository.addUsageSeconds(pkg, deltaSec, persist = shouldPersist)
+                PolicyRepository.recordAppSessionTick(pkg)
             }
 
             checkWarningsAndEnforce(pkg)
@@ -772,11 +773,18 @@ class AppMonitorAccessibilityService : AccessibilityService() {
     }
 
     private fun trackPeriodicVideoWarning(pkg: String?, deltaSec: Long) {
+        if (PolicyRepository.isCleanUnlockActive()) return
         val cfg = PolicyRepository.getVideoWarningConfig()
-        if (!cfg.enabled) return
+        val autoCtx = PolicyRepository.getAutoContextConfig()
+        if (!cfg.enabled && !autoCtx.enabled) return
         if (isVoiceOrVideoCallActive()) return
         if (VideoWarningActivity.isAnyWarningVisible() || LockOverlayActivity.activeLockedPackage != null) return
-        if (!shouldCountForWarning(pkg, cfg)) return
+
+        val ctxDecision = if (autoCtx.enabled) {
+            PolicyRepository.evaluateAutoContextForCurrentPlayback(pkg, PolicyRepository.nowPlaying)
+        } else null
+        if (ctxDecision != null && ctxDecision.exempt) return
+        if (ctxDecision == null && !shouldCountForWarning(pkg, cfg)) return
 
         val today = PolicyRepository.todayDate()
         val nowElapsed = SystemClock.elapsedRealtime()
@@ -820,7 +828,9 @@ class AppMonitorAccessibilityService : AccessibilityService() {
                 appName = displayAppName,
                 watchedMinutes = watchedMin,
                 isTestPreview = false,
-                warningNumber = videoWarningCountToday
+                warningNumber = videoWarningCountToday,
+                customTitle = ctxDecision?.title?.takeIf { it.isNotBlank() },
+                customMessage = ctxDecision?.message?.takeIf { it.isNotBlank() }
             )
         }
     }

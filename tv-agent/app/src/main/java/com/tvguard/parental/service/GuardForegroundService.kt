@@ -85,7 +85,8 @@ class GuardForegroundService : Service() {
     }
 
     private fun checkScheduledStudyBoardReminder() {
-        if (LockOverlayActivity.activeLockedPackage != null ||
+        if (PolicyRepository.isCleanUnlockActive() ||
+            LockOverlayActivity.activeLockedPackage != null ||
             VideoWarningActivity.isAnyWarningVisible() ||
             StudyBoardOverlayManager.isShowing
         ) {
