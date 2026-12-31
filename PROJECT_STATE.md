@@ -8,8 +8,8 @@
 - **GitHub:** https://github.com/cuongqd85/tv-parental-control (nhánh `main`)
 - **Đường dẫn làm việc chính:** `F:\Projects\tv-parental-control`
 - **Thư mục Google Drive:** `G:\My Drive\Ca nhan\Antigravaty\tv-parental-control`
-- **Cập nhật lần cuối:** `2026-12-29 12:50:00 +07:00` bởi máy `DESKTOP-8KDA9M5`
-- **Ngữ cảnh chat gần nhất:** Khôi phục và thống nhất nhập mã PIN kín dạng vòng tròn phím trên TV (`← 1 | ● 2 | 3 →`) cho cả màn hình khóa và overlay tắt thông báo; loại bỏ các chế độ đặt mật khẩu rườm rà (chỉ còn 1 mã PIN 4–6 số duy nhất); đơn giản hóa tối đa tab Cài đặt Web 4G & TV.
+- **Cập nhật lần cuối:** `2026-12-31 15:10:00 +07:00` bởi máy `DESKTOP-8KDA9M5`
+- **Ngữ cảnh chat gần nhất:** Đã rà soát toàn diện kiến trúc v10.1.0, chạy thử bản mẫu tương tác `v11.0` và **chốt đặc tả triển khai `TV Guard v11.0`** (5 Tab gọn, Màn hình Chính tối giản 4 khối, AI Ngữ cảnh Sáng/Chiều/Tối + Miễn trừ TV/Thể thao, Mở khóa sạch không cảnh báo, Drill-down Tổng thời gian 3 tầng, Dặn dò Học thêm theo từng cháu dùng Google Apps Script đẩy vào Firebase, Bảng TV Fit tĩnh không chạy chữ kèm chọn chế độ hiện trên TV).
 
 ---
 
@@ -41,12 +41,32 @@ _(Chưa có chỉ đạo mới từ Web Command Center — có thể thêm 24/7 
 ---
 
 ## 🚧 Đang làm dở (In Progress)
-- Sạch hoàn toàn tại mốc phát hành chính thức **TV Guard `v10.1.0`** (Web 4G + GitHub Release + Auto-OTA Firebase + GitHub `main` + Google Drive Mirror).
+- **Đã chốt thiết kế & đặc tả `TV Guard v11.0` (31/12/2026 — máy `DESKTOP-8KDA9M5`):**
+  - Chốt **bố cục 5 Tab đáy gọn:** `🏠 Chính` · `📚 Học tập` *(mục 1: Dặn dò Học thêm, mục 2: TKB & Bảng TV)* · `📱 Ứng dụng` · `🤖 AI & Lọc` · `⚙️ Cài đặt`.
+  - **Trang Chính tối giản 4 khối cốt lõi + dải phụ:**
+    1. `🤖 AI Tự động theo hoàn cảnh`: Sáng (đánh răng/quần áo), Chiều (tắm rửa/nấu cơm), Tối (học bài/đi ngủ sớm); **miễn trừ hoàn toàn app TV/Thể thao/Người lớn** (`Live TV`, `VTV Go`, `FPT Play`, `VieON`, `TV360`, `MyTV`, `SportzX`...) & video Thời sự/Thể thao trên YouTube; **chỉ tự tắt khi đang xem YouTube/nội dung trẻ em**.
+    2. `⛔ Khóa thiết bị`: Khóa toàn bộ tất cả máy hoặc chọn khóa từng máy.
+    3. `🔓 Mở khóa sạch`: Khi mở khóa (`30p`/`1g`/`2g`/`Tự do`, cả nhà hoặc từng máy) **không hiện cảnh báo Bố/Mẹ, không hiện bảng nhắc học, không lọc chặn** (bổ sung `silentUnlockUntilMs` trong `PolicyRepository.kt`, `AppMonitorAccessibilityService.kt`, `GuardForegroundService.kt`).
+    4. `⏱️ Tổng thời gian sử dụng (Drill-down 3 tầng)`: Tổng cả nhà hôm nay → Ấn vào từng máy hiện thời gian từng ứng dụng → Ấn vào từng ứng dụng hiện nội dung cụ thể (video + kênh + giờ xem + nút Chặn kênh cho YouTube/TikTok; các phiên mở app trong ngày cho Game/app khác).
+  - **Tab `📚 Học tập` → Mục 1 `📝 Dặn dò Học thêm` (Hướng cá nhân 0 VNĐ: Google Apps Script đẩy thẳng vào Firebase gia đình):**
+    - Quản lý riêng cho **từng cháu**; **cho phép dán link Google Sheet / Google Doc riêng của từng cháu theo từng lớp (đúng `sheet`/`gid`)** + từ khóa tên con (VD: `Coral 2-6.XLSX` của `Thái Hà`, `Khôi`).
+    - Tự động đọc dòng mới nhất lên đầu, giữ nguyên toàn bộ hyperlink ảnh/video/PDF trong cột `Extra Materials`, highlight câu nhận xét có tên con, gom **Kho Video & Tài liệu theo cây `Unit → Week → Lesson`**, xem trực tiếp trong Lightbox (đóng lại không mất vị trí) + nút `📺 Phát lên TV`, và báo sớm về điện thoại khi cô đăng bài mới.
+  - **Hiển thị lời dặn trên TV (`StudyBoardOverlayManager.kt`):**
+    - **Fit tĩnh 100%, bỏ hoàn toàn cơ chế tự cuộn chạy chữ (`autoScrollRunnable`)**, tự co giãn cỡ chữ & phân trang tĩnh `Trang 1/2` bằng phím `←/→`.
+    - **Cho phép chọn nội dung hiển thị trên TV:** (a) *Chỉ hiện lời nhắc của cô trên trường & Thời khóa biểu*, hoặc (b) *Hiện cả lời nhắc trên trường + Thời khóa biểu + Dặn dò Học thêm*.
+  - **Sửa lỗi kỹ thuật cần làm kèm:** Sửa bug ghi đè `Bedtime` giữa `ControlTab` & `AppsScheduleTab` (gộp về 1 chỗ duy nhất), gộp tùy chọn Remote Dismiss về duy nhất `Cài đặt`, xóa `DpadBuilder.jsx` dư, và **xóa/che 3 API key cũ bị lộ trong `.antigravity/LAST_CHAT_HANDOFF.md`**.
 
 ---
 
 ## 🎯 Bước tiếp theo (Next Actions)
-- [ ] Cập nhật 1 chạm `v10.1.0` trên TV & Tablet qua Auto-OTA (hoặc nút `⬆️ Cập nhật` trên Web 4G `https://tv-control-e1d8e.web.app`).
+- [ ] **Đợt 1 (`TV Guard v11.0` cốt lõi — làm tại `F:\Projects\tv-parental-control`):**
+  - Thiết kế lại `ControlTab.jsx` & `App.jsx` (5 Tab đáy gọn, đồng bộ trạng thái tất cả thiết bị cho Drill-down 3 tầng, Khóa toàn bộ/từng máy, Mở khóa sạch, AI Tự động theo hoàn cảnh).
+  - Nâng cấp `tv-agent`: `silentUnlockUntilMs` (Mở khóa sạch), bộ máy AI Ngữ cảnh Sáng/Chiều/Tối + Miễn trừ TV/Thể thao + Nhận diện YouTube trẻ em, và viết lại `StudyBoardOverlayManager.kt` dạng **Fit tĩnh 100% không chạy chữ** có tùy chọn *Chỉ trường + TKB* hoặc *Kèm Học thêm*.
+  - Sửa bug ghi đè `Bedtime`, dọn mã thừa & che 3 key cũ trong `.antigravity/LAST_CHAT_HANDOFF.md`.
+- [ ] **Đợt 2 (`Dặn dò Học thêm` tự động từ Google Sheet/Doc theo từng cháu):**
+  - Viết script **Google Apps Script** (0 VNĐ, đọc được cả file `.XLSX`/Sheet/Doc chia sẻ riêng qua email + giữ nguyên hyperlink `Extra Materials`) tự quét 15–30 phút/lần đẩy vào Firebase `family_quotas/{uid}/extraStudy` và gửi cảnh báo khi có bài mới.
+  - Xây dựng giao diện **Dặn dò Học thêm** trong `StudyTab.jsx` (quản lý từng cháu + dán link Sheet/lớp riêng, mới nhất lên đầu, highlight tên con, Kho Video theo Unit + Lightbox xem tại chỗ + Phát lên TV).
+- [ ] Build, kiểm thử, deploy Web 4G Firebase + APK Release `v11.0.0` + Auto-OTA + chạy `scripts\sync-workspace.ps1 -Mode push` mirror sang Drive.
 
 ---
 
