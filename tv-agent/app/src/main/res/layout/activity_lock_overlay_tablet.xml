@@ -208,6 +208,20 @@
             android:orientation="horizontal">
 
             <Button
+                android:id="@+id/btnOpenKidStudy"
+                android:layout_width="wrap_content"
+                android:layout_height="46dp"
+                android:layout_marginEnd="10dp"
+                android:background="@drawable/bg_button_selector"
+                android:paddingStart="16dp"
+                android:paddingEnd="16dp"
+                android:text="🎓 Góc Học Tập"
+                android:textAllCaps="false"
+                android:textColor="@color/accent_cyan"
+                android:textSize="14sp"
+                android:visibility="gone" />
+
+            <Button
                 android:id="@+id/btnRequestTime"
                 android:layout_width="wrap_content"
                 android:layout_height="46dp"

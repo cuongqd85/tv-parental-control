@@ -504,7 +504,7 @@ export default function ExtraStudyPanel({
   const handleAddClassForChild = async () => {
     const name = newClassName.trim();
     const url = newClassUrl.trim();
-    if (!name) return notify('Nhập tên lớp học thêm (vd: Tiếng Anh Coral 2-6)');
+    if (!name) return notify('Nhập tên lớp học thêm (vd: Tiếng Anh Lớp 2A)');
     const parsed = parseGoogleSheetUrl(url);
     const id = `cls_${Date.now()}`;
     await commit((st) => {
@@ -1229,7 +1229,7 @@ export default function ExtraStudyPanel({
           <div className="schedule-box" style={{ marginTop: 8, marginBottom: 10 }}>
             <b style={{ fontSize: 12.5, display: 'block', marginBottom: 6 }}>➕ Gắn thêm lớp học thêm &amp; link Google Sheet / Doc</b>
             <input
-              placeholder="Tên lớp (vd: Tiếng Anh Coral 2-6)"
+              placeholder="Tên lớp (vd: Tiếng Anh Lớp 2A)"
               value={newClassName}
               onChange={(e) => setNewClassName(e.target.value)}
               style={{ width: '100%', marginBottom: 6, fontSize: 12.5 }}

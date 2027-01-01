@@ -788,23 +788,18 @@ class FirebaseCloudSync(private val context: Context) {
                 val url = snapshot.child("url").getValue(String::class.java)?.trim() ?: ""
                 val title = snapshot.child("title").getValue(String::class.java)?.trim() ?: "Bài học thêm"
                 if (url.startsWith("http://") || url.startsWith("https://")) {
-                    PolicyRepository.grantTemporaryUnlock("__DEVICE_SCREEN__", 30)
-                    PolicyRepository.grantTemporaryUnlock("com.google.android.youtube.tv", 30)
-                    PolicyRepository.grantTemporaryUnlock("com.google.android.youtube", 30)
-                    PolicyRepository.grantTemporaryUnlock("com.android.chrome", 30)
-                    PolicyRepository.grantTemporaryUnlock("com.tcl.browser", 30)
                     mainHandler.post {
                         VideoWarningActivity.dismissAll(resumeMedia = false)
                         com.tvguard.parental.ui.StudyBoardOverlayManager.dismiss()
-                        val viewIntent = android.content.Intent(android.content.Intent.ACTION_VIEW, android.net.Uri.parse(url)).apply {
-                            addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)
-                        }
-                        val ok = runCatching { appCtx.startActivity(viewIntent); true }.getOrDefault(false)
+                        val ok = runCatching {
+                            com.tvguard.parental.ui.StudyMediaPlayerActivity.launchMedia(appCtx, url, title)
+                            true
+                        }.getOrDefault(false)
                         writeCommandAck(
                             cmdId,
                             type,
                             ok,
-                            if (ok) "📺 Đã mở \"$title\" trên màn hình (miễn cảnh báo 30p)!" else "Không tìm thấy trình duyệt/YouTube để mở link trên thiết bị."
+                            if (ok) "🎓 Đã mở \"$title\" trong Trình phát Học tập an toàn (YouTube & giải trí vẫn khóa)!" else "Không thể mở trình phát học tập trên thiết bị."
                         )
                     }
                 } else {

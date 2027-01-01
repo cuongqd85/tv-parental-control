@@ -74,6 +74,15 @@
             android:taskAffinity=""
             android:theme="@style/Theme.TVGuard.WarningOverlay" />
 
+        <activity
+            android:name=".ui.StudyMediaPlayerActivity"
+            android:configChanges="orientation|screenSize|keyboardHidden"
+            android:excludeFromRecents="true"
+            android:exported="false"
+            android:hardwareAccelerated="true"
+            android:launchMode="singleTop"
+            android:theme="@style/Theme.TVGuard.Lock" />
+
         <service
             android:name=".service.AppMonitorAccessibilityService"
             android:exported="false"

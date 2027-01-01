@@ -16,7 +16,9 @@ export const LEARNING_PKGS = new Set([
   'com.google.android.apps.books',
   'com.google.android.apps.docs',
   'vn.azota.app',
-  'vn.olm.app'
+  'vn.olm.app',
+  'com.edupia.babilala',
+  'com.edupia.student'
 ]);
 
 export const MEDIA_PKGS = new Set([

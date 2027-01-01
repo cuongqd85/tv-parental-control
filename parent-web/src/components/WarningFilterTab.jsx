@@ -15,6 +15,7 @@ export default function WarningFilterTab({
   subTab,
   setSubTab,
   tvState,
+  allDeviceStates = {},
   deviceCount,
   selectedDeviceType,
   selectedIcon,
@@ -73,6 +74,35 @@ export default function WarningFilterTab({
   const [newKeywordInput, setNewKeywordInput] = useState('');
   const [whSearch, setWhSearch] = useState('');
   const [whFilter, setWhFilter] = useState('all');
+  const [showExemptPicker, setShowExemptPicker] = useState(false);
+  const [exemptSearch, setExemptSearch] = useState('');
+  const [manualExemptPkg, setManualExemptPkg] = useState('');
+  const [showAiSlots, setShowAiSlots] = useState(false);
+
+  const availableApps = useMemo(() => {
+    const map = new Map();
+    const pushApp = (a) => {
+      if (!a?.packageName || a.packageName === 'com.tvguard.parental') return;
+      if (!map.has(a.packageName)) {
+        map.set(a.packageName, {
+          packageName: a.packageName,
+          appName: a.appName || a.packageName
+        });
+      }
+    };
+    Object.values(tvState?.apps || {}).forEach(pushApp);
+    Object.values(allDeviceStates || {}).forEach((st) => {
+      Object.values(st?.apps || {}).forEach(pushApp);
+    });
+    return Array.from(map.values()).sort((a, b) => a.appName.localeCompare(b.appName, 'vi'));
+  }, [tvState?.apps, allDeviceStates]);
+
+  const toggleExemptPackage = (pkg) => {
+    if (!setAutoContext || !autoContext || !pkg) return;
+    const cur = Array.isArray(autoContext.exemptPackages) ? autoContext.exemptPackages : [];
+    const next = cur.includes(pkg) ? cur.filter((p) => p !== pkg) : [...cur, pkg];
+    setAutoContext({ ...autoContext, exemptPackages: next });
+  };
 
   const topWatchedChannels = useMemo(() => {
     const counts = new Map();
@@ -223,9 +253,117 @@ export default function WarningFilterTab({
                 <span className="slider" />
               </label>
             </div>
+
+            <div style={{ paddingTop: 8, borderTop: '1px solid var(--border)' }}>
+              <div className="row" style={{ justifyContent: 'space-between', alignItems: 'center', marginBottom: 6 }}>
+                <b style={{ fontSize: 13, color: '#fde68a' }}>
+                  ✅ Ứng dụng miễn trừ thủ công ({(autoContext.exemptPackages || []).length})
+                </b>
+                <button
+                  type="button"
+                  className="sm ghost"
+                  style={{ fontSize: 11.5, padding: '4px 8px' }}
+                  onClick={() => setShowExemptPicker((v) => !v)}
+                >
+                  {showExemptPicker ? 'Thu gọn ▴' : '＋ Chọn app TV / Tablet ▾'}
+                </button>
+              </div>
+              <div style={{ fontSize: 11.5, color: 'var(--muted)', marginBottom: (autoContext.exemptPackages || []).length > 0 ? 6 : 0 }}>
+                App trong danh sách này sẽ KHÔNG bị AI nhắc hay tự tắt.
+              </div>
+              {(autoContext.exemptPackages || []).length > 0 && (
+                <div className="chips" style={{ gap: 5, marginBottom: showExemptPicker ? 8 : 0 }}>
+                  {(autoContext.exemptPackages || []).map((pkg) => {
+                    const hit = availableApps.find((a) => a.packageName === pkg);
+                    return (
+                      <span
+                        key={pkg}
+                        className="chip active"
+                        style={{ fontSize: 11.5, padding: '3px 8px' }}
+                        title={pkg}
+                        onClick={() => toggleExemptPackage(pkg)}
+                      >
+                        {hit ? hit.appName : pkg} ✕
+                      </span>
+                    );
+                  })}
+                </div>
+              )}
+              {showExemptPicker && (
+                <div style={{ padding: 8, borderRadius: 10, background: 'var(--card)', border: '1px solid var(--border)', marginTop: 6 }}>
+                  <input
+                    placeholder="Tìm app (vd: Babilala, Duolingo, Zalo, FPT)..."
+                    value={exemptSearch}
+                    onChange={(e) => setExemptSearch(e.target.value)}
+                    style={{ width: '100%', fontSize: 12, marginBottom: 6 }}
+                  />
+                  <div style={{ maxHeight: 200, overflowY: 'auto', display: 'flex', flexDirection: 'column', gap: 4, marginBottom: 8 }}>
+                    {availableApps
+                      .filter((a) => {
+                        const q = exemptSearch.trim().toLowerCase();
+                        if (!q) return true;
+                        return a.appName.toLowerCase().includes(q) || a.packageName.toLowerCase().includes(q);
+                      })
+                      .slice(0, 40)
+                      .map((a) => {
+                        const isExempt = (autoContext.exemptPackages || []).includes(a.packageName);
+                        return (
+                          <div key={a.packageName} className="row" style={{ justifyContent: 'space-between', padding: '5px 7px', borderRadius: 8, background: isExempt ? 'rgba(34,197,94,.12)' : 'transparent' }}>
+                            <div style={{ minWidth: 0, flex: 1 }}>
+                              <div style={{ fontSize: 12.5, fontWeight: 600 }}>{a.appName}</div>
+                              <div style={{ fontSize: 10.5, color: 'var(--muted)', wordBreak: 'break-all' }}>{a.packageName}</div>
+                            </div>
+                            <button
+                              type="button"
+                              className={`sm ${isExempt ? 'ok' : 'ghost'}`}
+                              style={{ fontSize: 11, padding: '3px 8px', flexShrink: 0 }}
+                              onClick={() => toggleExemptPackage(a.packageName)}
+                            >
+                              {isExempt ? '✓ Đã miễn' : '+ Miễn trừ'}
+                            </button>
+                          </div>
+                        );
+                      })}
+                  </div>
+                  <div className="row" style={{ gap: 5 }}>
+                    <input
+                      placeholder="Hoặc nhập tên gói (vd: com.example.app)"
+                      value={manualExemptPkg}
+                      onChange={(e) => setManualExemptPkg(e.target.value)}
+                      style={{ flex: 1, fontSize: 11.5, fontFamily: 'monospace' }}
+                    />
+                    <button
+                      type="button"
+                      className="sm cyan"
+                      onClick={() => {
+                        const pkg = manualExemptPkg.trim();
+                        if (!pkg) return;
+                        if (!(autoContext.exemptPackages || []).includes(pkg)) toggleExemptPackage(pkg);
+                        setManualExemptPkg('');
+                      }}
+                    >
+                      + Thêm gói
+                    </button>
+                  </div>
+                </div>
+              )}
+            </div>
           </div>
 
-          <b style={{ fontSize: 13, display: 'block', marginBottom: 8 }}>🕒 Lời nhắc tự động theo từng thời điểm trong ngày:</b>
+          <div className="row" style={{ justifyContent: 'space-between', alignItems: 'center', marginBottom: showAiSlots ? 8 : 12 }}>
+            <b style={{ fontSize: 13 }}>
+              🕒 {(autoContext.slots || []).length} khung giờ tự động — Đang bật {(autoContext.slots || []).filter((s) => s.enabled !== false).length}/{(autoContext.slots || []).length}
+            </b>
+            <button
+              type="button"
+              className="sm ghost"
+              style={{ fontSize: 11.5, padding: '4px 9px' }}
+              onClick={() => setShowAiSlots((v) => !v)}
+            >
+              {showAiSlots ? 'Thu gọn ▴' : 'Chỉnh sửa ▾'}
+            </button>
+          </div>
+          {showAiSlots && (
           <div style={{ display: 'flex', flexDirection: 'column', gap: 8, marginBottom: 12 }}>
             {(autoContext.slots || []).map((slot, idx) => (
               <div key={slot.key || idx} style={{ padding: '8px 10px', borderRadius: 10, background: 'var(--card)', border: '1px solid var(--border)', opacity: slot.enabled ? 1 : 0.6 }}>
@@ -293,6 +431,7 @@ export default function WarningFilterTab({
               </div>
             ))}
           </div>
+          )}
 
           <button
             className="primary"

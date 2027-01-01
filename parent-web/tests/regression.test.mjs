@@ -265,31 +265,30 @@ test('generatePersonalAppsScript includes Doc/Sheet/Live sync, doGet, and pre-fi
 });
 
 test('extractChildComment supports multi-alias Vietnamese names and rejects false compound names', () => {
-  // Minh Nhật / Nhật must match standalone Nhật & Minh Nhật, reject Nhật An / Nhật Minh / Chủ nhật
-  const sampleCoral = 'Nhật An viết bài rất ẩu. Chủ nhật lớp nghỉ. Minh Nhật phát âm tốt. Hôm nay Nhật cần luyện nói thêm.';
-  const hitNhat = extractChildComment(sampleCoral, 'Minh Nhật, Nhật');
-  assert.match(hitNhat, /Minh Nhật phát âm tốt/);
-  assert.match(hitNhat, /Nhật cần luyện nói thêm/);
-  assert.doesNotMatch(hitNhat, /Nhật An/);
-  assert.doesNotMatch(hitNhat, /Chủ nhật/);
+  // Multi-word + short alias must match standalone & full name, reject compound names & "Chủ nhật"
+  const sampleA = 'Nam Anh viết bài rất ẩu. Chủ nhật lớp nghỉ. Trần Nam phát âm tốt. Hôm nay Nam cần luyện nói thêm.';
+  const hitNam = extractChildComment(sampleA, 'Trần Nam, Nam');
+  assert.match(hitNam, /Trần Nam phát âm tốt/);
+  assert.match(hitNam, /Nam cần luyện nói thêm/);
+  assert.doesNotMatch(hitNam, /Nam Anh/);
+  assert.doesNotMatch(hitNam, /Chủ nhật/);
 
-  const rejectOnlyOther = extractChildComment('Linh Hà, Gia Hưng, Nhật Minh chưa làm bài.', 'Minh Nhật, Nhật');
+  const rejectOnlyOther = extractChildComment('Linh Hà, Gia Hưng, Nam Phong chưa làm bài.', 'Trần Nam, Nam');
   assert.equal(rejectOnlyOther, '');
 
-  // Minh Châu / Châu must match standalone Châu & Minh Châu, reject Châu Anh
-  const sampleBruce = 'Cô khen Châu Anh ôn bài kĩ. Anh Thư và Châu cần luyện tập đọc to hơn. Minh Châu làm tốt.';
-  const hitChau = extractChildComment(sampleBruce, 'Minh Châu, Châu');
-  assert.match(hitChau, /Anh Thư và Châu/);
-  assert.match(hitChau, /Minh Châu làm tốt/);
-  assert.doesNotMatch(hitChau, /Châu Anh/);
+  const sampleB = 'Cô khen Lan Anh ôn bài kĩ. Minh Tú và Lan cần luyện tập đọc to hơn. Bảo Lan làm tốt.';
+  const hitLan = extractChildComment(sampleB, 'Bảo Lan, Lan');
+  assert.match(hitLan, /Minh Tú và Lan/);
+  assert.match(hitLan, /Bảo Lan làm tốt/);
+  assert.doesNotMatch(hitLan, /Lan Anh/);
 });
 
-test('Bruce 5 multi-column header mapping preserves Vietnamese BTVN and skips Videos column as homework', () => {
+test('multi-column header mapping preserves Vietnamese BTVN and skips Videos column as homework', () => {
   const gviz = {
     table: {
       cols: [{ label: '' }, { label: '' }, { label: '' }, { label: '' }, { label: '' }, { label: '' }, { label: '' }, { label: '' }],
       rows: [
-        { c: [{ v: 'Bruce Folder' }, null, null, null, null, null, null, null] },
+        { c: [{ v: 'Class 5 Folder' }, null, null, null, null, null, null, null] },
         {
           c: [
             { v: 'Teacher' }, { v: 'Unit' }, { v: 'Date' },
@@ -302,17 +301,17 @@ test('Bruce 5 multi-column header mapping preserves Vietnamese BTVN and skips Vi
           c: [
             { v: 'Brian' }, { v: 'Unit 4 Lesson 1' }, { v: '19/06/26' },
             { v: 'Unit 4.mp4' }, { v: 'HW Video.mp4' },
-            { v: 'Anh Thư và Châu cần luyện đọc to hơn.' }, { v: 'English content' },
+            { v: 'Minh Tú và Lan cần luyện đọc to hơn.' }, { v: 'English content' },
             { v: 'Hôm nay học bài mới. BTVN: Ôn từ vựng Unit 4.' }
           ]
         }
       ]
     }
   };
-  const lessons = parseGvizTableToLessons(JSON.stringify(gviz), 'Minh Châu, Châu');
+  const lessons = parseGvizTableToLessons(JSON.stringify(gviz), 'Bảo Lan, Lan');
   assert.equal(lessons.length, 1);
   assert.equal(lessons[0].viHomework, 'Ôn từ vựng Unit 4.');
-  assert.match(lessons[0].childComment, /Anh Thư và Châu/);
+  assert.match(lessons[0].childComment, /Minh Tú và Lan/);
 });
 
 test('mergeSyncedLessons keeps existing hyperlink materials when incoming JSONP refresh has none', () => {
@@ -497,4 +496,21 @@ test('KidStudyPage and Firebase rules enforce read-only kid sandbox without pare
   const rulesRaw = readRepoFile('firebase/database.rules.json');
   const rules = JSON.parse(rulesRaw);
   assert.ok(rules.rules.kid_study_hubs, 'database.rules.json must define kid_study_hubs');
+});
+
+test('Phase 2: AI manual exempt picker, simplified slots, and Android sandboxed study player', () => {
+  const wf = readRepoFile('parent-web/src/components/WarningFilterTab.jsx');
+  assert.match(wf, /exemptPackages/);
+  assert.match(wf, /showExemptPicker/);
+  assert.match(wf, /showAiSlots/);
+
+  const syncKt = readRepoFile('tv-agent/app/src/main/java/com/tvguard/parental/remote/FirebaseCloudSync.kt');
+  assert.match(syncKt, /StudyMediaPlayerActivity\.launchMedia/);
+  assert.doesNotMatch(syncKt, /grantTemporaryUnlock\("com\.google\.android\.youtube/);
+
+  const playerKt = readRepoFile('tv-agent/app/src/main/java/com/tvguard/parental/ui/StudyMediaPlayerActivity.kt');
+  assert.match(playerKt, /youtube-nocookie\.com\/embed/);
+
+  const lockKt = readRepoFile('tv-agent/app/src/main/java/com/tvguard/parental/ui/LockOverlayActivity.kt');
+  assert.match(lockKt, /btnOpenKidStudy/);
 });

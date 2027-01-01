@@ -229,6 +229,8 @@ class LockOverlayActivity : AppCompatActivity() {
                 if (canRequestMore) View.VISIBLE else View.GONE
             tabletBinding?.btnRequestTime?.text = TvStrings.t("🙋 Xin thêm 15 phút", "🙋 Request +15 min")
             tabletBinding?.btnRequestTime?.isEnabled = true
+            tabletBinding?.btnOpenKidStudy?.visibility =
+                if (StudyMediaPlayerActivity.hasKidStudyContent()) View.VISIBLE else View.GONE
         } else {
             tvBinding?.tvRequestHint?.visibility =
                 if (canRequestMore) View.VISIBLE else View.GONE
@@ -244,6 +246,9 @@ class LockOverlayActivity : AppCompatActivity() {
 
     private fun setupTabletButtons(tb: ActivityLockOverlayTabletBinding) {
         tb.btnGoHome.setOnClickListener { exitLockedFlow() }
+        tb.btnOpenKidStudy?.setOnClickListener {
+            StudyMediaPlayerActivity.launchKidHub(this)
+        }
         tb.btnRequestTime.setOnClickListener {
             val label = tb.tvLockedTitle.text.toString()
             PolicyRepository.submitTimeExtensionRequest(targetPackage, label, 15)

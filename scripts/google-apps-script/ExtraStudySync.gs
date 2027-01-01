@@ -40,7 +40,7 @@ const CONFIG = {
       classes: [
         {
           id: "cls_coral_26",
-          name: "Tiếng Anh Coral 2-6",
+          name: "Tiếng Anh Lớp 2A",
           sheetUrl: "https://docs.google.com/spreadsheets/d/YOUR_SHEET_ID/edit?gid=386358239#gid=386358239",
           sourceType: "sheet",
           fileId: "YOUR_SHEET_ID",

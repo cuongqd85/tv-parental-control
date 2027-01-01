@@ -437,4 +437,39 @@ class PolicyEngineRegressionTest {
         assertTrue(custom.isInBedtime(6 * 60))
         assertFalse(custom.isInBedtime(15 * 60))
     }
+
+    @Test
+    fun autoContext_exemptsManualAndLearningApps_evenInsideActiveSlot() {
+        val cfg = AutoContextConfig(
+            enabled = true,
+            exemptTvSports = false,
+            kidsYoutubeOnlyAutoLock = false,
+            exemptPackages = listOf("com.example.custom")
+        )
+        val learningDecision = PolicyEngine.evaluateAutoContextPure(
+            cfg = cfg,
+            nowMin = 18 * 60,
+            packageName = "com.edupia.babilala",
+            np = null,
+            isLearningApp = true,
+            isExemptTvSports = false,
+            isKidsOrGamePkg = false,
+            isAdultNewsOrSports = false
+        )
+        assertTrue("Learning app must be exempt", learningDecision.exempt)
+        assertFalse(learningDecision.allowAutoLock)
+
+        val manualDecision = PolicyEngine.evaluateAutoContextPure(
+            cfg = cfg,
+            nowMin = 18 * 60,
+            packageName = "com.example.custom",
+            np = null,
+            isLearningApp = false,
+            isExemptTvSports = true,
+            isKidsOrGamePkg = true,
+            isAdultNewsOrSports = false
+        )
+        assertTrue("Manually exempted package must be exempt", manualDecision.exempt)
+        assertFalse(manualDecision.allowAutoLock)
+    }
 }

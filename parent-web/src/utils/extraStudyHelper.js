@@ -237,7 +237,7 @@ function sentenceMatchesAlias(sentence, alias, allowedPrevWords, hasMultiWordAli
   const aliasFold = foldAscii(cleanAlias).replace(/\s+/g, ' ').trim();
   if (!aliasFold) return false;
 
-  // Multi-word alias (e.g. "Minh Nhật", "Minh Châu"): exact Unicode word-boundary match
+  // Multi-word alias (e.g. "Minh Khôi", "Bảo Lan"): exact Unicode word-boundary match
   if (aliasFold.includes(' ')) {
     const escaped = aliasFold.replace(/[.*+?^${}()|[\]\\]/g, '\\$&').replace(/\s+/g, '\\s+');
     const re = new RegExp(`(?:^|[^a-z0-9])${escaped}(?:$|[^a-z0-9])`, 'i');
@@ -277,7 +277,7 @@ function sentenceMatchesAlias(sentence, alias, allowedPrevWords, hasMultiWordAli
       }
     }
 
-    // When a full name alias was provided (e.g. "Minh Nhật, Nhật"), reject another Capitalized middle name (e.g. "Bảo Châu")
+    // When a full name alias was provided (e.g. "Minh Khôi, Khôi"), reject another Capitalized middle name (e.g. "Đăng Khôi")
     if (prevWord && hasMultiWordAlias) {
       const prevFold = foldAscii(prevWord);
       if (isUnicodeUpperStart(prevWord) && !allowedPrevWords.has(prevFold) && !VIET_STARTER_WORDS.has(prevFold)) {
@@ -606,7 +606,7 @@ export function buildLessonsFromTableRows(rows, richCellsOrNull = null, childKey
       viRaw = rest.join('\n');
     }
 
-    // Collect hyperlinks from ALL attachment/video columns first (supports Bruce 5 col 3 + col 4!), then rest
+    // Collect hyperlinks from ALL attachment/video columns first (supports multi-column video+homework), then rest
     const materials = [];
     const seenUrls = new Set();
     const scanOrder = [...extraCols];

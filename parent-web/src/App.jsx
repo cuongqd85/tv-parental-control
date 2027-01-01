@@ -1693,7 +1693,7 @@ export default function App() {
               ntfyTopic={ntfyTopic}
               onCastMediaToTv={(url, title) => {
                 sendCommand({ type: 'OPEN_STUDY_MEDIA', url, title });
-                notify(`📺 Đang mở "${title}" lên ${selectedTypeLabel} (miễn cảnh báo 30p)!`);
+                notify(`📺 Đang mở "${title}" trong Trình phát Học tập an toàn trên ${selectedTypeLabel}!`);
               }}
               personalAiKeys={personalAiKeys}
               sharedAiKeys={sharedAiKeys}
@@ -1745,6 +1745,7 @@ export default function App() {
               subTab={warningSubTab}
               setSubTab={setWarningSubTab}
               tvState={tvState}
+              allDeviceStates={allDeviceStates}
               deviceCount={deviceEntries.length}
               selectedDeviceType={selectedDeviceType}
               selectedIcon={selectedIcon}
