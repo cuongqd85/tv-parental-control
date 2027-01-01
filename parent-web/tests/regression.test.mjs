@@ -6,6 +6,13 @@ import { fileURLToPath } from 'node:url';
 
 import { summarizeDeviceLockState } from '../src/utils/helpers.js';
 import {
+  appendTutorAttempt,
+  buildLessonContextForTutor,
+  extractJsonFromAiText,
+  getChildWeakPointsSummary,
+  gradeLocalQuizDeterministic
+} from '../src/utils/studyTutorHelper.js';
+import {
   DEFAULT_AUTO_CONTEXT,
   normalizeAutoContext,
   getActiveContextSlotNow
@@ -569,4 +576,62 @@ test('summarizeDeviceLockState accurately distinguishes FULL_LOCK, PARTIAL_LOCK,
   assert.match(ctl, /Đang khóa gì\?/);
   assert.match(ctl, /pendingAction/);
   assert.match(ctl, /Khóa toàn phần/);
+});
+
+test('Phase 1 Tutor: JSON extraction, lesson context, deterministic quiz grading, and weak points tracker', () => {
+  const parsed = extractJsonFromAiText('```json\n{"score10": 8.5, "ok": true}\n```');
+  assert.equal(parsed.score10, 8.5);
+  assert.equal(parsed.ok, true);
+
+  const ctx = buildLessonContextForTutor({
+    extraChild: {
+      classes: [{
+        id: 'c1',
+        name: 'Class 2A',
+        lessons: [{
+          id: 'l1',
+          date: '29/12/26',
+          unit: 'Unit 6',
+          viHomework: 'Ôn từ vựng cảm xúc',
+          childComment: 'Cần chú ý âm đuôi /s/.'
+        }]
+      }]
+    },
+    studyChild: { todayItems: [{ text: 'Làm bài Toán trang 10', startDate: '2027-01-01', validUntil: '2027-01-02' }] },
+    todayYmd: '2027-01-01'
+  });
+  assert.match(ctx.contextPrompt, /Ôn từ vựng cảm xúc/);
+  assert.match(ctx.contextPrompt, /âm đuôi/);
+  assert.match(ctx.contextPrompt, /Toán trang 10/);
+
+  const questions = [
+    { id: 'q1', type: 'mcq', options: ['I am', 'I is', 'I are'], correctAnswer: 'I am', skillTag: 'Ngữ pháp' },
+    { id: 'q2', type: 'fill', correctAnswer: 'drives', skillTag: 'Âm cuối /s/' },
+    { id: 'q3', type: 'fix', correctAnswer: "I'm happy.", skillTag: "Mẫu câu I'm" }
+  ];
+  const res = gradeLocalQuizDeterministic(questions, { q1: 'I am', q2: 'drive', q3: "i'm happy" });
+  assert.equal(res.correctCount, 2);
+  assert.equal(res.total, 3);
+  assert.equal(res.score10, 6.7);
+  assert.equal(res.wrongQuestions.length, 1);
+  assert.deepEqual(res.weakPoints, ['Âm cuối /s/']);
+
+  let prog = null;
+  prog = appendTutorAttempt(prog, 'child_demo', { mode: 'quiz', title: 'Test 1', score10: 6.7, stars: 3, weakPoints: ['Âm cuối /s/', 'Chính tả'] });
+  prog = appendTutorAttempt(prog, 'child_demo', { mode: 'write', title: 'Test 2', score10: 8.0, stars: 4, weakPoints: ['Âm cuối /s/'] });
+  const wps = getChildWeakPointsSummary(prog, 'child_demo');
+  assert.equal(wps[0].tag, 'Âm cuối /s/');
+  assert.equal(wps[0].count, 2);
+
+  const panel = readRepoFile('parent-web/src/components/KidTutorPanel.jsx');
+  assert.match(panel, /Làm bài AI/);
+  assert.match(panel, /Viết &amp; Chấm/);
+  assert.match(panel, /Chụp ảnh vở/);
+
+  const kidPage = readRepoFile('parent-web/src/components/KidStudyPage.jsx');
+  assert.match(kidPage, /KidTutorPanel/);
+  assert.match(kidPage, /Luyện AI/);
+
+  const rules = JSON.parse(readRepoFile('firebase/database.rules.json'));
+  assert.ok(rules.rules.kid_study_hubs.$token.kidTutorLogs, 'kidTutorLogs rule must exist');
 });

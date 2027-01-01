@@ -83,6 +83,12 @@
             ".write": "auth != null && root.child('kid_study_hubs/' + $token + '/ownerUid').exists()",
             ".validate": "newData.isBoolean()"
           }
+        },
+        "kidTutorLogs": {
+          "$attemptId": {
+            ".write": "auth != null && root.child('kid_study_hubs/' + $token + '/ownerUid').exists()",
+            ".validate": "newData.hasChildren(['childId', 'score10', 'createdAt']) && newData.child('score10').isNumber() && newData.child('createdAt').isNumber()"
+          }
         }
       }
     },

@@ -1,4 +1,5 @@
 import React, { useMemo, useState } from 'react';
+import KidTutorPanel from './KidTutorPanel';
 import {
   buildUnifiedStudyTasks,
   findLinkedStudyChild,
@@ -15,6 +16,9 @@ export default function KidStudyPage({
   studyBoard,
   extraStudy,
   kidDoneMap = {},
+  tutorProgress = null,
+  onRecordTutorAttempt,
+  effectiveKeyPool = [],
   onToggleSchoolDone,
   onToggleExtraDone,
   isSharedTokenMode = false,
@@ -156,33 +160,53 @@ export default function KidStudyPage({
         </div>
       </div>
 
-      {/* 3 Big Kid Tabs */}
-      <div className="seg-3" style={{ marginBottom: 12 }}>
+      {/* 4 Big Kid Tabs */}
+      <div className="sub-tabs" style={{ display: 'grid', gridTemplateColumns: 'repeat(4, 1fr)', gap: 5, marginBottom: 12 }}>
         <button
           type="button"
-          className={`seg-btn ${activeTab === 'tasks' ? 'active' : ''}`}
-          style={{ padding: '12px 8px', fontSize: 14, fontWeight: 700 }}
+          className={`sub-tab-btn ${activeTab === 'tasks' ? 'active' : ''}`}
+          style={{ padding: '11px 6px', fontSize: 13, fontWeight: 700 }}
           onClick={() => setActiveTab('tasks')}
         >
-          ✅ Bài tập hôm nay ({unified.all.length})
+          ✅ Bài tập ({unified.all.length})
         </button>
         <button
           type="button"
-          className={`seg-btn ${activeTab === 'media' ? 'active' : ''}`}
-          style={{ padding: '12px 8px', fontSize: 14, fontWeight: 700 }}
+          className={`sub-tab-btn ${activeTab === 'tutor' ? 'active' : ''}`}
+          style={{ padding: '11px 6px', fontSize: 13, fontWeight: 700 }}
+          onClick={() => setActiveTab('tutor')}
+        >
+          🧠 Luyện AI
+        </button>
+        <button
+          type="button"
+          className={`sub-tab-btn ${activeTab === 'media' ? 'active' : ''}`}
+          style={{ padding: '11px 6px', fontSize: 13, fontWeight: 700 }}
           onClick={() => setActiveTab('media')}
         >
-          🎬 Nghe &amp; Luyện nói
+          🎬 Nghe &amp; Nói
         </button>
         <button
           type="button"
-          className={`seg-btn ${activeTab === 'schedule' ? 'active' : ''}`}
-          style={{ padding: '12px 8px', fontSize: 14, fontWeight: 700 }}
+          className={`sub-tab-btn ${activeTab === 'schedule' ? 'active' : ''}`}
+          style={{ padding: '11px 6px', fontSize: 13, fontWeight: 700 }}
           onClick={() => setActiveTab('schedule')}
         >
-          🗓️ Lịch học &amp; Đồ mang
+          🗓️ Lịch học
         </button>
       </div>
+
+      {/* TAB 1B: AI Study Tutor & Grading */}
+      {activeTab === 'tutor' && (
+        <KidTutorPanel
+          extraChild={activeExtraChild}
+          studyChild={activeStudyChild}
+          tutorProgress={tutorProgress}
+          onRecordAttempt={onRecordTutorAttempt}
+          effectiveKeyPool={effectiveKeyPool}
+          isKidView={true}
+        />
+      )}
 
       {/* TAB 1: Unified Today's Homework */}
       {activeTab === 'tasks' && (

@@ -1,4 +1,5 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
+import KidTutorPanel from './KidTutorPanel';
 import {
   buildUnifiedStudyTasks,
   extractChildComment,
@@ -63,6 +64,10 @@ export default function ExtraStudyPanel({
   onSaveStudyBoard,
   studyChildren = [],
   kidDoneMap = {},
+  tutorProgress = null,
+  onRecordTutorAttempt,
+  effectiveKeyPool = [],
+  onOpenAiKeySettings,
   onOpenKidMode,
   onEnsureKidShareLink,
   kidShareUrl = '',
@@ -735,6 +740,13 @@ export default function ExtraStudyPanel({
             📋 Sheet/Doc
           </button>
           <button
+            className={`sm ${openDrawer === 'tutor' ? 'primary' : 'amber'}`}
+            title="AI ra bài, chấm bài viết & chụp ảnh vở theo buổi học"
+            onClick={() => setOpenDrawer(openDrawer === 'tutor' ? '' : 'tutor')}
+          >
+            🧠 Chấm AI
+          </button>
+          <button
             className={`sm ${openDrawer === 'kid_hub' ? 'primary' : 'cyan'}`}
             title="Tạo link hoặc mở trang Góc Học Tập độc lập cho Tablet/iPad của con"
             onClick={() => {
@@ -865,6 +877,26 @@ export default function ExtraStudyPanel({
           </div>
         )}
       </div>
+
+      {/* DRAWER: AI Study Tutor & Grading */}
+      {openDrawer === 'tutor' && (
+        <div className="card compact-card" style={{ borderColor: 'rgba(139,92,246,.55)' }}>
+          <div className="row" style={{ justifyContent: 'space-between', marginBottom: 8 }}>
+            <b style={{ fontSize: 14 }}>🧠 Luyện tập &amp; Chấm bài AI — {activeChild.name}</b>
+            <button className="sm ghost" onClick={() => setOpenDrawer('')}>✕</button>
+          </div>
+          <KidTutorPanel
+            extraChild={activeChild}
+            studyChild={linkedStudyChild}
+            tutorProgress={tutorProgress}
+            onRecordAttempt={onRecordTutorAttempt}
+            effectiveKeyPool={effectiveKeyPool}
+            isKidView={false}
+            onOpenAiKeySettings={onOpenAiKeySettings}
+            notify={notify}
+          />
+        </div>
+      )}
 
       {/* DRAWER: Quick Zalo Paste (School Homework) */}
       {openDrawer === 'zalo_quick' && (

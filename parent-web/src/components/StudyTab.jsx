@@ -41,6 +41,8 @@ export default function StudyTab({
   extraStudy,
   onSaveExtraStudy,
   kidDoneMap = {},
+  tutorProgress = null,
+  onRecordTutorAttempt,
   onOpenKidMode,
   onEnsureKidShareLink,
   kidShareUrl = '',
@@ -640,6 +642,14 @@ export default function StudyTab({
           onSaveStudyBoard={onSaveStudyBoard}
           studyChildren={children}
           kidDoneMap={kidDoneMap}
+          tutorProgress={tutorProgress}
+          onRecordTutorAttempt={onRecordTutorAttempt}
+          effectiveKeyPool={effectiveKeyPool}
+          onOpenAiKeySettings={() => {
+            changeSubTab('tkb');
+            setOpenSection('tkb');
+            setShowAiKeyPanel(true);
+          }}
           onOpenKidMode={onOpenKidMode}
           onEnsureKidShareLink={onEnsureKidShareLink}
           kidShareUrl={kidShareUrl}

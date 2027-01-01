@@ -42,7 +42,11 @@ import WarningFilterTab from './components/WarningFilterTab';
 import SettingsTab from './components/SettingsTab';
 import AppDetailModal from './components/AppDetailModal';
 import DonatePopup, { openDonatePopup } from './components/DonatePopup';
-import { createDefaultStudyBoard, normalizeStudyBoard } from './utils/studyHelper';
+import { collectEffectiveAiKeys, createDefaultStudyBoard, normalizeStudyBoard } from './utils/studyHelper';
+import {
+  appendTutorAttempt,
+  normalizeTutorProgress
+} from './utils/studyTutorHelper';
 import {
   buildKidHubPayload,
   createDefaultExtraStudy,
@@ -143,6 +147,7 @@ export default function App() {
   const [kidModeOpen, setKidModeOpen] = useState(() => new URLSearchParams(window.location.search).get('mode') === 'kid');
   const [kidHubData, setKidHubData] = useState(null);
   const [kidDoneMap, setKidDoneMap] = useState({});
+  const [tutorProgress, setTutorProgress] = useState(() => normalizeTutorProgress(null));
   const [autoContext, setAutoContext] = useState(() => structuredClone(DEFAULT_AUTO_CONTEXT));
   const [allDeviceStates, setAllDeviceStates] = useState({});
   const [allDevicePresences, setAllDevicePresences] = useState({});
@@ -332,7 +337,7 @@ export default function App() {
     return `${window.location.origin}/?kid=${token}`;
   };
 
-  // Independent Kid Hub Token mode (?kid=<token>) — anonymous read + kidDone write only!
+  // Independent Kid Hub Token mode (?kid=<token>) — anonymous read + kidDone & kidTutorLogs write only!
   useEffect(() => {
     if (!services || !sharedKidToken) return;
     if (!user) {
@@ -343,18 +348,81 @@ export default function App() {
       const val = snap.val();
       setKidHubData(val || null);
       setKidDoneMap(val?.kidDone || {});
+      if (val?.studyTutor) {
+        setTutorProgress(normalizeTutorProgress(val.studyTutor));
+      }
+      if (val?.kidTutorLogs && typeof val.kidTutorLogs === 'object') {
+        setTutorProgress((prev) => {
+          let merged = normalizeTutorProgress(val?.studyTutor || prev);
+          Object.values(val.kidTutorLogs).forEach((att) => {
+            if (att?.childId && att?.id) merged = appendTutorAttempt(merged, att.childId, att);
+          });
+          return merged;
+        });
+      }
     });
-    return () => unsubKid();
+    const unsubSharedAiKid = onValue(ref(services.db, 'app_release/sharedAiConfig'), (snap) => {
+      const val = snap.val();
+      if (!val) return setSharedAiKeys([]);
+      if (Array.isArray(val.keys)) setSharedAiKeys(val.keys.filter(Boolean));
+      else if (val.keys && typeof val.keys === 'object') setSharedAiKeys(Object.values(val.keys).filter(Boolean));
+      else setSharedAiKeys([]);
+    });
+    return () => { unsubKid(); unsubSharedAiKid(); };
   }, [services, sharedKidToken, user]);
 
-  // Parent listens to kidDone updates when kidHubToken is active
+  // Parent listens to kidDone & kidTutorLogs updates when kidHubToken is active
   useEffect(() => {
     if (!services || !user || sharedKidToken || !extraStudy?.kidHubToken) return;
     const unsubDone = onValue(ref(services.db, `kid_study_hubs/${extraStudy.kidHubToken}/kidDone`), (snap) => {
       setKidDoneMap(snap.val() || {});
     });
-    return () => unsubDone();
+    const unsubLogs = onValue(ref(services.db, `kid_study_hubs/${extraStudy.kidHubToken}/kidTutorLogs`), (snap) => {
+      const logs = snap.val();
+      if (!logs || typeof logs !== 'object') return;
+      setTutorProgress((prev) => {
+        let next = prev;
+        Object.values(logs).forEach((att) => {
+          if (att?.childId && att?.id) next = appendTutorAttempt(next, att.childId, att);
+        });
+        return next;
+      });
+    });
+    return () => { unsubDone(); unsubLogs(); };
   }, [services, user, sharedKidToken, extraStudy?.kidHubToken]);
+
+  const handleRecordTutorAttempt = async (childId, attempt) => {
+    const clean = {
+      ...attempt,
+      id: attempt?.id || `tut_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+      childId,
+      createdAt: Number(attempt?.createdAt || Date.now())
+    };
+    const next = appendTutorAttempt(tutorProgress, childId, clean);
+    setTutorProgress(next);
+    if (!services) return;
+    if (sharedKidToken) {
+      await set(ref(services.db, `kid_study_hubs/${sharedKidToken}/kidTutorLogs/${clean.id}`), {
+        id: clean.id,
+        childId,
+        mode: clean.mode || 'quiz',
+        title: String(clean.title || 'Luyện tập').slice(0, 90),
+        score10: Number(clean.score10 || 0),
+        stars: Number(clean.stars || 1),
+        weakPoints: Array.isArray(clean.weakPoints) ? clean.weakPoints.slice(0, 6) : [],
+        summaryVi: String(clean.summaryVi || '').slice(0, 240),
+        providerUsed: String(clean.providerUsed || ''),
+        createdAt: clean.createdAt
+      });
+      return;
+    }
+    if (user) {
+      await set(ref(services.db, `family_quotas/${user.uid}/studyTutor`), {
+        ...next,
+        updatedAt: serverTimestamp()
+      });
+    }
+  };
 
   const saveAutoContext = async (nextCfg, syncAllDevices = true) => {
     const normalized = normalizeAutoContext(nextCfg);
@@ -430,6 +498,9 @@ export default function App() {
       }
       if (val?.extraStudy) {
         setExtraStudy(normalizeExtraStudy(val.extraStudy, val?.studyBoard?.children));
+      }
+      if (val?.studyTutor) {
+        setTutorProgress(normalizeTutorProgress(val.studyTutor));
       }
       // Load shared family Dad & Mom portraits if present and user hasn't modified locally
       const photos = val?.parentPhotos;
@@ -1376,6 +1447,9 @@ export default function App() {
         studyBoard={kidStudyBoard}
         extraStudy={kidExtraStudy}
         kidDoneMap={kidDoneMap}
+        tutorProgress={tutorProgress}
+        onRecordTutorAttempt={handleRecordTutorAttempt}
+        effectiveKeyPool={collectEffectiveAiKeys({ personalKeys: personalAiKeys, sharedKeys: sharedAiKeys })}
         isSharedTokenMode={true}
         onToggleSchoolDone={async (_childId, itemId, nextDone) => {
           await set(ref(services.db, `kid_study_hubs/${sharedKidToken}/kidDone/school_${itemId}`), Boolean(nextDone));
@@ -1452,6 +1526,9 @@ export default function App() {
         studyBoard={studyBoard}
         extraStudy={extraStudy}
         kidDoneMap={kidDoneMap}
+        tutorProgress={tutorProgress}
+        onRecordTutorAttempt={handleRecordTutorAttempt}
+        effectiveKeyPool={collectEffectiveAiKeys({ personalKeys: personalAiKeys, sharedKeys: sharedAiKeys })}
         isSharedTokenMode={false}
         kidExitPin={extraStudy?.kidExitPin || ''}
         onExitKidMode={() => setKidModeOpen(false)}
@@ -1683,6 +1760,8 @@ export default function App() {
               extraStudy={extraStudy}
               onSaveExtraStudy={saveExtraStudy}
               kidDoneMap={kidDoneMap}
+              tutorProgress={tutorProgress}
+              onRecordTutorAttempt={handleRecordTutorAttempt}
               onOpenKidMode={() => setKidModeOpen(true)}
               onEnsureKidShareLink={handleEnsureKidShareLink}
               kidShareUrl={extraStudy?.kidHubToken ? `${window.location.origin}/?kid=${extraStudy.kidHubToken}` : ''}
