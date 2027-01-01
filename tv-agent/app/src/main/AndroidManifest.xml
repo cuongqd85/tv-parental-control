@@ -77,11 +77,18 @@
         <activity
             android:name=".ui.StudyMediaPlayerActivity"
             android:configChanges="orientation|screenSize|keyboardHidden"
-            android:excludeFromRecents="true"
-            android:exported="false"
+            android:exported="true"
             android:hardwareAccelerated="true"
-            android:launchMode="singleTop"
-            android:theme="@style/Theme.TVGuard.Lock" />
+            android:icon="@drawable/ic_kid_study"
+            android:label="Góc Học Tập"
+            android:launchMode="singleTask"
+            android:taskAffinity="com.tvguard.parental.kidstudy"
+            android:theme="@style/Theme.TVGuard.Lock">
+            <intent-filter>
+                <action android:name="com.tvguard.parental.ACTION_KID_STUDY" />
+                <category android:name="android.intent.category.DEFAULT" />
+            </intent-filter>
+        </activity>
 
         <service
             android:name=".service.AppMonitorAccessibilityService"

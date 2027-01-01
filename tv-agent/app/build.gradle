@@ -16,8 +16,8 @@ android {
         applicationId 'com.tvguard.parental'
         minSdk 26
         targetSdk 34
-        versionCode 25
-        versionName '11.2.0-smart-guard'
+        versionCode 26
+        versionName '11.2.1-smart-guard'
 
         ndk {
             abiFilters 'armeabi-v7a', 'arm64-v8a'

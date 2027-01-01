@@ -1523,6 +1523,14 @@ object PolicyRepository {
         tempUnlockedUntilMs.remove(packageName)
     }
 
+    fun revokePerAppTemporaryUnlocks(exceptPackage: String? = null) {
+        val keys = tempUnlockedUntilMs.keys.toList()
+        for (k in keys) {
+            if (k == "__DEVICE_SCREEN__" || k == exceptPackage) continue
+            tempUnlockedUntilMs.remove(k)
+        }
+    }
+
     fun isTemporarilyUnlocked(packageName: String): Boolean {
         val until = tempUnlockedUntilMs[packageName] ?: return false
         return SystemClock.elapsedRealtime() < until
@@ -1545,8 +1553,8 @@ object PolicyRepository {
 
         val exemptForChatCall = policy.safeChatCallOnly && !policy.forceLocked
 
-        // 1. Force lock from parent (highest priority)
-        if (policy.forceLocked) {
+        // 1. Force lock from parent (highest priority; per-app temporary PIN unlock does NOT clear forceLocked!)
+        if (policy.forceLocked && !isTemporarilyUnlocked(packageName)) {
             return LockReason.FORCE_LOCKED
         }
 
@@ -1590,8 +1598,8 @@ object PolicyRepository {
             }
         }
 
-        // 6. Require password on launch
-        if (policy.lockOnLaunch && !tempUnlocked) {
+        // 6. Require password on launch (strictly per-app temporary unlock)
+        if (policy.lockOnLaunch && !isTemporarilyUnlocked(packageName)) {
             return LockReason.APP_PASSWORD
         }
 

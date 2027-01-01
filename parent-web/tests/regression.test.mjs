@@ -514,3 +514,21 @@ test('Phase 2: AI manual exempt picker, simplified slots, and Android sandboxed 
   const lockKt = readRepoFile('tv-agent/app/src/main/java/com/tvguard/parental/ui/LockOverlayActivity.kt');
   assert.match(lockKt, /btnOpenKidStudy/);
 });
+
+test('v11.2.1: per-app lock survives PIN unlock & app exit, StudyMediaPlayer is shielded & pinnable', () => {
+  const lockKt = readRepoFile('tv-agent/app/src/main/java/com/tvguard/parental/ui/LockOverlayActivity.kt');
+  assert.doesNotMatch(lockKt, /savePolicy\(policy\.copy\(forceLocked\s*=\s*false\)\)/, 'Must NOT permanently clear forceLocked on PIN unlock');
+  assert.match(lockKt, /pauseTrackingForStudyHub/);
+
+  const svcKt = readRepoFile('tv-agent/app/src/main/java/com/tvguard/parental/service/AppMonitorAccessibilityService.kt');
+  assert.match(svcKt, /StudyMediaPlayerActivity\.isActive/);
+  assert.match(svcKt, /pauseTrackingForStudyHub/);
+  assert.match(svcKt, /revokePerAppTemporaryUnlocks/);
+
+  const playerKt = readRepoFile('tv-agent/app/src/main/java/com/tvguard/parental/ui/StudyMediaPlayerActivity.kt');
+  assert.match(playerKt, /pinKidStudyShortcut/);
+  assert.match(playerKt, /ACTION_KID_STUDY/);
+
+  const mainKt = readRepoFile('tv-agent/app/src/main/java/com/tvguard/parental/ui/MainActivity.kt');
+  assert.match(mainKt, /btnPinKidStudy/);
+});

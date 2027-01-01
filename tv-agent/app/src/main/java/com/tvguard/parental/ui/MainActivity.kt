@@ -77,6 +77,7 @@ class MainActivity : AppCompatActivity() {
                 binding.btnPairQr,
                 binding.btnPermissions,
                 binding.btnTestWarning,
+                binding.btnPinKidStudy,
                 binding.btnCheckUpdate,
                 binding.btnRefresh
             ).forEach { btn ->
@@ -223,6 +224,29 @@ class MainActivity : AppCompatActivity() {
         }
         binding.btnPairQr.setOnClickListener {
             showQrPairingDialog()
+        }
+        binding.btnPinKidStudy.setOnClickListener {
+            val items = arrayOf(
+                "📌 Ghim biểu tượng \"Góc Học Tập\" ra Màn hình chính",
+                "🎓 Mở ngay Góc Học Tập"
+            )
+            AlertDialog.Builder(this)
+                .setTitle("🎓 Góc Học Tập cho Con")
+                .setItems(items) { _, which ->
+                    if (which == 0) {
+                        val ok = StudyMediaPlayerActivity.pinKidStudyShortcut(this)
+                        Toast.makeText(
+                            this,
+                            if (ok) "📌 Đã gửi yêu cầu ghim \"Góc Học Tập\" — bấm Thêm trên màn hình!"
+                            else "Thiết bị không hỗ trợ ghim tự động — bạn có thể mở trực tiếp từ đây.",
+                            Toast.LENGTH_LONG
+                        ).show()
+                    } else {
+                        StudyMediaPlayerActivity.launchKidHub(this)
+                    }
+                }
+                .setNegativeButton("Đóng", null)
+                .show()
         }
         binding.btnPermissions.setOnClickListener {
             startActivity(

@@ -3,8 +3,11 @@ package com.tvguard.parental.ui
 import android.annotation.SuppressLint
 import android.content.Context
 import android.content.Intent
+import android.content.pm.ShortcutInfo
+import android.content.pm.ShortcutManager
 import android.graphics.Color
 import android.graphics.Typeface
+import android.graphics.drawable.Icon
 import android.net.Uri
 import android.os.Bundle
 import android.text.TextUtils
@@ -20,15 +23,18 @@ import android.widget.Button
 import android.widget.LinearLayout
 import android.widget.TextView
 import androidx.appcompat.app.AppCompatActivity
+import com.tvguard.parental.R
 import com.tvguard.parental.data.PolicyRepository
+import com.tvguard.parental.service.AppMonitorAccessibilityService
 import org.json.JSONObject
+import java.util.Calendar
 import java.util.Locale
 
 /**
- * Sandboxed in-app study media & Kid Study Hub viewer (v11.2.0).
+ * Sandboxed in-app study media & Kid Study Hub viewer (v11.2.1).
  * Plays Google Drive /preview videos, youtube-nocookie embeds, worksheets,
  * and the independent Kid Study Hub directly inside TV Guard so children can
- * study safely even while YouTube, Chrome, and entertainment apps remain hard-locked.
+ * study safely even while YouTube, Chrome, Facebook, and games remain hard-locked.
  */
 class StudyMediaPlayerActivity : AppCompatActivity() {
 
@@ -36,10 +42,15 @@ class StudyMediaPlayerActivity : AppCompatActivity() {
     private lateinit var tvTitle: TextView
 
     companion object {
+        const val ACTION_KID_STUDY = "com.tvguard.parental.ACTION_KID_STUDY"
         private const val EXTRA_URL = "extra_url"
         private const val EXTRA_TITLE = "extra_title"
         private const val EXTRA_KID_HUB = "extra_kid_hub"
         private const val KID_HUB_BASE = "https://tv-control-e1d8e.web.app/"
+        private const val SHORTCUT_ID_KID_HUB = "kid_study_hub"
+
+        @Volatile
+        var isActive: Boolean = false
 
         private val SAFE_HOSTS = setOf(
             "tv-control-e1d8e.web.app",
@@ -84,8 +95,9 @@ class StudyMediaPlayerActivity : AppCompatActivity() {
         }
 
         fun launchMedia(context: Context, url: String, title: String) {
+            AppMonitorAccessibilityService.instance?.pauseTrackingForStudyHub()
             val intent = Intent(context, StudyMediaPlayerActivity::class.java).apply {
-                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP)
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP)
                 putExtra(EXTRA_URL, url)
                 putExtra(EXTRA_TITLE, title)
                 putExtra(EXTRA_KID_HUB, false)
@@ -94,12 +106,31 @@ class StudyMediaPlayerActivity : AppCompatActivity() {
         }
 
         fun launchKidHub(context: Context) {
+            AppMonitorAccessibilityService.instance?.pauseTrackingForStudyHub()
             val intent = Intent(context, StudyMediaPlayerActivity::class.java).apply {
-                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP)
+                action = ACTION_KID_STUDY
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP)
                 putExtra(EXTRA_TITLE, "🎓 Góc Học Tập của Con")
                 putExtra(EXTRA_KID_HUB, true)
             }
             context.startActivity(intent)
+        }
+
+        fun pinKidStudyShortcut(context: Context): Boolean {
+            val sm = context.getSystemService(ShortcutManager::class.java) ?: return false
+            if (!sm.isRequestPinShortcutSupported) return false
+            val launchIntent = Intent(context, StudyMediaPlayerActivity::class.java).apply {
+                action = ACTION_KID_STUDY
+                putExtra(EXTRA_TITLE, "🎓 Góc Học Tập của Con")
+                putExtra(EXTRA_KID_HUB, true)
+            }
+            val shortcut = ShortcutInfo.Builder(context, SHORTCUT_ID_KID_HUB)
+                .setShortLabel("Góc Học Tập")
+                .setLongLabel("🎓 Góc Học Tập của Con")
+                .setIcon(Icon.createWithResource(context, R.drawable.ic_kid_study))
+                .setIntent(launchIntent)
+                .build()
+            return runCatching { sm.requestPinShortcut(shortcut, null) }.getOrDefault(false)
         }
     }
 
@@ -220,6 +251,17 @@ class StudyMediaPlayerActivity : AppCompatActivity() {
         handleIncomingIntent(intent)
     }
 
+    override fun onResume() {
+        super.onResume()
+        isActive = true
+        AppMonitorAccessibilityService.instance?.pauseTrackingForStudyHub()
+    }
+
+    override fun onPause() {
+        isActive = false
+        super.onPause()
+    }
+
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         setIntent(intent)
@@ -227,7 +269,10 @@ class StudyMediaPlayerActivity : AppCompatActivity() {
     }
 
     private fun handleIncomingIntent(intent: Intent?) {
-        val isKidHub = intent?.getBooleanExtra(EXTRA_KID_HUB, false) == true
+        val rawUrl = intent?.getStringExtra(EXTRA_URL)?.trim() ?: ""
+        val isKidHub = intent?.action == ACTION_KID_STUDY ||
+            intent?.getBooleanExtra(EXTRA_KID_HUB, false) == true ||
+            rawUrl.isBlank()
         val title = intent?.getStringExtra(EXTRA_TITLE)?.takeIf { it.isNotBlank() }
             ?: if (isKidHub) "🎓 Góc Học Tập của Con" else "Bài học"
         tvTitle.text = title
@@ -246,11 +291,6 @@ class StudyMediaPlayerActivity : AppCompatActivity() {
             return
         }
 
-        val rawUrl = intent?.getStringExtra(EXTRA_URL)?.trim() ?: ""
-        if (rawUrl.isBlank()) {
-            finish()
-            return
-        }
         val safeUrl = toSafeSandboxUrl(rawUrl)
         if (safeUrl.startsWith("https://") || safeUrl.startsWith("http://")) {
             webView.loadUrl(safeUrl)
@@ -264,6 +304,27 @@ class StudyMediaPlayerActivity : AppCompatActivity() {
             .replace("<", "&lt;")
             .replace(">", "&gt;")
             .replace("\"", "&quot;")
+            .replace("'", "&#39;")
+
+    private fun dayKeyForJsDay(jsDay: Int): String = when (jsDay) {
+        Calendar.MONDAY -> "mon"
+        Calendar.TUESDAY -> "tue"
+        Calendar.WEDNESDAY -> "wed"
+        Calendar.THURSDAY -> "thu"
+        Calendar.FRIDAY -> "fri"
+        Calendar.SATURDAY -> "sat"
+        else -> "sun"
+    }
+
+    private fun joinJsonStrings(arr: org.json.JSONArray?): String {
+        if (arr == null || arr.length() == 0) return "—"
+        val out = ArrayList<String>(arr.length())
+        for (i in 0 until arr.length()) {
+            val s = arr.optString(i).trim()
+            if (s.isNotBlank()) out.add(s)
+        }
+        return if (out.isEmpty()) "—" else out.joinToString(" · ")
+    }
 
     private fun buildOfflineKidHubHtml(extraRaw: String, boardRaw: String): String {
         val sb = StringBuilder()
@@ -271,89 +332,134 @@ class StudyMediaPlayerActivity : AppCompatActivity() {
         sb.append("<meta name='viewport' content='width=device-width,initial-scale=1'>")
         sb.append("<style>")
         sb.append("body{font-family:sans-serif;background:#0b1120;color:#e2e8f0;padding:14px;margin:0;}")
-        sb.append(".card{background:#111827;border:1px solid #334155;border-radius:14px;padding:12px 14px;margin-bottom:12px;}")
-        sb.append("h2{font-size:18px;margin:0 0 8px;color:#38bdf8;}h3{font-size:15px;margin:0 0 6px;color:#fcd34d;}")
-        sb.append(".btn{display:inline-block;background:#0284c7;color:#fff;text-decoration:none;padding:9px 12px;border-radius:10px;margin:4px 6px 0 0;font-weight:700;font-size:14px;}")
-        sb.append(".muted{color:#94a3b8;font-size:13px;}")
+        sb.append(".card{background:#111827;border:1px solid #334155;border-radius:14px;padding:13px 15px;margin-bottom:12px;}")
+        sb.append("h2{font-size:19px;margin:0 0 6px;color:#38bdf8;}h3{font-size:15.5px;margin:0 0 6px;color:#fcd34d;}")
+        sb.append(".tabs{display:flex;flex-wrap:wrap;gap:8px;margin-bottom:12px;}")
+        sb.append(".tab{border:1px solid #334155;background:#1e293b;color:#e2e8f0;padding:9px 15px;border-radius:999px;font-weight:700;font-size:14.5px;cursor:pointer;}")
+        sb.append(".tab.active{background:#0284c7;border-color:#38bdf8;color:#fff;}")
+        sb.append(".btn{display:inline-block;background:#0284c7;color:#fff;text-decoration:none;padding:9px 12px;border-radius:10px;margin:4px 6px 0 0;font-weight:700;font-size:13.5px;}")
+        sb.append(".muted{color:#94a3b8;font-size:13px;}.cmt{background:#1f2937;border-left:3px solid #f59e0b;padding:8px 10px;border-radius:8px;margin:6px 0;font-size:13.5px;line-height:1.45;white-space:pre-line;}")
         sb.append("</style></head><body>")
         sb.append("<h2>🎓 Góc Học Tập của Con</h2>")
-        sb.append("<div class='muted' style='margin-bottom:12px'>Xem bài &amp; video an toàn (không cần mở khóa YouTube / Chrome)</div>")
+        sb.append("<div class='muted' style='margin-bottom:12px'>Chế độ học an toàn — không mở YouTube hay mạng xã hội</div>")
 
-        var hasAny = false
-        if (boardRaw.isNotBlank()) {
-            runCatching {
-                val board = JSONObject(boardRaw)
-                val kids = board.optJSONArray("children")
-                if (kids != null) {
-                    for (i in 0 until kids.length()) {
-                        val c = kids.optJSONObject(i) ?: continue
-                        val name = c.optString("name", "Bé")
-                        val items = c.optJSONArray("todayItems")
-                        if (items != null && items.length() > 0) {
-                            hasAny = true
-                            sb.append("<div class='card'><h3>🏫 Bài trên lớp — ${esc(name)}</h3><ul>")
-                            for (j in 0 until items.length()) {
-                                val it = items.optJSONObject(j) ?: continue
-                                val txt = it.optString("text", "").trim()
-                                if (txt.isNotBlank()) sb.append("<li>${esc(txt)}</li>")
-                            }
-                            sb.append("</ul></div>")
-                        }
-                    }
-                }
+        val cal = Calendar.getInstance()
+        val todayKey = dayKeyForJsDay(cal.get(Calendar.DAY_OF_WEEK))
+        val tomCal = Calendar.getInstance().apply { add(Calendar.DAY_OF_YEAR, 1) }
+        val tomKey = dayKeyForJsDay(tomCal.get(Calendar.DAY_OF_WEEK))
+
+        val boardChildren = runCatching {
+            if (boardRaw.isNotBlank()) JSONObject(boardRaw).optJSONArray("children") else null
+        }.getOrNull()
+        val extraChildren = runCatching {
+            if (extraRaw.isNotBlank()) JSONObject(extraRaw).optJSONArray("children") else null
+        }.getOrNull()
+
+        val kidCount = extraChildren?.length()?.takeIf { it > 0 } ?: boardChildren?.length() ?: 0
+        if (kidCount > 1) {
+            sb.append("<div class='tabs'>")
+            for (i in 0 until kidCount) {
+                val obj = extraChildren?.optJSONObject(i) ?: boardChildren?.optJSONObject(i) ?: continue
+                val nm = obj.optString("name", "Bé ${i + 1}")
+                val av = obj.optString("avatar", "👧")
+                sb.append("<button class='tab ${if (i == 0) "active" else ""}' onclick='showKid($i)' id='tab_$i'>$av ${esc(nm)}</button>")
             }
+            sb.append("</div>")
         }
 
-        if (extraRaw.isNotBlank()) {
-            runCatching {
-                val extra = JSONObject(extraRaw)
-                val kids = extra.optJSONArray("children")
-                if (kids != null) {
-                    for (i in 0 until kids.length()) {
-                        val c = kids.optJSONObject(i) ?: continue
-                        val name = c.optString("name", "Bé")
-                        val classes = c.optJSONArray("classes") ?: continue
-                        for (j in 0 until classes.length()) {
-                            val cls = classes.optJSONObject(j) ?: continue
-                            val clsName = cls.optString("name", "Học thêm")
-                            val lessons = cls.optJSONArray("lessons") ?: continue
-                            val limit = minOf(lessons.length(), 4)
-                            for (k in 0 until limit) {
-                                val les = lessons.optJSONObject(k) ?: continue
-                                hasAny = true
-                                val date = les.optString("date", "")
-                                val unit = les.optString("unit", "")
-                                val hw = les.optString("viHomework", "").ifBlank { les.optString("viSummary", "") }
-                                sb.append("<div class='card'><h3>📚 ${esc(name)} • ${esc(clsName)} ${if (date.isNotBlank()) "($date)" else ""}</h3>")
-                                if (unit.isNotBlank()) sb.append("<div style='font-weight:700;margin-bottom:4px'>${esc(unit)}</div>")
-                                if (hw.isNotBlank()) sb.append("<div style='margin-bottom:6px'>${esc(hw)}</div>")
-                                val mats = les.optJSONArray("materials")
-                                if (mats != null) {
-                                    for (mi in 0 until mats.length()) {
-                                        val m = mats.optJSONObject(mi) ?: continue
-                                        val url = toSafeSandboxUrl(m.optString("url", ""))
-                                        val mTitle = m.optString("title", "Tài liệu")
-                                        val icon = when (m.optString("type")) {
-                                            "video" -> "▶️"
-                                            "image" -> "🖼️"
-                                            else -> "📄"
-                                        }
-                                        if (url.startsWith("https://")) {
-                                            sb.append("<a class='btn' href='${esc(url)}'>$icon ${esc(mTitle)}</a>")
-                                        }
+        var hasAny = false
+        for (i in 0 until maxOf(kidCount, 1)) {
+            if (kidCount == 0) break
+            sb.append("<div id='kid_$i' style='display:${if (i == 0) "block" else "none"}'>")
+            val ec = extraChildren?.optJSONObject(i)
+            val linkedId = ec?.optString("linkedStudyChildId", "") ?: ""
+            val sc = if (boardChildren != null) {
+                var found: JSONObject? = null
+                if (linkedId.isNotBlank()) {
+                    for (j in 0 until boardChildren.length()) {
+                        val cand = boardChildren.optJSONObject(j) ?: continue
+                        if (cand.optString("id") == linkedId) { found = cand; break }
+                    }
+                }
+                found ?: boardChildren.optJSONObject(i)
+            } else null
+
+            if (sc != null) {
+                val scName = sc.optString("name", "Bé")
+                val items = sc.optJSONArray("todayItems")
+                if (items != null && items.length() > 0) {
+                    hasAny = true
+                    sb.append("<div class='card'><h3>🏫 Bài cô trên lớp — ${esc(scName)}</h3><ul>")
+                    for (j in 0 until items.length()) {
+                        val it = items.optJSONObject(j) ?: continue
+                        val txt = it.optString("text", "").trim()
+                        if (txt.isNotBlank()) sb.append("<li>${esc(txt)}</li>")
+                    }
+                    sb.append("</ul></div>")
+                }
+                val tt = sc.optJSONObject("weeklyTimetable")
+                val td = tt?.optJSONObject(todayKey)
+                val tm = tt?.optJSONObject(tomKey)
+                if (td != null || tm != null) {
+                    hasAny = true
+                    sb.append("<div class='card'><h3>🗓️ Thời khóa biểu — ${esc(scName)}</h3>")
+                    if (td != null) {
+                        sb.append("<div><b>Hôm nay:</b> Sáng: ${esc(joinJsonStrings(td.optJSONArray("morning")))} | Chiều: ${esc(joinJsonStrings(td.optJSONArray("afternoon")))}</div>")
+                    }
+                    if (tm != null) {
+                        sb.append("<div style='margin-top:4px'><b>Ngày mai:</b> Sáng: ${esc(joinJsonStrings(tm.optJSONArray("morning")))} | Chiều: ${esc(joinJsonStrings(tm.optJSONArray("afternoon")))}</div>")
+                    }
+                    sb.append("</div>")
+                }
+            }
+
+            if (ec != null) {
+                val classes = ec.optJSONArray("classes")
+                if (classes != null) {
+                    for (ci in 0 until classes.length()) {
+                        val cls = classes.optJSONObject(ci) ?: continue
+                        val clsName = cls.optString("name", "Học thêm")
+                        val lessons = cls.optJSONArray("lessons") ?: continue
+                        val limit = minOf(lessons.length(), 5)
+                        for (k in 0 until limit) {
+                            val les = lessons.optJSONObject(k) ?: continue
+                            hasAny = true
+                            val date = les.optString("date", "")
+                            val unit = les.optString("unit", "")
+                            val hw = les.optString("viHomework", "").ifBlank { les.optString("viSummary", "") }
+                            val cmt = les.optString("teacherCommentFull", "")
+                            sb.append("<div class='card'><h3>📚 ${esc(clsName)} ${if (date.isNotBlank()) "($date)" else ""}</h3>")
+                            if (unit.isNotBlank()) sb.append("<div style='font-weight:700;margin-bottom:4px'>${esc(unit)}</div>")
+                            if (hw.isNotBlank()) sb.append("<div style='margin-bottom:6px'>${esc(hw)}</div>")
+                            if (cmt.isNotBlank()) sb.append("<div class='cmt'>${esc(cmt)}</div>")
+                            val mats = les.optJSONArray("materials")
+                            if (mats != null) {
+                                for (mi in 0 until mats.length()) {
+                                    val m = mats.optJSONObject(mi) ?: continue
+                                    val url = toSafeSandboxUrl(m.optString("url", ""))
+                                    val mTitle = m.optString("title", "Tài liệu")
+                                    val icon = when (m.optString("type")) {
+                                        "video" -> "▶️"
+                                        "image" -> "🖼️"
+                                        else -> "📄"
+                                    }
+                                    if (url.startsWith("https://")) {
+                                        sb.append("<a class='btn' href='${esc(url)}'>$icon ${esc(mTitle)}</a>")
                                     }
                                 }
-                                sb.append("</div>")
                             }
+                            sb.append("</div>")
                         }
                     }
                 }
             }
+            sb.append("</div>")
         }
 
         if (!hasAny) {
             sb.append("<div class='card'>Chưa có dữ liệu học tập. Nhờ Bố/Mẹ đồng bộ Google Sheet hoặc tạo link Trang trẻ trong tab Học tập nhé!</div>")
         }
+        sb.append("<script>function showKid(idx){for(var i=0;i<$kidCount;i++){var el=document.getElementById('kid_'+i);var tb=document.getElementById('tab_'+i);if(el)el.style.display=i===idx?'block':'none';if(tb)tb.className='tab'+(i===idx?' active':'');}}</script>")
         sb.append("</body></html>")
         return sb.toString()
     }
@@ -367,6 +473,7 @@ class StudyMediaPlayerActivity : AppCompatActivity() {
     }
 
     override fun onDestroy() {
+        isActive = false
         if (::webView.isInitialized) {
             webView.stopLoading()
             webView.destroy()

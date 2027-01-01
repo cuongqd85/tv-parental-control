@@ -13,6 +13,7 @@ import android.widget.Toast
 import com.tvguard.parental.data.LockReason
 import com.tvguard.parental.data.PolicyRepository
 import com.tvguard.parental.ui.LockOverlayActivity
+import com.tvguard.parental.ui.StudyMediaPlayerActivity
 import com.tvguard.parental.ui.VideoWarningActivity
 import com.tvguard.parental.ui.WarningOverlayManager
 import com.tvguard.parental.util.DeviceProfile
@@ -34,6 +35,14 @@ class AppMonitorAccessibilityService : AccessibilityService() {
     private var isTabletDevice: Boolean = false
     @Volatile
     private var isScreenInteractive: Boolean = true
+    private var pendingRelockPkg: String? = null
+    private val pendingRelockRunnable = Runnable {
+        val pkg = pendingRelockPkg
+        pendingRelockPkg = null
+        if (!pkg.isNullOrBlank() && activePackage != pkg && !StudyMediaPlayerActivity.isActive) {
+            PolicyRepository.revokeTemporaryUnlock(pkg)
+        }
+    }
     private val warnedFiveMin = HashSet<String>()
     private val warnedOneMin = HashSet<String>()
     private var lastWarnDate: String = ""
@@ -118,6 +127,7 @@ class AppMonitorAccessibilityService : AccessibilityService() {
     private val ticker = object : Runnable {
         override fun run() {
             if (!isScreenInteractive) return
+            if (StudyMediaPlayerActivity.isActive) return
             val pkg = activePackage ?: return
             val nowMs = SystemClock.elapsedRealtime()
             val deltaSec = ((nowMs - lastTickElapsedMs) / 1000L).coerceIn(0L, 5L)
@@ -168,11 +178,33 @@ class AppMonitorAccessibilityService : AccessibilityService() {
         handler.postDelayed(warningTicker, 1000L)
     }
 
+    private fun scheduleRelockOnExit(pkg: String) {
+        handler.removeCallbacks(pendingRelockRunnable)
+        pendingRelockPkg = pkg
+        handler.postDelayed(pendingRelockRunnable, 1500L)
+    }
+
+    fun pauseTrackingForStudyHub() {
+        handler.post {
+            handler.removeCallbacks(pendingRelockRunnable)
+            val prev = activePackage
+            if (!prev.isNullOrBlank()) {
+                PolicyRepository.revokeTemporaryUnlock(prev)
+            }
+            flushAndStopTracking()
+            PolicyRepository.currentForegroundPackage = "com.tvguard.parental"
+            LockOverlayActivity.activeLockedPackage = null
+        }
+    }
+
     fun onScreenOff() {
         handler.post {
             isScreenInteractive = false
             handler.removeCallbacks(warningTicker)
+            handler.removeCallbacks(pendingRelockRunnable)
+            pendingRelockPkg = null
             lastWarningTickerMs = 0L
+            PolicyRepository.revokePerAppTemporaryUnlocks()
             flushAndStopTracking()
         }
     }
@@ -303,12 +335,24 @@ class AppMonitorAccessibilityService : AccessibilityService() {
         }
 
         if (isLauncherPackage(pkg)) {
+            val prev = activePackage
             flushAndStopTracking()
             PolicyRepository.currentForegroundPackage = pkg
+            if (!prev.isNullOrBlank() && PolicyRepository.isTemporarilyUnlocked(prev)) {
+                scheduleRelockOnExit(prev)
+            }
             return
         }
 
         if (pkg != activePackage) {
+            val prev = activePackage
+            if (pkg == pendingRelockPkg) {
+                handler.removeCallbacks(pendingRelockRunnable)
+                pendingRelockPkg = null
+            }
+            if (!prev.isNullOrBlank() && prev != pkg && PolicyRepository.isTemporarilyUnlocked(prev)) {
+                PolicyRepository.revokeTemporaryUnlock(prev)
+            }
             flushAndStopTracking()
             activePackage = pkg
             PolicyRepository.currentForegroundPackage = pkg
@@ -692,6 +736,7 @@ class AppMonitorAccessibilityService : AccessibilityService() {
     }
 
     private fun checkWarningsAndEnforce(pkg: String) {
+        if (StudyMediaPlayerActivity.isActive) return
         if (isVoiceOrVideoCallActive() && pkg in socialGuardPackages) return
         val today = PolicyRepository.todayDate()
         if (today != lastWarnDate) {
@@ -1099,6 +1144,7 @@ class AppMonitorAccessibilityService : AccessibilityService() {
     }
 
     private fun launchLockScreen(pkg: String, reason: LockReason, customDetail: String? = null) {
+        if (StudyMediaPlayerActivity.isActive) return
         // Strict mutual exclusion: always dismiss any active Parent Warning before showing Lock screen
         if (VideoWarningActivity.isAnyWarningVisible()) {
             VideoWarningActivity.dismissAll(resumeMedia = false)
@@ -1145,6 +1191,7 @@ class AppMonitorAccessibilityService : AccessibilityService() {
     override fun onDestroy() {
         handler.removeCallbacks(autoLockRunnable)
         handler.removeCallbacks(warningTicker)
+        handler.removeCallbacks(pendingRelockRunnable)
         flushAndStopTracking()
         PolicyRepository.removeListener(repoListener)
         instance = null

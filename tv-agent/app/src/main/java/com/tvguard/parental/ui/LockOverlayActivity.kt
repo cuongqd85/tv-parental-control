@@ -247,7 +247,10 @@ class LockOverlayActivity : AppCompatActivity() {
     private fun setupTabletButtons(tb: ActivityLockOverlayTabletBinding) {
         tb.btnGoHome.setOnClickListener { exitLockedFlow() }
         tb.btnOpenKidStudy?.setOnClickListener {
+            com.tvguard.parental.service.AppMonitorAccessibilityService.instance?.pauseTrackingForStudyHub()
+            activeLockedPackage = null
             StudyMediaPlayerActivity.launchKidHub(this)
+            finish()
         }
         tb.btnRequestTime.setOnClickListener {
             val label = tb.tvLockedTitle.text.toString()
@@ -864,15 +867,13 @@ class LockOverlayActivity : AppCompatActivity() {
         }
 
         com.tvguard.parental.service.AppMonitorAccessibilityService.instance?.cancelPendingAutoLock()
-        PolicyRepository.setDeviceForceLocked(false)
         if (targetPackage.isNotBlank() && targetPackage != "__DEVICE_SCREEN__") {
-            val policy = PolicyRepository.getPolicy(targetPackage)
-            if (policy.forceLocked) {
-                PolicyRepository.savePolicy(policy.copy(forceLocked = false))
-            }
+            // Keep policy.forceLocked / lockOnLaunch intact so closing or leaving the app RE-LOCKS it next time!
             PolicyRepository.grantTemporaryUnlock(targetPackage)
+        } else {
+            PolicyRepository.setDeviceForceLocked(false)
+            PolicyRepository.grantTemporaryUnlock("__DEVICE_SCREEN__")
         }
-        PolicyRepository.grantTemporaryUnlock("__DEVICE_SCREEN__")
         activeLockedPackage = null
         finishToSafeScreen()
     }
