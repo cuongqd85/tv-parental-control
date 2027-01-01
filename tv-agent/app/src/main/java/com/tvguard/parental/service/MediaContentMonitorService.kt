@@ -268,11 +268,22 @@ class MediaContentMonitorService : NotificationListenerService() {
         runCatching { ctrl.transportControls.pause() }
         runCatching { ctrl.transportControls.stop() }
 
-        // 2. Log & alert parent
+        val cf = PolicyRepository.getContentFilterConfig()
+        val acc = AppMonitorAccessibilityService.instance
+
+        // 2. Respect custom Shorts action mode: BACK_SKIP bounces out gently (locks PIN on 3rd attempt in 15s)
+        if (block.category == "SHORTS" &&
+            cf.shortActionMode.equals(com.tvguard.parental.data.PolicyEngine.SHORT_ACTION_BACK_SKIP, ignoreCase = true) &&
+            acc != null
+        ) {
+            acc.bounceShortsFromMediaMonitor(pkg, block.reason)
+            return
+        }
+
+        // 3. Log & alert parent
         PolicyRepository.recordContentBlocked(pkg, title, channel, block.reason)
 
-        // 3. Exit video player via Accessibility and show Parent Content Blocked screen
-        val acc = AppMonitorAccessibilityService.instance
+        // 4. Exit video player via Accessibility and show Parent Content Blocked screen
         if (acc != null) {
             acc.triggerContentBlocked(pkg, block.reason, showLockOverlay = true)
         } else {

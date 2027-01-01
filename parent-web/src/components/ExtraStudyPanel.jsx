@@ -1,20 +1,34 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   extractChildComment,
   generatePersonalAppsScript,
+  mergeSyncedLessons,
   parseGoogleSheetUrl,
-  resolveEmbedUrl
+  parsePastedSheetOrDoc,
+  resolveEmbedUrl,
+  syncClassFromGoogleUrl
 } from '../utils/extraStudyHelper';
 import { CHILD_AVATARS, CHILD_COLORS } from '../utils/studyHelper';
+
+function getSourceBadge(sourceType, sheetUrl) {
+  const t = sourceType || parseGoogleSheetUrl(sheetUrl).type;
+  if (t === 'doc') return '📄 Doc';
+  if (t === 'drive') return '📁 Drive';
+  if (t === 'sheet') return '📊 Sheet';
+  return '🔗 Link';
+}
 
 export default function ExtraStudyPanel({
   extraStudy,
   onSaveExtraStudy,
   studyChildren = [],
   firebaseDbUrl,
+  firebaseApiKey = '',
+  userEmail = '',
   familyUid,
   ntfyTopic,
   onCastMediaToTv,
+  onSendCommand,
   selectedTypeLabel,
   notify
 }) {
@@ -27,8 +41,13 @@ export default function ExtraStudyPanel({
   const [showAllCmtMap, setShowAllCmtMap] = useState({});
   const [lightboxItem, setLightboxItem] = useState(null);
 
-  // Drawers
-  const [openDrawer, setOpenDrawer] = useState(''); // '' | 'manage' | 'add_lesson' | 'script'
+  // Drawers: '' | 'manage' | 'add_lesson' | 'paste' | 'script'
+  const [openDrawer, setOpenDrawer] = useState('');
+
+  // Sync status
+  const [syncing, setSyncing] = useState(false);
+  const [syncNotice, setSyncNotice] = useState(null); // { kind: 'ok'|'warn', message }
+  const autoSyncedRef = useRef(new Set());
 
   // Child & Class form states
   const [newChildName, setNewChildName] = useState('');
@@ -36,9 +55,16 @@ export default function ExtraStudyPanel({
   const [newChildAvatar, setNewChildAvatar] = useState('👧');
   const [newClassName, setNewClassName] = useState('');
   const [newClassUrl, setNewClassUrl] = useState('');
+  const [editingClassId, setEditingClassId] = useState('');
+  const [editClassName, setEditClassName] = useState('');
+  const [editClassUrl, setEditClassUrl] = useState('');
   const [editKeywordDraft, setEditKeywordDraft] = useState('');
 
-  // Manual lesson add form
+  // Web App URL draft for private 1-tap sync via Apps Script doGet()
+  const [webAppUrlDraft, setWebAppUrlDraft] = useState(() => extraStudy?.appsScriptWebAppUrl || '');
+
+  // Manual lesson add / edit form
+  const [editingLessonId, setEditingLessonId] = useState('');
   const [lesDate, setLesDate] = useState(() => {
     const d = new Date();
     return `${String(d.getDate()).padStart(2, '0')}/${String(d.getMonth() + 1).padStart(2, '0')}/${String(d.getFullYear()).slice(-2)}`;
@@ -51,6 +77,11 @@ export default function ExtraStudyPanel({
   const [lesMatTitle, setLesMatTitle] = useState('');
   const [lesMatUrl, setLesMatUrl] = useState('');
   const [lesMatType, setLesMatType] = useState('video');
+
+  // Smart Paste / File Import states
+  const [pasteHtml, setPasteHtml] = useState('');
+  const [pasteText, setPasteText] = useState('');
+  const [pasteSourceHint, setPasteSourceHint] = useState('');
 
   const activeChild = useMemo(
     () => children.find((c) => c.id === selectedChildId) || children[0] || null,
@@ -71,6 +102,20 @@ export default function ExtraStudyPanel({
     if (toastMsg) notify(toastMsg);
   };
 
+  const resetLessonForm = () => {
+    const d = new Date();
+    setEditingLessonId('');
+    setLesDate(`${String(d.getDate()).padStart(2, '0')}/${String(d.getMonth() + 1).padStart(2, '0')}/${String(d.getFullYear()).slice(-2)}`);
+    setLesUnit('');
+    setLesComment('');
+    setLesViSummary('');
+    setLesViHomework('');
+    setLesEnContent('');
+    setLesMatTitle('');
+    setLesMatUrl('');
+    setLesMatType('video');
+  };
+
   if (!activeChild) return null;
 
   const lessons = activeClass?.lessons || [];
@@ -85,6 +130,182 @@ export default function ExtraStudyPanel({
     }
     return out;
   }, [lessons, libFilter]);
+
+  const pastedPreview = useMemo(() => {
+    if (!pasteHtml.trim() && !pasteText.trim()) return [];
+    return parsePastedSheetOrDoc({
+      html: pasteHtml,
+      text: pasteText,
+      childKeyword: activeChild.commentKeyword || activeChild.name,
+      sourceHint: pasteSourceHint
+    });
+  }, [pasteHtml, pasteText, pasteSourceHint, activeChild.commentKeyword, activeChild.name]);
+
+  const missingStudyChildren = useMemo(() => {
+    const existingNames = new Set(children.map((c) => String(c.name || '').trim().toLowerCase()));
+    const existingIds = new Set(children.map((c) => c.id));
+    return (studyChildren || []).filter(
+      (sc) => sc && !existingIds.has(sc.id) && !existingNames.has(String(sc.name || '').trim().toLowerCase())
+    );
+  }, [children, studyChildren]);
+
+  const totalLinkedClasses = useMemo(
+    () => children.reduce((acc, ch) => acc + (ch.classes || []).filter((cl) => cl.sheetUrl).length, 0),
+    [children]
+  );
+
+  // Silent auto-sync once per class per session when stale (> 15 min)
+  useEffect(() => {
+    if (!activeClass?.id || !activeClass?.sheetUrl || syncing) return;
+    if (autoSyncedRef.current.has(activeClass.id)) return;
+    const isStale = !activeClass.lastSyncAt || Date.now() - activeClass.lastSyncAt > 15 * 60_000;
+    if (!isStale) return;
+    autoSyncedRef.current.add(activeClass.id);
+    (async () => {
+      try {
+        const res = await syncClassFromGoogleUrl(activeClass, activeChild.commentKeyword || activeChild.name, {
+          appsScriptWebAppUrl: extraStudy?.appsScriptWebAppUrl || ''
+        });
+        if (res.ok && res.lessons?.length > 0) {
+          const merged = mergeSyncedLessons(activeClass.lessons || [], res.lessons);
+          await commit((st) => {
+            const ch = st.children.find((x) => x.id === activeChild.id);
+            const cls = ch?.classes.find((x) => x.id === activeClass.id);
+            if (cls) {
+              cls.lessons = merged.lessons;
+              cls.lastSyncAt = Date.now();
+            }
+          });
+          if (merged.addedCount > 0 || merged.updatedCount > 0) {
+            notify(`🔄 Tự động cập nhật ${activeClass.name}: +${merged.addedCount} mới, ${merged.updatedCount} cập nhật!`);
+          }
+        }
+      } catch {
+        // Silent background fail — user can still tap manual sync/paste
+      }
+    })();
+  }, [activeClass?.id, activeClass?.sheetUrl]);
+
+  const handleSyncAllClasses = async () => {
+    if (totalLinkedClasses === 0) return;
+    setSyncing(true);
+    setSyncNotice(null);
+    try {
+      const next = structuredClone(extraStudy);
+      let totalAdded = 0;
+      let totalUpdated = 0;
+      let okCount = 0;
+      let failCount = 0;
+      for (const ch of next.children || []) {
+        for (const cls of ch.classes || []) {
+          if (!cls.sheetUrl) continue;
+          const res = await syncClassFromGoogleUrl(cls, ch.commentKeyword || ch.name, {
+            appsScriptWebAppUrl: next.appsScriptWebAppUrl || ''
+          });
+          if (res.ok && res.lessons?.length > 0) {
+            const merged = mergeSyncedLessons(cls.lessons || [], res.lessons);
+            cls.lessons = merged.lessons;
+            cls.lastSyncAt = Date.now();
+            totalAdded += merged.addedCount;
+            totalUpdated += merged.updatedCount;
+            okCount += 1;
+          } else {
+            failCount += 1;
+          }
+        }
+      }
+      next.updatedAt = Date.now();
+      await onSaveExtraStudy(next);
+      const msg = failCount > 0
+        ? `✅ Đã cập nhật ${okCount} lớp (+${totalAdded} mới, ${totalUpdated} sửa) • ${failCount} lớp cần Dán nhanh / Apps Script.`
+        : `✅ Đã tự động cập nhật cả ${okCount} lớp (+${totalAdded} buổi mới, ${totalUpdated} cập nhật)!`;
+      setSyncNotice({ kind: failCount > 0 && okCount === 0 ? 'warn' : 'ok', message: msg });
+      notify(msg);
+    } finally {
+      setSyncing(false);
+    }
+  };
+
+  const handleSyncActiveClassNow = async () => {
+    if (!activeClass?.sheetUrl) return;
+    setSyncing(true);
+    setSyncNotice(null);
+    try {
+      const res = await syncClassFromGoogleUrl(activeClass, activeChild.commentKeyword || activeChild.name, {
+        appsScriptWebAppUrl: extraStudy?.appsScriptWebAppUrl || ''
+      });
+      if (!res.ok) {
+        setSyncNotice({ kind: 'warn', message: res.message });
+        notify('⚠️ Không đọc trực tiếp được file riêng tư — hãy dùng Dán nhanh hoặc Auto Sheet!');
+        return;
+      }
+      if (!res.lessons || res.lessons.length === 0) {
+        setSyncNotice({ kind: 'warn', message: 'Đã kết nối nhưng chưa thấy dòng bài học hợp lệ trong file.' });
+        return;
+      }
+      const merged = mergeSyncedLessons(activeClass.lessons || [], res.lessons);
+      await commit((st) => {
+        const ch = st.children.find((x) => x.id === activeChild.id);
+        const cls = ch?.classes.find((x) => x.id === activeClass.id);
+        if (cls) {
+          cls.lessons = merged.lessons;
+          cls.lastSyncAt = Date.now();
+        }
+      });
+      const modeLabel = res.mode === 'apps_script' ? 'Apps Script' : res.mode.includes('doc') ? 'Google Doc' : 'Google Sheet';
+      const msg = `✅ Đã cập nhật từ ${modeLabel}: +${merged.addedCount} buổi mới, ${merged.updatedCount} cập nhật!`;
+      setSyncNotice({ kind: 'ok', message: msg });
+      notify(msg);
+    } finally {
+      setSyncing(false);
+    }
+  };
+
+  const handleApplyPastedLessons = async () => {
+    if (!activeClass) return notify('Thêm ít nhất 1 lớp học thêm trước nhé!');
+    if (pastedPreview.length === 0) return notify('Chưa nhận diện được bài học nào — hãy dán bảng hoặc nội dung có ngày/bài!');
+    const merged = mergeSyncedLessons(activeClass.lessons || [], pastedPreview);
+    await commit((st) => {
+      const ch = st.children.find((x) => x.id === activeChild.id);
+      const cls = ch?.classes.find((x) => x.id === activeClass.id);
+      if (cls) {
+        cls.lessons = merged.lessons;
+        cls.lastSyncAt = Date.now();
+      }
+    }, `✅ Đã nhập ${pastedPreview.length} buổi (+${merged.addedCount} mới, ${merged.updatedCount} cập nhật)!`);
+    setPasteHtml('');
+    setPasteText('');
+    setPasteSourceHint('');
+    setSyncNotice(null);
+    setOpenDrawer('');
+  };
+
+  const handleImportFile = async (e) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    try {
+      const content = await file.text();
+      const name = String(file.name || '').toLowerCase();
+      if (name.endsWith('.html') || name.endsWith('.htm')) {
+        setPasteHtml(content);
+        setPasteText('');
+        setPasteSourceHint('');
+      } else if (name.endsWith('.csv')) {
+        setPasteHtml('');
+        setPasteText(content);
+        setPasteSourceHint('csv');
+      } else {
+        setPasteHtml('');
+        setPasteText(content);
+        setPasteSourceHint('');
+      }
+      notify(`📂 Đã đọc file "${file.name}" — kiểm tra xem trước bên dưới rồi bấm Cập nhật!`);
+    } catch {
+      notify('⚠️ Không đọc được file này.');
+    } finally {
+      e.target.value = '';
+    }
+  };
 
   const handleAddChild = async () => {
     const name = newChildName.trim();
@@ -105,6 +326,22 @@ export default function ExtraStudyPanel({
     setNewChildKeyword('');
   };
 
+  const handleSyncChildrenFromTkb = async () => {
+    if (missingStudyChildren.length === 0) return;
+    await commit((st) => {
+      for (const sc of missingStudyChildren) {
+        st.children.push({
+          id: sc.id,
+          name: sc.name,
+          avatar: sc.avatar || '👧',
+          color: sc.color || CHILD_COLORS[st.children.length % CHILD_COLORS.length],
+          commentKeyword: sc.name,
+          classes: []
+        });
+      }
+    }, `✅ Đã đồng bộ thêm ${missingStudyChildren.length} bé từ TKB!`);
+  };
+
   const handleAddClassForChild = async () => {
     const name = newClassName.trim();
     const url = newClassUrl.trim();
@@ -119,6 +356,7 @@ export default function ExtraStudyPanel({
           name,
           sheetUrl: parsed.cleanUrl,
           sheetGid: parsed.gid || '',
+          sourceType: parsed.type || 'sheet',
           lastSyncAt: 0,
           lessons: []
         });
@@ -129,26 +367,84 @@ export default function ExtraStudyPanel({
     setNewClassUrl('');
   };
 
-  const handleAddLessonManual = async () => {
+  const handleSaveEditClass = async (clsId) => {
+    const name = editClassName.trim();
+    if (!name) return notify('Tên lớp không được để trống!');
+    const parsed = parseGoogleSheetUrl(editClassUrl.trim());
+    await commit((st) => {
+      const ch = st.children.find((x) => x.id === activeChild.id);
+      const cls = ch?.classes.find((x) => x.id === clsId);
+      if (cls) {
+        cls.name = name;
+        cls.sheetUrl = parsed.cleanUrl;
+        cls.sheetGid = parsed.gid || '';
+        cls.sourceType = parsed.type || 'sheet';
+      }
+    }, '✅ Đã cập nhật thông tin lớp & link!');
+    setEditingClassId('');
+  };
+
+  const handleOpenEditLesson = (lesson) => {
+    setEditingLessonId(lesson.id);
+    setLesDate(lesson.date || '');
+    setLesUnit(lesson.unit || '');
+    setLesComment(lesson.teacherCommentFull || lesson.childComment || '');
+    setLesViSummary(lesson.viSummary || '');
+    setLesViHomework(lesson.viHomework || '');
+    setLesEnContent(lesson.enContent || '');
+    const firstMat = (lesson.materials || [])[0];
+    setLesMatTitle(firstMat?.title || '');
+    setLesMatUrl(firstMat?.url || '');
+    setLesMatType(firstMat?.type || 'video');
+    setOpenDrawer('add_lesson');
+  };
+
+  const handleSaveLessonManual = async () => {
     if (!activeClass) return notify('Thêm ít nhất 1 lớp học thêm trước nhé!');
     if (!lesViHomework.trim() && !lesViSummary.trim() && !lesComment.trim() && !lesMatUrl.trim()) {
       return notify('Nhập nội dung dặn dò hoặc link video/tài liệu!');
-    }
-    const mats = [];
-    if (lesMatUrl.trim()) {
-      mats.push({
-        id: `m_${Date.now()}`,
-        type: lesMatType,
-        title: lesMatTitle.trim() || (lesMatType === 'video' ? 'Video bài học' : 'Tài liệu đính kèm'),
-        url: lesMatUrl.trim(),
-        desc: lesUnit.trim()
-      });
     }
     const childCmt = extractChildComment(lesComment.trim(), activeChild.commentKeyword || activeChild.name);
     await commit((st) => {
       const ch = st.children.find((x) => x.id === activeChild.id);
       const cls = ch?.classes.find((x) => x.id === activeClass.id);
-      if (cls) {
+      if (!cls) return;
+
+      if (editingLessonId) {
+        const target = cls.lessons.find((x) => x.id === editingLessonId);
+        if (target) {
+          target.date = lesDate.trim() || target.date;
+          target.unit = lesUnit.trim() || 'Buổi học';
+          target.teacherCommentFull = lesComment.trim();
+          target.childComment = childCmt;
+          target.viSummary = lesViSummary.trim();
+          target.viHomework = lesViHomework.trim();
+          target.enContent = lesEnContent.trim();
+          if (lesMatUrl.trim()) {
+            const restMats = (target.materials || []).slice(1);
+            target.materials = [
+              {
+                id: target.materials?.[0]?.id || `m_${Date.now()}`,
+                type: lesMatType,
+                title: lesMatTitle.trim() || (lesMatType === 'video' ? 'Video bài học' : 'Tài liệu đính kèm'),
+                url: lesMatUrl.trim(),
+                desc: lesUnit.trim()
+              },
+              ...restMats
+            ];
+          }
+        }
+      } else {
+        const mats = [];
+        if (lesMatUrl.trim()) {
+          mats.push({
+            id: `m_${Date.now()}`,
+            type: lesMatType,
+            title: lesMatTitle.trim() || (lesMatType === 'video' ? 'Video bài học' : 'Tài liệu đính kèm'),
+            url: lesMatUrl.trim(),
+            desc: lesUnit.trim()
+          });
+        }
         cls.lessons.unshift({
           id: `les_${Date.now()}`,
           date: lesDate.trim() || new Date().toLocaleDateString('vi-VN'),
@@ -159,18 +455,13 @@ export default function ExtraStudyPanel({
           viHomework: lesViHomework.trim(),
           enContent: lesEnContent.trim(),
           done: false,
+          source: 'manual',
           createdAt: Date.now(),
           materials: mats
         });
       }
-    }, `📝 Đã thêm dặn dò mới cho ${activeChild.name}!`);
-    setLesUnit('');
-    setLesComment('');
-    setLesViSummary('');
-    setLesViHomework('');
-    setLesEnContent('');
-    setLesMatTitle('');
-    setLesMatUrl('');
+    }, editingLessonId ? '✅ Đã cập nhật buổi học!' : `📝 Đã thêm dặn dò mới cho ${activeChild.name}!`);
+    resetLessonForm();
     setOpenDrawer('');
   };
 
@@ -178,11 +469,13 @@ export default function ExtraStudyPanel({
     () =>
       generatePersonalAppsScript({
         firebaseDbUrl,
+        firebaseApiKey,
+        userEmail,
         familyUid,
         ntfyTopic,
         children
       }),
-    [firebaseDbUrl, familyUid, ntfyTopic, children]
+    [firebaseDbUrl, firebaseApiKey, userEmail, familyUid, ntfyTopic, children]
   );
 
   return (
@@ -201,6 +494,7 @@ export default function ExtraStudyPanel({
               onClick={() => {
                 setSelectedChildId(c.id);
                 setSelectedClassId('');
+                setSyncNotice(null);
                 setEditKeywordDraft(c.commentKeyword || c.name || '');
               }}
             >
@@ -218,40 +512,112 @@ export default function ExtraStudyPanel({
             setOpenDrawer(openDrawer === 'manage' ? '' : 'manage');
           }}
         >
-          ⚙️ Lớp &amp; Link Sheet
+          ⚙️ Lớp &amp; Link
         </button>
       </div>
 
       {/* 2. Per-Child Class Selector + Action Toolbar */}
       <div className="card compact-card" style={{ borderLeft: `4px solid ${activeChild.color}` }}>
-        <div className="row" style={{ justifyContent: 'space-between', marginBottom: 8 }}>
-          <div style={{ flex: 1, minWidth: 150 }}>
-            <b style={{ fontSize: 14.5 }}>
-              {activeChild.avatar} Dặn dò học thêm — {activeChild.name}
-            </b>
-            <div style={{ fontSize: 11.5, color: 'var(--muted)' }}>
-              Tự lọc nhận xét tên: <b style={{ color: 'var(--amber)' }}>"{activeChild.commentKeyword || activeChild.name}"</b>
-              {activeClass?.lastSyncAt > 0 && (
-                <span> • Đồng bộ {new Date(activeClass.lastSyncAt).toLocaleString('vi-VN', { hour: '2-digit', minute: '2-digit', day: '2-digit', month: '2-digit' })}</span>
-              )}
-            </div>
-          </div>
-          <div className="row" style={{ gap: 5 }}>
-            <button
-              className="sm primary"
-              onClick={() => setOpenDrawer(openDrawer === 'add_lesson' ? '' : 'add_lesson')}
-            >
-              ＋ Bài mới
-            </button>
-            <button
-              className="sm ghost"
-              title="Cài đồng bộ tự động Google Sheet 0đ"
-              onClick={() => setOpenDrawer(openDrawer === 'script' ? '' : 'script')}
-            >
-              🔗 Auto Sheet
-            </button>
+        <div style={{ marginBottom: 8 }}>
+          <b style={{ fontSize: 14.5 }}>
+            {activeChild.avatar} Dặn dò học thêm — {activeChild.name}
+          </b>
+          <div style={{ fontSize: 11.5, color: 'var(--muted)' }}>
+            Tự lọc nhận xét tên: <b style={{ color: 'var(--amber)' }}>"{activeChild.commentKeyword || activeChild.name}"</b>
+            {activeClass?.lastSyncAt > 0 && (
+              <span> • Cập nhật {new Date(activeClass.lastSyncAt).toLocaleString('vi-VN', { hour: '2-digit', minute: '2-digit', day: '2-digit', month: '2-digit' })}</span>
+            )}
           </div>
         </div>
+
+        {/* Action buttons row */}
+        <div className="row" style={{ gap: 5, marginBottom: 8 }}>
+          {activeClass?.sheetUrl && (
+            <button
+              className="sm cyan"
+              disabled={syncing}
+              onClick={handleSyncActiveClassNow}
+            >
+              {syncing ? '⏳ Đang tải...' : '🔄 Cập nhật'}
+            </button>
+          )}
+          {totalLinkedClasses > 1 && (
+            <button
+              className="sm cyan"
+              disabled={syncing}
+              onClick={handleSyncAllClasses}
+            >
+              🔄 Tất cả ({totalLinkedClasses})
+            </button>
+          )}
+          <button
+            className={`sm ${openDrawer === 'paste' ? 'primary' : 'amber'}`}
+            onClick={() => setOpenDrawer(openDrawer === 'paste' ? '' : 'paste')}
+          >
+            📋 Dán Sheet/Doc
+          </button>
+          <button
+            className={`sm ${openDrawer === 'add_lesson' && !editingLessonId ? 'primary' : 'ghost'}`}
+            onClick={() => {
+              resetLessonForm();
+              setOpenDrawer(openDrawer === 'add_lesson' && !editingLessonId ? '' : 'add_lesson');
+            }}
+          >
+            ＋ Bài mới
+          </button>
+          <button
+            className={`sm ${openDrawer === 'script' ? 'primary' : 'ghost'}`}
+            title="Cài đồng bộ tự động Google Sheet/Doc 24/7 (0đ)"
+            onClick={() => {
+              setWebAppUrlDraft(extraStudy?.appsScriptWebAppUrl || '');
+              setOpenDrawer(openDrawer === 'script' ? '' : 'script');
+            }}
+          >
+            🔗 Auto
+          </button>
+          {onSendCommand && (
+            <button
+              className="sm ok"
+              onClick={() => {
+                onSendCommand({ type: 'SHOW_STUDY_BOARD' });
+                notify(`📺 Đang chiếu bảng học tập lên ${selectedTypeLabel}!`);
+              }}
+            >
+              📺 Chiếu TV
+            </button>
+          )}
+        </div>
+
+        {/* Live sync feedback banner */}
+        {syncNotice && (
+          <div
+            style={{
+              padding: '8px 10px',
+              borderRadius: 10,
+              marginBottom: 8,
+              fontSize: 12,
+              lineHeight: 1.45,
+              background: syncNotice.kind === 'ok' ? 'rgba(34,197,94,.12)' : 'rgba(245,158,11,.14)',
+              border: `1px solid ${syncNotice.kind === 'ok' ? 'rgba(34,197,94,.45)' : 'rgba(245,158,11,.45)'}`,
+              color: syncNotice.kind === 'ok' ? '#86efac' : '#fcd34d'
+            }}
+          >
+            <div>{syncNotice.message}</div>
+            {syncNotice.kind === 'warn' && (
+              <div className="row" style={{ gap: 6, marginTop: 6 }}>
+                <button className="sm amber" style={{ padding: '4px 8px', fontSize: 11.5 }} onClick={() => setOpenDrawer('paste')}>
+                  📋 Dán nhanh (5s)
+                </button>
+                <button className="sm cyan" style={{ padding: '4px 8px', fontSize: 11.5 }} onClick={() => setOpenDrawer('script')}>
+                  🔗 Cài Auto 24/7
+                </button>
+                <button className="sm ghost" style={{ padding: '4px 8px', fontSize: 11.5 }} onClick={() => setSyncNotice(null)}>
+                  Đóng
+                </button>
+              </div>
+            )}
+          </div>
+        )}
 
         {/* Classes pills for this child */}
         {classes.length > 0 ? (
@@ -260,15 +626,18 @@ export default function ExtraStudyPanel({
               <span
                 key={cls.id}
                 className={`chip ${activeClass?.id === cls.id ? 'active' : ''}`}
-                onClick={() => setSelectedClassId(cls.id)}
+                onClick={() => {
+                  setSelectedClassId(cls.id);
+                  setSyncNotice(null);
+                }}
               >
-                📘 {cls.name} ({(cls.lessons || []).length})
+                {getSourceBadge(cls.sourceType, cls.sheetUrl).split(' ')[0]} {cls.name} ({(cls.lessons || []).length})
               </span>
             ))}
           </div>
         ) : (
           <div style={{ padding: '8px 10px', borderRadius: 10, background: 'rgba(56,189,248,.1)', border: '1px dashed rgba(56,189,248,.45)', fontSize: 12, marginBottom: 8 }}>
-            Chưa gắn lớp học thêm nào cho <b>{activeChild.name}</b>. Bấm <b>⚙️ Lớp &amp; Link Sheet</b> để dán link Google Sheet / Doc riêng của lớp (như <i>Coral 2-6.XLSX</i>).
+            Chưa gắn lớp học thêm nào cho <b>{activeChild.name}</b>. Bấm <b>⚙️ Lớp &amp; Link</b> để dán link Google Sheet hoặc Google Doc riêng của lớp.
           </div>
         )}
 
@@ -293,20 +662,124 @@ export default function ExtraStudyPanel({
         )}
       </div>
 
-      {/* DRAWER A: Manage Children & Per-Child Google Sheet Links */}
+      {/* DRAWER: Smart Paste / File Import from Google Sheet or Google Doc */}
+      {openDrawer === 'paste' && (
+        <div className="card compact-card" style={{ borderColor: 'rgba(245,158,11,.55)' }}>
+          <div className="row" style={{ justifyContent: 'space-between', marginBottom: 6 }}>
+            <b style={{ fontSize: 14, color: '#fcd34d' }}>
+              📋 Cập nhật nhanh từ Google Sheet / Google Doc ({activeClass?.name || activeChild.name})
+            </b>
+            <button className="sm ghost" onClick={() => setOpenDrawer('')}>✕</button>
+          </div>
+          <div style={{ fontSize: 11.5, color: 'var(--muted)', lineHeight: 1.45, marginBottom: 8 }}>
+            Dùng tốt nhất cho cả file <b>Chỉ xem / chia sẻ riêng email</b>: Mở Sheet hoặc Doc của cô → <b>Ctrl+A / Ctrl+C</b> rồi dán vào ô dưới (giữ nguyên đủ link video/tài liệu &amp; không làm mất dấu ✅ Đã xong!):
+          </div>
+
+          <div
+            contentEditable
+            suppressContentEditableWarning
+            onPaste={(e) => {
+              e.preventDefault();
+              const html = e.clipboardData.getData('text/html') || '';
+              const text = e.clipboardData.getData('text/plain') || '';
+              setPasteHtml(html);
+              setPasteText(text);
+              setPasteSourceHint('');
+            }}
+            style={{
+              minHeight: 74,
+              maxHeight: 130,
+              overflowY: 'auto',
+              padding: '9px 10px',
+              borderRadius: 10,
+              border: '1.5px dashed rgba(245,158,11,.55)',
+              background: 'rgba(15,23,42,.45)',
+              fontSize: 12,
+              color: 'var(--muted)',
+              marginBottom: 8
+            }}
+          >
+            {pasteHtml || pasteText
+              ? `✓ Đã nhận nội dung dán (${pasteHtml ? 'giữ nguyên định dạng & hyperlink' : 'văn bản thuần'}) — xem trước ${pastedPreview.length} buổi bên dưới.`
+              : '👆 Chạm vào đây và bấm Dán (Ctrl+V) bảng Google Sheet hoặc nội dung Google Doc...'}
+          </div>
+
+          <textarea
+            rows={3}
+            placeholder="Hoặc dán trực tiếp văn bản/CSV/TSV vào đây..."
+            value={pasteText}
+            onChange={(e) => {
+              setPasteHtml('');
+              setPasteText(e.target.value);
+              setPasteSourceHint('');
+            }}
+            style={{ width: '100%', marginBottom: 8, fontSize: 12 }}
+          />
+
+          <div className="row" style={{ gap: 6, marginBottom: 8, justifyContent: 'space-between' }}>
+            <label className="chip active" style={{ display: 'inline-flex', alignItems: 'center', gap: 4 }}>
+              📂 Nhập file .csv / .html / .txt
+              <input type="file" accept=".csv,.tsv,.html,.htm,.txt" onChange={handleImportFile} style={{ display: 'none' }} />
+            </label>
+            {(pasteHtml || pasteText) && (
+              <button
+                className="sm ghost"
+                onClick={() => {
+                  setPasteHtml('');
+                  setPasteText('');
+                  setPasteSourceHint('');
+                }}
+              >
+                Xóa nội dung dán
+              </button>
+            )}
+          </div>
+
+          {pastedPreview.length > 0 && (
+            <div className="schedule-box" style={{ marginBottom: 8 }}>
+              <b style={{ fontSize: 12.5, display: 'block', marginBottom: 6, color: '#86efac' }}>
+                ✨ Xem trước nhận diện ({pastedPreview.length} buổi học — mới nhất lên đầu):
+              </b>
+              <div style={{ display: 'flex', flexDirection: 'column', gap: 5, maxHeight: 200, overflowY: 'auto' }}>
+                {pastedPreview.slice(0, 6).map((l, i) => (
+                  <div key={i} style={{ padding: '6px 8px', borderRadius: 8, background: 'var(--card)', border: '1px solid var(--border)', fontSize: 11.5 }}>
+                    <div className="row" style={{ gap: 5 }}>
+                      {l.date && <span className="badge live">{l.date}</span>}
+                      <b>{l.unit}</b>
+                      {l.childComment && <span className="badge amber">🌟 Có nhắc {activeChild.name}</span>}
+                      {(l.materials || []).length > 0 && <span className="badge">{l.materials.length} link</span>}
+                    </div>
+                    {l.viHomework && <div style={{ marginTop: 3, color: 'var(--cyan)' }}>📌 BTVN: {l.viHomework.slice(0, 90)}</div>}
+                  </div>
+                ))}
+              </div>
+            </div>
+          )}
+
+          <button
+            className="primary"
+            style={{ width: '100%' }}
+            disabled={pastedPreview.length === 0 || !activeClass}
+            onClick={handleApplyPastedLessons}
+          >
+            ✅ Cập nhật {pastedPreview.length > 0 ? `${pastedPreview.length} buổi` : ''} vào {activeClass?.name || 'lớp'}
+          </button>
+        </div>
+      )}
+
+      {/* DRAWER A: Manage Children & Per-Child Google Sheet / Doc Links */}
       {openDrawer === 'manage' && (
         <div className="card compact-card">
           <div className="row" style={{ justifyContent: 'space-between', marginBottom: 8 }}>
-            <b style={{ fontSize: 14 }}>⚙️ Quản lý lớp &amp; link Google Sheet cho {activeChild.avatar} {activeChild.name}</b>
+            <b style={{ fontSize: 14 }}>⚙️ Quản lý lớp &amp; link Google Sheet/Doc cho {activeChild.avatar} {activeChild.name}</b>
             <button className="sm ghost" onClick={() => setOpenDrawer('')}>✕</button>
           </div>
 
-          {/* Child name keyword for auto-highlight */}
           <div className="row" style={{ gap: 6, marginBottom: 10 }}>
             <input
               value={editKeywordDraft}
               onChange={(e) => setEditKeywordDraft(e.target.value)}
-              placeholder="Tên con trong nhận xét cô (vd: Thái Hà)"
+              placeholder="Tên con, tên viết tắt (vd: Minh Nhật, Nhật)"
               style={{ flex: 1, fontSize: 12 }}
             />
             <button
@@ -322,38 +795,77 @@ export default function ExtraStudyPanel({
             </button>
           </div>
 
-          {/* Existing classes for active child */}
-          {classes.map((cls) => (
-            <div key={cls.id} className="study-item-row" style={{ alignItems: 'flex-start' }}>
-              <div style={{ flex: 1, minWidth: 0 }}>
-                <b style={{ fontSize: 13 }}>📘 {cls.name}</b>
-                {cls.sheetUrl ? (
-                  <div style={{ fontSize: 11, color: 'var(--cyan)', wordBreak: 'break-all', marginTop: 2 }}>
-                    🔗 {cls.sheetUrl.slice(0, 72)}{cls.sheetUrl.length > 72 ? '...' : ''}
-                    {cls.sheetGid && <span> (gid={cls.sheetGid})</span>}
-                  </div>
+          {classes.map((cls) => {
+            const isEditing = editingClassId === cls.id;
+            return (
+              <div key={cls.id} className="study-item-row" style={{ flexDirection: 'column', alignItems: 'stretch', gap: 6 }}>
+                {isEditing ? (
+                  <>
+                    <input
+                      value={editClassName}
+                      onChange={(e) => setEditClassName(e.target.value)}
+                      placeholder="Tên lớp"
+                      style={{ width: '100%', fontSize: 12.5 }}
+                    />
+                    <input
+                      value={editClassUrl}
+                      onChange={(e) => setEditClassUrl(e.target.value)}
+                      placeholder="Link Google Sheet (#gid=...) hoặc Google Doc"
+                      style={{ width: '100%', fontSize: 11.5, fontFamily: 'monospace' }}
+                    />
+                    <div className="row" style={{ gap: 5, justifyContent: 'flex-end' }}>
+                      <button className="sm ghost" onClick={() => setEditingClassId('')}>Hủy</button>
+                      <button className="sm primary" onClick={() => handleSaveEditClass(cls.id)}>💾 Lưu link</button>
+                    </div>
+                  </>
                 ) : (
-                  <div style={{ fontSize: 11, color: 'var(--muted)' }}>Nhập thủ công (chưa dán link Sheet)</div>
+                  <div className="row" style={{ justifyContent: 'space-between', alignItems: 'flex-start', width: '100%' }}>
+                    <div style={{ flex: 1, minWidth: 0 }}>
+                      <div className="row" style={{ gap: 6 }}>
+                        <b style={{ fontSize: 13 }}>{cls.name}</b>
+                        <span className="badge">{getSourceBadge(cls.sourceType, cls.sheetUrl)}</span>
+                      </div>
+                      {cls.sheetUrl ? (
+                        <div style={{ fontSize: 11, color: 'var(--cyan)', wordBreak: 'break-all', marginTop: 2 }}>
+                          🔗 {cls.sheetUrl.slice(0, 72)}{cls.sheetUrl.length > 72 ? '...' : ''}
+                          {cls.sheetGid && <span> (gid={cls.sheetGid})</span>}
+                        </div>
+                      ) : (
+                        <div style={{ fontSize: 11, color: 'var(--muted)' }}>Nhập thủ công (chưa dán link Sheet/Doc)</div>
+                      )}
+                    </div>
+                    <div className="row" style={{ gap: 4, flexShrink: 0 }}>
+                      <button
+                        className="sm ghost"
+                        onClick={() => {
+                          setEditingClassId(cls.id);
+                          setEditClassName(cls.name);
+                          setEditClassUrl(cls.sheetUrl || '');
+                        }}
+                      >
+                        ✏️
+                      </button>
+                      <button
+                        className="sm danger"
+                        onClick={() => {
+                          if (!window.confirm(`Xóa lớp "${cls.name}" của ${activeChild.name}?`)) return;
+                          commit((st) => {
+                            const ch = st.children.find((x) => x.id === activeChild.id);
+                            if (ch) ch.classes = ch.classes.filter((x) => x.id !== cls.id);
+                          }, `Đã xóa lớp ${cls.name}`);
+                        }}
+                      >
+                        🗑️
+                      </button>
+                    </div>
+                  </div>
                 )}
               </div>
-              <button
-                className="sm danger"
-                onClick={() => {
-                  if (!window.confirm(`Xóa lớp "${cls.name}" của ${activeChild.name}?`)) return;
-                  commit((st) => {
-                    const ch = st.children.find((x) => x.id === activeChild.id);
-                    if (ch) ch.classes = ch.classes.filter((x) => x.id !== cls.id);
-                  }, `Đã xóa lớp ${cls.name}`);
-                }}
-              >
-                🗑️
-              </button>
-            </div>
-          ))}
+            );
+          })}
 
-          {/* Add new class with Google Sheet / Doc URL */}
           <div className="schedule-box" style={{ marginTop: 8, marginBottom: 10 }}>
-            <b style={{ fontSize: 12.5, display: 'block', marginBottom: 6 }}>➕ Gắn thêm lớp học thêm &amp; link Google Sheet/Doc</b>
+            <b style={{ fontSize: 12.5, display: 'block', marginBottom: 6 }}>➕ Gắn thêm lớp học thêm &amp; link Google Sheet / Doc</b>
             <input
               placeholder="Tên lớp (vd: Tiếng Anh Coral 2-6)"
               value={newClassName}
@@ -361,7 +873,7 @@ export default function ExtraStudyPanel({
               style={{ width: '100%', marginBottom: 6, fontSize: 12.5 }}
             />
             <input
-              placeholder="Dán link Google Sheet đúng tab lớp (có #gid=...) hoặc Google Doc"
+              placeholder="Dán link Google Sheet đúng tab (#gid=...) hoặc Google Doc"
               value={newClassUrl}
               onChange={(e) => setNewClassUrl(e.target.value)}
               style={{ width: '100%', marginBottom: 6, fontSize: 12, fontFamily: 'monospace' }}
@@ -371,9 +883,15 @@ export default function ExtraStudyPanel({
             </button>
           </div>
 
-          {/* Add another child profile */}
           <div style={{ paddingTop: 8, borderTop: '1px solid var(--border)' }}>
-            <b style={{ fontSize: 12.5, display: 'block', marginBottom: 6 }}>👶 Thêm hồ sơ cháu khác</b>
+            <div className="row" style={{ justifyContent: 'space-between', marginBottom: 6 }}>
+              <b style={{ fontSize: 12.5 }}>👶 Hồ sơ cháu khác</b>
+              {missingStudyChildren.length > 0 && (
+                <button className="sm cyan" style={{ padding: '3px 8px', fontSize: 11.5 }} onClick={handleSyncChildrenFromTkb}>
+                  🔄 Đồng bộ {missingStudyChildren.length} bé từ TKB
+                </button>
+              )}
+            </div>
             <div className="row" style={{ gap: 5 }}>
               <select value={newChildAvatar} onChange={(e) => setNewChildAvatar(e.target.value)} style={{ width: 54 }}>
                 {CHILD_AVATARS.map((em) => <option key={em} value={em}>{em}</option>)}
@@ -382,21 +900,18 @@ export default function ExtraStudyPanel({
               <input placeholder="Tên lọc nhận xét" value={newChildKeyword} onChange={(e) => setNewChildKeyword(e.target.value)} style={{ width: 110 }} />
               <button className="sm ok" onClick={handleAddChild}>+ Thêm</button>
             </div>
-            {studyChildren.length > 0 && (
-              <div style={{ fontSize: 11, color: 'var(--muted)', marginTop: 6 }}>
-                💡 Mẹo: Đặt tên cháu trùng với tab TKB để Bảng TV tự ghép bài học thêm đúng từng bạn!
-              </div>
-            )}
           </div>
         </div>
       )}
 
-      {/* DRAWER B: Add Lesson / Paste Homework Manually */}
+      {/* DRAWER B: Add or Edit Lesson Manually */}
       {openDrawer === 'add_lesson' && (
         <div className="card compact-card">
           <div className="row" style={{ justifyContent: 'space-between', marginBottom: 8 }}>
-            <b style={{ fontSize: 14 }}>📝 Thêm thông báo buổi học mới ({activeClass?.name || activeChild.name})</b>
-            <button className="sm ghost" onClick={() => setOpenDrawer('')}>✕</button>
+            <b style={{ fontSize: 14 }}>
+              {editingLessonId ? `✏️ Sửa buổi học (${activeClass?.name || activeChild.name})` : `📝 Thêm buổi học mới (${activeClass?.name || activeChild.name})`}
+            </b>
+            <button className="sm ghost" onClick={() => { resetLessonForm(); setOpenDrawer(''); }}>✕</button>
           </div>
           <div className="row" style={{ gap: 6, marginBottom: 6 }}>
             <input placeholder="Ngày (vd: 28/12/26)" value={lesDate} onChange={(e) => setLesDate(e.target.value)} style={{ width: 110 }} />
@@ -438,25 +953,46 @@ export default function ExtraStudyPanel({
             <input placeholder="Tên video/file" value={lesMatTitle} onChange={(e) => setLesMatTitle(e.target.value)} style={{ flex: 1, minWidth: 100 }} />
             <input placeholder="Dán link YouTube / Drive..." value={lesMatUrl} onChange={(e) => setLesMatUrl(e.target.value)} style={{ flex: 1.3, minWidth: 130 }} />
           </div>
-          <button className="primary" style={{ width: '100%' }} onClick={handleAddLessonManual}>
-            💾 Lưu thông báo &amp; Đồng bộ Bố/Mẹ
+          <button className="primary" style={{ width: '100%' }} onClick={handleSaveLessonManual}>
+            💾 {editingLessonId ? 'Lưu chỉnh sửa buổi học' : 'Lưu thông báo & Đồng bộ Bố/Mẹ'}
           </button>
         </div>
       )}
 
-      {/* DRAWER C: 0 VND Google Apps Script Auto-Sync Kit */}
+      {/* DRAWER C: 0 VND Google Apps Script Auto-Sync Kit (Sheet + .XLSX + Doc + Web App) */}
       {openDrawer === 'script' && (
         <div className="card compact-card" style={{ borderColor: 'rgba(56,189,248,.55)' }}>
           <div className="row" style={{ justifyContent: 'space-between', marginBottom: 6 }}>
-            <b style={{ fontSize: 14, color: 'var(--cyan)' }}>🔗 Tự động đọc Google Sheet / .XLSX 24/7 (0 VNĐ)</b>
+            <b style={{ fontSize: 14, color: 'var(--cyan)' }}>🔗 Auto đồng bộ Sheet / .XLSX / Google Doc 24/7 (0 VNĐ)</b>
             <button className="sm ghost" onClick={() => setOpenDrawer('')}>✕</button>
           </div>
           <div style={{ fontSize: 12, color: 'var(--muted)', lineHeight: 1.5, marginBottom: 8 }}>
-            Script chạy bằng chính tài khoản Google của bố/mẹ (đọc được cả file <b>Chỉ xem / chia sẻ riêng email</b> như <i>Coral 2-6.XLSX</i>, giữ đủ link ảnh &amp; video, tự báo sớm khi có bài mới):
-            <br />1. Gắn link Google Sheet các lớp cho từng cháu ở mục <b>⚙️ Lớp &amp; Link Sheet</b>.
-            <br />2. Bấm <b>📋 Copy Script đã điền sẵn</b> → dán vào <a href="https://script.google.com" target="_blank" rel="noopener noreferrer" style={{ color: 'var(--cyan)' }}>script.google.com ↗</a>.
-            <br />3. Bật <b>Dịch vụ → Drive API (v3)</b>, điền Email/MK TV Guard vào đầu file, rồi bấm <b>Chạy `installTrigger`</b> 1 lần duy nhất!
+            ✨ <b>Google Sheet mở quyền xem qua link</b> đã được TV Guard <b>tự động cập nhật thẳng trên Web (0 cần cài đặt!)</b> mỗi khi bạn mở tab Học tập.
+            <br />Script bên dưới chỉ cần khi bạn muốn <b>báo sớm 24/7 qua điện thoại</b> hoặc <b>tự lấy link video ẩn trong file .XLSX/riêng tư</b> (đã điền sẵn API Key, Email &amp; danh sách lớp):
+            <br />1. Bấm <b>📋 Copy Script</b> → dán vào <a href="https://script.google.com" target="_blank" rel="noopener noreferrer" style={{ color: 'var(--cyan)' }}>script.google.com ↗</a>.
+            <br />2. Bật <b>Dịch vụ → Drive API (v3)</b> → điền <code>FIREBASE_PASSWORD</code> → Chạy <b>`installTrigger`</b> 1 lần.
+            <br />3. <i>(Tùy chọn)</i> Triển khai làm <b>Ứng dụng web</b> và dán URL <code>.../exec</code> bên dưới để bấm <b>🔄 Cập nhật</b> lấy đủ link video ngay trên điện thoại!
           </div>
+
+          <div className="row" style={{ gap: 5, marginBottom: 8 }}>
+            <input
+              placeholder="URL Apps Script Web App (.../exec) để cập nhật tức thì"
+              value={webAppUrlDraft}
+              onChange={(e) => setWebAppUrlDraft(e.target.value)}
+              style={{ flex: 1, fontSize: 11.5, fontFamily: 'monospace' }}
+            />
+            <button
+              className="sm cyan"
+              onClick={() =>
+                commit((st) => {
+                  st.appsScriptWebAppUrl = webAppUrlDraft.trim();
+                }, '✅ Đã lưu URL Apps Script Web App!')
+              }
+            >
+              Lưu URL
+            </button>
+          </div>
+
           <div className="row" style={{ gap: 6, marginBottom: 8 }}>
             <button
               className="sm primary"
@@ -464,7 +1000,7 @@ export default function ExtraStudyPanel({
               onClick={async () => {
                 try {
                   await navigator.clipboard.writeText(generatedScript);
-                  notify('✅ Đã copy Google Apps Script (đã điền sẵn danh sách lớp nhà bạn)!');
+                  notify('✅ Đã copy Google Apps Script (đã điền sẵn API Key, Email & lớp nhà bạn)!');
                 } catch {
                   notify('⚠️ Không tự copy được — hãy bôi đen khung code bên dưới.');
                 }
@@ -496,7 +1032,7 @@ export default function ExtraStudyPanel({
         <div>
           {lessons.length === 0 ? (
             <div className="card compact-card" style={{ textAlign: 'center', color: 'var(--muted)', fontSize: 13 }}>
-              Chưa có buổi học nào trong lớp <b>{activeClass.name}</b>. Bấm <b>＋ Bài mới</b> để nhập tay hoặc <b>🔗 Auto Sheet</b> để tự động lấy từ Google Sheet của cô!
+              Chưa có buổi học nào trong lớp <b>{activeClass.name}</b>. Bấm <b>📋 Dán Sheet/Doc</b> để nhập trong 5 giây, <b>🔄 Cập nhật</b> nếu file công khai, hoặc <b>🔗 Auto</b> để tự chạy 24/7!
             </div>
           ) : (
             lessons.map((l, idx) => {
@@ -516,7 +1052,7 @@ export default function ExtraStudyPanel({
                       <b style={{ fontSize: 13.5 }}>{l.unit || 'Buổi học'}</b>
                       {isNewest && <span className="badge red">MỚI</span>}
                     </div>
-                    <div className="row" style={{ gap: 5 }}>
+                    <div className="row" style={{ gap: 4 }}>
                       <button
                         className={`sm ${l.done ? 'ok' : 'ghost'}`}
                         style={{ padding: '4px 8px', fontSize: 11.5 }}
@@ -534,6 +1070,14 @@ export default function ExtraStudyPanel({
                       <button
                         className="sm ghost"
                         style={{ padding: '4px 7px', fontSize: 11 }}
+                        title="Sửa buổi học"
+                        onClick={() => handleOpenEditLesson(l)}
+                      >
+                        ✏️
+                      </button>
+                      <button
+                        className="sm ghost"
+                        style={{ padding: '4px 7px', fontSize: 11 }}
                         onClick={() =>
                           commit((st) => {
                             const ch = st.children.find((x) => x.id === activeChild.id);
@@ -547,7 +1091,6 @@ export default function ExtraStudyPanel({
                     </div>
                   </div>
 
-                  {/* Highlighted Child-Specific Teacher Comment */}
                   {(childCmt || l.teacherCommentFull) && (
                     <div
                       style={{
@@ -578,7 +1121,6 @@ export default function ExtraStudyPanel({
                     </div>
                   )}
 
-                  {/* Vietnamese Lesson & Homework */}
                   {l.viSummary && (
                     <div style={{ fontSize: 12.5, lineHeight: 1.5, marginBottom: 6 }}>
                       <b>Nội dung:</b> {l.viSummary}
@@ -616,7 +1158,6 @@ export default function ExtraStudyPanel({
                     </div>
                   )}
 
-                  {/* Inline Attachments (Open in Lightbox without losing scroll!) */}
                   {(l.materials || []).length > 0 && (
                     <div style={{ paddingTop: 6, borderTop: '1px solid var(--border)', display: 'flex', flexDirection: 'column', gap: 6 }}>
                       {(l.materials || []).map((m) => (
@@ -712,7 +1253,7 @@ export default function ExtraStudyPanel({
         </div>
       )}
 
-      {/* IN-APP LIGHTBOX MODAL (View Video / Drive Image without losing scroll position!) */}
+      {/* IN-APP LIGHTBOX MODAL */}
       {lightboxItem && (() => {
         const res = resolveEmbedUrl(lightboxItem.url);
         return (

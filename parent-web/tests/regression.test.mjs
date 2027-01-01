@@ -1,0 +1,345 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+import {
+  DEFAULT_AUTO_CONTEXT,
+  normalizeAutoContext,
+  getActiveContextSlotNow
+} from '../src/utils/autoContextHelper.js';
+import {
+  createDefaultExtraStudy,
+  extractChildComment,
+  generatePersonalAppsScript,
+  getLatestExtraNotificationSummary,
+  mergeSyncedLessons,
+  normalizeExtraStudy,
+  parseGoogleSheetUrl,
+  parseGvizTableToLessons,
+  parsePastedSheetOrDoc
+} from '../src/utils/extraStudyHelper.js';
+
+const __filename = fileURLToPath(import.meta.url);
+const __dirname = path.dirname(__filename);
+const ROOT = path.resolve(__dirname, '..', '..');
+
+function readRepoFile(relPath) {
+  return fs.readFileSync(path.join(ROOT, relPath), 'utf8');
+}
+
+// ==================== 1. Helper Logic Tests ====================
+
+test('autoContextHelper normalizes slots and finds active slot safely', () => {
+  const norm = normalizeAutoContext(null);
+  assert.equal(norm.enabled, true);
+  assert.equal(norm.exemptTvSports, true);
+  assert.equal(norm.kidsYoutubeOnlyAutoLock, true);
+  assert.ok(Array.isArray(norm.slots) && norm.slots.length >= 5);
+
+  const slot = getActiveContextSlotNow(DEFAULT_AUTO_CONTEXT);
+  assert.ok(slot && typeof slot.title === 'string' && slot.title.length > 0);
+});
+
+test('extraStudyHelper creates and normalizes per-child structure safely', () => {
+  const base = createDefaultExtraStudy([{ id: 'c1', name: 'Thai Ha' }]);
+  const norm = normalizeExtraStudy(base, [{ id: 'c1', name: 'Thai Ha' }]);
+  assert.ok(norm && typeof norm === 'object');
+  const summary = getLatestExtraNotificationSummary(norm);
+  assert.equal(summary === null || typeof summary === 'object', true);
+});
+
+// ==================== 2. Android Regression Contract Guards ====================
+
+test('LockOverlayActivity uses PolicyEngine.shouldDismissLockScreen and clears deviceForceLocked', () => {
+  const src = readRepoFile('tv-agent/app/src/main/java/com/tvguard/parental/ui/LockOverlayActivity.kt');
+  assert.match(src, /PolicyEngine\.shouldDismissLockScreen\(/);
+  assert.match(src, /PolicyRepository\.setDeviceForceLocked\(false\)/);
+  assert.match(src, /if \(targetPackage\.isNotBlank\(\) && targetPackage != "__DEVICE_SCREEN__"\)/);
+});
+
+test('FirebaseCloudSync persists deviceForceLocked and syncs custom Shorts options', () => {
+  const src = readRepoFile('tv-agent/app/src/main/java/com/tvguard/parental/remote/FirebaseCloudSync.kt');
+  assert.match(src, /"LOCK_NOW"\s*->[\s\S]*?PolicyRepository\.setDeviceForceLocked\(true\)/);
+  assert.match(src, /"UNLOCK_NOW"\s*->[\s\S]*?PolicyRepository\.setDeviceForceLocked\(false\)/);
+  assert.match(src, /"CLEAN_UNLOCK"\s*->[\s\S]*?PolicyRepository\.setDeviceForceLocked\(false\)/);
+  assert.match(src, /"deviceForceLocked"/);
+  assert.match(src, /"shortActionMode"/);
+  assert.match(src, /"shortTargetApps"/);
+});
+
+test('AppMonitorAccessibilityService guards Shorts on BOTH TV and Tablet without skipping TV', () => {
+  const src = readRepoFile('tv-agent/app/src/main/java/com/tvguard/parental/service/AppMonitorAccessibilityService.kt');
+  assert.doesNotMatch(src, /if \(!isTabletDevice\) return\s*\r?\n\s*if \(pkg in tabletContentWatchPackages\)/);
+  assert.match(src, /com\.google\.android\.youtube\.tv/);
+  assert.match(src, /bounceShortsFromMediaMonitor/);
+  assert.match(src, /PolicyRepository\.setDeviceForceLocked\(true\)/);
+});
+
+test('MediaContentMonitorService respects BACK_SKIP Shorts mode', () => {
+  const src = readRepoFile('tv-agent/app/src/main/java/com/tvguard/parental/service/MediaContentMonitorService.kt');
+  assert.match(src, /SHORT_ACTION_BACK_SKIP/);
+  assert.match(src, /bounceShortsFromMediaMonitor/);
+});
+
+// ==================== 3. Parent-Web Feature Contract Guards ====================
+
+test('WarningFilterTab exposes full custom Shorts controls and auto-enables cfEnabled', () => {
+  const src = readRepoFile('parent-web/src/components/WarningFilterTab.jsx');
+  assert.match(src, /cfShortActionMode/);
+  assert.match(src, /cfShortTargetApps/);
+  assert.match(src, /BACK_SKIP/);
+  assert.match(src, /LOCK_PIN/);
+  assert.match(src, /type="number"[\s\S]*?max=\{600\}/);
+  assert.match(src, /setCfEnabled\(true\)/);
+  assert.match(src, /onSaveContentFilter\(\{\}, deviceCount > 1\)/);
+});
+
+test('ControlTab preserves Lock, Clean Unlock, deviceForceLocked, and Shorts filter shortcut', () => {
+  const src = readRepoFile('parent-web/src/components/ControlTab.jsx');
+  assert.match(src, /st\.deviceForceLocked/);
+  assert.match(src, /type:\s*'LOCK_NOW'/);
+  assert.match(src, /type:\s*'CLEAN_UNLOCK'/);
+  assert.match(src, /onQuickToggleShortsFilter/);
+  assert.match(src, /onGoTab\('warning', 'filter'\)/);
+});
+
+test('AppsScheduleTab preserves CUSTOM_DAYS bedtime and extraSlots', () => {
+  const src = readRepoFile('parent-web/src/components/AppsScheduleTab.jsx');
+  assert.match(src, /CUSTOM_DAYS/);
+  assert.match(src, /bedExtraSlots/);
+  assert.match(src, /onSaveBedtimeFull/);
+});
+
+test('Version numbers stay synchronized across Web, Android, and Service Worker cache', () => {
+  const pkg = JSON.parse(readRepoFile('parent-web/package.json'));
+  const gradle = readRepoFile('tv-agent/app/build.gradle');
+  const sw = readRepoFile('parent-web/public/sw.js');
+
+  const verNameMatch = gradle.match(/versionName\s+'([^']+)'/);
+  assert.ok(verNameMatch, 'versionName missing in build.gradle');
+  assert.ok(
+    verNameMatch[1].startsWith(pkg.version),
+    `Version mismatch: package.json=${pkg.version} vs build.gradle=${verNameMatch[1]}`
+  );
+
+  const cacheMatch = sw.match(/tvguard-pwa-v(\d+)/);
+  assert.ok(cacheMatch && Number(cacheMatch[1]) >= 27, 'sw.js cache version must be >= tvguard-pwa-v27');
+});
+
+// ==================== 4. Extra Study Google Sheet & Doc Sync Tests ====================
+
+test('parseGoogleSheetUrl supports Sheet gid, Google Doc tab, and Drive file URLs', () => {
+  const sheet = parseGoogleSheetUrl('https://docs.google.com/spreadsheets/d/ABC123xyz/edit?gid=386358239#gid=386358239');
+  assert.equal(sheet.valid, true);
+  assert.equal(sheet.type, 'sheet');
+  assert.equal(sheet.fileId, 'ABC123xyz');
+  assert.equal(sheet.gid, '386358239');
+
+  const doc = parseGoogleSheetUrl('https://docs.google.com/document/d/DOC999/edit?tab=t.0');
+  assert.equal(doc.valid, true);
+  assert.equal(doc.type, 'doc');
+  assert.equal(doc.fileId, 'DOC999');
+  assert.equal(doc.tabId, 't.0');
+
+  const drv = parseGoogleSheetUrl('https://drive.google.com/file/d/DRV777/view');
+  assert.equal(drv.valid, true);
+  assert.equal(drv.type, 'drive');
+  assert.equal(drv.fileId, 'DRV777');
+});
+
+test('parsePastedSheetOrDoc parses Google Sheet HTML table with hyperlinks and child comment', () => {
+  const html = `
+    <table>
+      <tr><th>Teacher</th><th>Unit</th><th>Date</th><th>Extra Materials</th><th>Comments</th><th>Vietnamese</th></tr>
+      <tr>
+        <td>Ms. Anna</td>
+        <td>Unit 8 Lesson 1</td>
+        <td>28/12/26</td>
+        <td><a href="https://youtu.be/dQw4w9WgXcQ">Review Video</a></td>
+        <td>Cả lớp học tốt. Thái Hà phát âm rất rõ ràng!</td>
+        <td>Học từ vựng chủ đề thời tiết. BTVN: Làm trang 12 Workbook</td>
+      </tr>
+      <tr>
+        <td>Ms. Anna</td>
+        <td>Unit 8 Lesson 2</td>
+        <td>30/12/26</td>
+        <td><a href="https://drive.google.com/file/d/FILE123/view">Worksheet.png</a></td>
+        <td>Thái Hà hăng hái giơ tay.</td>
+        <td>Ôn tập thì hiện tại. BTVN: Quay video nói 1 phút</td>
+      </tr>
+    </table>
+  `;
+  const lessons = parsePastedSheetOrDoc({ html, childKeyword: 'Thái Hà' });
+  assert.equal(lessons.length, 2);
+  // Newest date (30/12/26) must come first!
+  assert.equal(lessons[0].date, '30/12/26');
+  assert.equal(lessons[0].viHomework, 'Quay video nói 1 phút');
+  assert.match(lessons[0].childComment, /Thái Hà/);
+  assert.equal(lessons[0].materials.length, 1);
+  assert.equal(lessons[0].materials[0].type, 'image');
+  assert.equal(lessons[1].materials[0].type, 'video');
+});
+
+test('parsePastedSheetOrDoc parses Google Doc notes with headings, links, BTVN, and comment', () => {
+  const html = `
+    <p>Ngày 29/12/26 - Unit 9 Speaking</p>
+    <p>Nội dung: Luyện mẫu câu hỏi đường bằng tiếng Anh.</p>
+    <p>Nhận xét: Minh Khôi đọc to, chú ý âm cuối nhé. Các bạn khác làm tốt.</p>
+    <p>BTVN: Hoàn thành bài tập online <a href="https://youtu.be/abc123def45">Video luyện nghe</a></p>
+  `;
+  const lessons = parsePastedSheetOrDoc({ html, childKeyword: 'Khôi' });
+  assert.equal(lessons.length, 1);
+  assert.equal(lessons[0].date, '29/12/26');
+  assert.match(lessons[0].childComment, /Minh Khôi/);
+  assert.match(lessons[0].viHomework, /Hoàn thành bài tập online/);
+  assert.equal(lessons[0].materials.length, 1);
+  assert.equal(lessons[0].materials[0].type, 'video');
+});
+
+test('parseGvizTableToLessons parses Google Visualization JSON response', () => {
+  const gviz = `/*O_o*/\ngoogle.visualization.Query.setResponse({"table":{"cols":[{"label":"Date"},{"label":"Unit"},{"label":"Vietnamese"},{"label":"Comments"}],"rows":[{"c":[{"v":"25/12/26"},{"v":"Unit 7"},{"v":"Ôn bài. BTVN: Trang 5"},{"v":"Thái Hà tiến bộ"}]},{"c":[{"v":"31/12/26"},{"v":"Unit 8"},{"v":"Từ mới. BTVN: Trang 8"},{"v":"Cả lớp tốt"}]}]}});`;
+  const lessons = parseGvizTableToLessons(gviz, 'Thái Hà');
+  assert.equal(lessons.length, 2);
+  assert.equal(lessons[0].date, '31/12/26');
+  assert.equal(lessons[1].viHomework, 'Trang 5');
+  assert.match(lessons[1].childComment, /Thái Hà/);
+});
+
+test('mergeSyncedLessons preserves done checkmarks and manual parent notes', () => {
+  const existing = [
+    { id: 'old_1', date: '30/12/26', unit: 'Unit 8', viHomework: 'Old HW', done: true, source: 'sheet', materials: [] },
+    { id: 'man_1', date: '29/12/26', unit: 'Ghi chú riêng bố mẹ', viHomework: 'Nhắc mang bút màu', done: false, source: 'manual', materials: [] }
+  ];
+  const incoming = [
+    { id: 'row_1', date: '30/12/26', unit: 'Unit 8', viHomework: 'Updated HW', done: false, source: 'sheet', materials: [] },
+    { id: 'row_2', date: '01/01/27', unit: 'Unit 9', viHomework: 'New HW', done: false, source: 'sheet', materials: [] }
+  ];
+  const res = mergeSyncedLessons(existing, incoming);
+  assert.equal(res.addedCount, 1);
+  assert.equal(res.updatedCount, 1);
+  const unit8 = res.lessons.find((l) => l.unit === 'Unit 8');
+  assert.equal(unit8.done, true, 'Must preserve existing done=true flag');
+  assert.equal(unit8.viHomework, 'Updated HW');
+  assert.ok(res.lessons.some((l) => l.id === 'man_1'), 'Must preserve manual parent note');
+});
+
+test('generatePersonalAppsScript includes Doc/Sheet/Live sync, doGet, and pre-fills API key & email', () => {
+  const code = generatePersonalAppsScript({
+    firebaseDbUrl: 'https://example.firebaseio.com',
+    familyUid: 'uid_test',
+    firebaseApiKey: 'AIzaTestKey123',
+    userEmail: 'parent@example.com',
+    ntfyTopic: 'tvguard-test',
+    children: [{ id: 'c1', name: 'Thái Hà', commentKeyword: 'Thái Hà', classes: [] }]
+  });
+  assert.match(code, /readClassGoogleDoc_/);
+  assert.match(code, /readLiveExtraStudy_/);
+  assert.match(code, /mergeLessons_/);
+  assert.match(code, /function doGet\(/);
+  assert.match(code, /AIzaTestKey123/);
+  assert.match(code, /parent@example\.com/);
+  assert.doesNotMatch(code, /split\(\/\(\?<=\[\.!\?;\\\\n\]\)/, 'Must not contain broken regex');
+
+  const standalone = readRepoFile('scripts/google-apps-script/ExtraStudySync.gs');
+  assert.match(standalone, /readClassGoogleDoc_/);
+  assert.match(standalone, /readLiveExtraStudy_/);
+  assert.match(standalone, /function doGet\(/);
+
+  const panel = readRepoFile('parent-web/src/components/ExtraStudyPanel.jsx');
+  assert.match(panel, /syncClassFromGoogleUrl/);
+  assert.match(panel, /parsePastedSheetOrDoc/);
+  assert.match(panel, /handleSaveEditClass/);
+  assert.match(panel, /handleOpenEditLesson/);
+  assert.match(panel, /appsScriptWebAppUrl/);
+  assert.match(panel, /handleSyncAllClasses/);
+});
+
+test('extractChildComment supports multi-alias Vietnamese names and rejects false compound names', () => {
+  // Minh Nhật / Nhật must match standalone Nhật & Minh Nhật, reject Nhật An / Nhật Minh / Chủ nhật
+  const sampleCoral = 'Nhật An viết bài rất ẩu. Chủ nhật lớp nghỉ. Minh Nhật phát âm tốt. Hôm nay Nhật cần luyện nói thêm.';
+  const hitNhat = extractChildComment(sampleCoral, 'Minh Nhật, Nhật');
+  assert.match(hitNhat, /Minh Nhật phát âm tốt/);
+  assert.match(hitNhat, /Nhật cần luyện nói thêm/);
+  assert.doesNotMatch(hitNhat, /Nhật An/);
+  assert.doesNotMatch(hitNhat, /Chủ nhật/);
+
+  const rejectOnlyOther = extractChildComment('Linh Hà, Gia Hưng, Nhật Minh chưa làm bài.', 'Minh Nhật, Nhật');
+  assert.equal(rejectOnlyOther, '');
+
+  // Minh Châu / Châu must match standalone Châu & Minh Châu, reject Châu Anh
+  const sampleBruce = 'Cô khen Châu Anh ôn bài kĩ. Anh Thư và Châu cần luyện tập đọc to hơn. Minh Châu làm tốt.';
+  const hitChau = extractChildComment(sampleBruce, 'Minh Châu, Châu');
+  assert.match(hitChau, /Anh Thư và Châu/);
+  assert.match(hitChau, /Minh Châu làm tốt/);
+  assert.doesNotMatch(hitChau, /Châu Anh/);
+});
+
+test('Bruce 5 multi-column header mapping preserves Vietnamese BTVN and skips Videos column as homework', () => {
+  const gviz = {
+    table: {
+      cols: [{ label: '' }, { label: '' }, { label: '' }, { label: '' }, { label: '' }, { label: '' }, { label: '' }, { label: '' }],
+      rows: [
+        { c: [{ v: 'Bruce Folder' }, null, null, null, null, null, null, null] },
+        {
+          c: [
+            { v: 'Teacher' }, { v: 'Unit' }, { v: 'Date' },
+            { v: 'Videos' }, { v: 'Homework & Homework Videos' },
+            { v: 'Comments about Students' }, { v: 'Lesson Content Homework' },
+            { v: 'Vietnamese Content Homework' }
+          ]
+        },
+        {
+          c: [
+            { v: 'Brian' }, { v: 'Unit 4 Lesson 1' }, { v: '19/06/26' },
+            { v: 'Unit 4.mp4' }, { v: 'HW Video.mp4' },
+            { v: 'Anh Thư và Châu cần luyện đọc to hơn.' }, { v: 'English content' },
+            { v: 'Hôm nay học bài mới. BTVN: Ôn từ vựng Unit 4.' }
+          ]
+        }
+      ]
+    }
+  };
+  const lessons = parseGvizTableToLessons(JSON.stringify(gviz), 'Minh Châu, Châu');
+  assert.equal(lessons.length, 1);
+  assert.equal(lessons[0].viHomework, 'Ôn từ vựng Unit 4.');
+  assert.match(lessons[0].childComment, /Anh Thư và Châu/);
+});
+
+test('mergeSyncedLessons keeps existing hyperlink materials when incoming JSONP refresh has none', () => {
+  const existing = [
+    {
+      id: 'row_10',
+      date: '28/12/26',
+      unit: 'Unit 8',
+      viHomework: 'Old',
+      done: true,
+      source: 'sheet',
+      materials: [{ id: 'xl_1', type: 'video', title: 'Sample.mp4', url: 'https://drive.google.com/file/d/ABC/view' }]
+    }
+  ];
+  const incoming = [
+    {
+      id: 'row_10',
+      date: '28/12/26',
+      unit: 'Unit 8',
+      viHomework: 'New HW',
+      done: false,
+      source: 'sheet',
+      materials: []
+    }
+  ];
+  const res = mergeSyncedLessons(existing, incoming);
+  assert.equal(res.lessons[0].done, true);
+  assert.equal(res.lessons[0].viHomework, 'New HW');
+  assert.equal(res.lessons[0].materials.length, 1);
+  assert.equal(res.lessons[0].materials[0].url, 'https://drive.google.com/file/d/ABC/view');
+});
+
+test('extraStudyHelper uses zero-setup browser JSONP with headers=0', () => {
+  const helperSrc = readRepoFile('parent-web/src/utils/extraStudyHelper.js');
+  assert.match(helperSrc, /fetchGvizJsonp/);
+  assert.match(helperSrc, /headers=0/);
+  assert.match(helperSrc, /direct_sheet_jsonp/);
+});

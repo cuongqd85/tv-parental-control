@@ -67,8 +67,15 @@ class AppMonitorAccessibilityService : AccessibilityService() {
         "com.android.permissioncontroller"
     )
 
-    private val tabletContentWatchPackages = setOf(
+    private val contentWatchPackages = setOf(
         "com.google.android.youtube",
+        "com.google.android.youtube.tv",
+        "com.google.android.apps.youtube.kids",
+        "io.gh.reisxd.tizentube.cobalt",
+        "com.liskovsoft.smarttubetv",
+        "com.liskovsoft.smarttubetv.beta",
+        "com.ss.android.ugc.trill",
+        "com.zhiliaoapp.musically",
         "com.android.chrome",
         "com.lenovo.browser.hd",
         "com.tcl.browser",
@@ -260,12 +267,11 @@ class AppMonitorAccessibilityService : AccessibilityService() {
                 }
                 return
             }
-            if (!isTabletDevice) return
-            if (pkg in tabletContentWatchPackages) {
+            if (pkg in contentWatchPackages) {
                 val now = SystemClock.elapsedRealtime()
-                if (now - lastContentScanMs < 400L) return
+                if (now - lastContentScanMs < 450L) return
                 lastContentScanMs = now
-                checkTabletContentUiGuard(pkg, event)
+                checkContentUiGuard(pkg, event)
             }
             return
         }
@@ -290,8 +296,8 @@ class AppMonitorAccessibilityService : AccessibilityService() {
                 return
             }
         }
-        if (isTabletDevice && pkg in tabletContentWatchPackages) {
-            if (checkTabletContentUiGuard(pkg, event)) {
+        if (pkg in contentWatchPackages) {
+            if (checkContentUiGuard(pkg, event)) {
                 return
             }
         }
@@ -662,16 +668,24 @@ class AppMonitorAccessibilityService : AccessibilityService() {
     fun triggerAutoLockNow() {
         handler.post {
             handler.removeCallbacks(autoLockRunnable)
+            if (PolicyRepository.isCleanUnlockActive()) return@post
             if (!isScreenInteractive || isVoiceOrVideoCallActive()) return@post
-            VideoWarningActivity.dismissAll(resumeMedia = false)
             val pkg = activePackage ?: PolicyRepository.currentForegroundPackage
+            val autoCtx = PolicyRepository.getAutoContextConfig()
+            if (autoCtx.enabled) {
+                val decision = PolicyRepository.evaluateAutoContextForCurrentPlayback(pkg, PolicyRepository.nowPlaying)
+                if (decision.exempt || !decision.allowAutoLock) return@post
+            }
+            VideoWarningActivity.dismissAll(resumeMedia = false)
             val target = if (pkg != null && pkg !in ignoredPackages && !isLauncherPackage(pkg)) {
                 pkg
             } else {
                 "__DEVICE_SCREEN__"
             }
+            PolicyRepository.setDeviceForceLocked(true)
             PolicyRepository.revokeTemporaryUnlock(target)
             PolicyRepository.revokeTemporaryUnlock("__DEVICE_SCREEN__")
+            WarningOverlayManager.pauseAllMedia(this)
             flushAndStopTracking()
             launchLockScreen(target, LockReason.WARNING_AUTO_LOCK)
         }
@@ -706,8 +720,14 @@ class AppMonitorAccessibilityService : AccessibilityService() {
         val reason = PolicyRepository.evaluateLockReason(pkg)
         if (reason != null) {
             if (LockOverlayActivity.activeLockedPackage != pkg) {
-                // If blocked app is still visible on screen (e.g. Android 15 delayed activity), push Home + lock!
-                runCatching { performGlobalAction(GLOBAL_ACTION_HOME) }
+                val now = SystemClock.elapsedRealtime()
+                val alreadyTriedLock = PolicyRepository.lastLockRequestPackage == pkg &&
+                    (now - lastLockLaunchMs) >= 1_200L
+                // Avoid sending TV synchronously to HOME right before LockOverlayActivity
+                // (prevents Google TV/TCL launcher from covering the lock screen).
+                if (isTabletDevice || alreadyTriedLock) {
+                    runCatching { performGlobalAction(GLOBAL_ACTION_HOME) }
+                }
                 launchLockScreen(pkg, reason)
             }
         }
@@ -784,7 +804,12 @@ class AppMonitorAccessibilityService : AccessibilityService() {
             PolicyRepository.evaluateAutoContextForCurrentPlayback(pkg, PolicyRepository.nowPlaying)
         } else null
         if (ctxDecision != null && ctxDecision.exempt) return
-        if (ctxDecision == null && !shouldCountForWarning(pkg, cfg)) return
+        if (ctxDecision != null) {
+            if (!ctxDecision.shouldWarn && !cfg.enabled) return
+            if (!ctxDecision.shouldWarn && cfg.enabled && !shouldCountForWarning(pkg, cfg)) return
+        } else if (!shouldCountForWarning(pkg, cfg)) {
+            return
+        }
 
         val today = PolicyRepository.todayDate()
         val nowElapsed = SystemClock.elapsedRealtime()
@@ -844,23 +869,40 @@ class AppMonitorAccessibilityService : AccessibilityService() {
     }
 
     /**
-     * Phase 5 (Layer 2 — Tablet-only precision UI guard):
-     * Blocks YouTube Shorts player/tab directly via View IDs on YouTube Mobile,
-     * blocks youtube.com/shorts/ & tiktok.com in Chrome/Lenovo Browser URL bar,
-     * and inspects visible channel name / title as a fallback when NotificationListener isn't active.
+     * Phase 5/11.1 (Layer 2 — TV & Tablet precision UI guard):
+     * - Respects Clean Unlock & custom shortTargetApps / shortActionMode (LOCK_PIN vs BACK_SKIP).
+     * - Blocks YouTube Shorts on YouTube Mobile, YouTube TV / TizenTube / SmartTube / YouTube Kids.
+     * - Blocks TikTok directly when targeted by the Shorts filter.
+     * - Blocks youtube.com/shorts/ & tiktok.com in browsers on BOTH TV & Tablet.
      */
-    private fun checkTabletContentUiGuard(pkg: String, event: AccessibilityEvent): Boolean {
-        if (!isTabletDevice) return false
+    private fun checkContentUiGuard(pkg: String, event: AccessibilityEvent): Boolean {
+        if (PolicyRepository.isCleanUnlockActive()) return false
         val cfg = PolicyRepository.getContentFilterConfig()
         if (!cfg.enabled) return false
         if (PolicyRepository.getPolicy(pkg).isLearningApp) return false
-        if (PolicyRepository.isTemporarilyUnlocked(pkg)) return false
+        if (PolicyRepository.isTemporarilyUnlocked(pkg) || PolicyRepository.isTemporarilyUnlocked("__DEVICE_SCREEN__")) return false
 
-        val root = runCatching { rootInActiveWindow }.getOrNull() ?: return false
+        val isShortTarget = com.tvguard.parental.data.PolicyEngine.isShortRuleTarget(
+            cfg,
+            pkg,
+            PolicyRepository.getDefaultShortVideoPackages()
+        )
         val cls = event.className?.toString()?.lowercase() ?: ""
 
+        // 1. TikTok direct guard when enabled in Shorts filter
+        if (PolicyRepository.isTikTokPackage(pkg)) {
+            if (cfg.blockShorts && isShortTarget) {
+                handleShortBlocked(pkg, "Video ngắn TikTok đã bị phụ huynh chặn", cfg.shortActionMode)
+                return true
+            }
+            return false
+        }
+
+        val root = runCatching { rootInActiveWindow }.getOrNull() ?: return false
+
+        // 2. YouTube Mobile (Tablet / Phone)
         if (pkg == "com.google.android.youtube") {
-            if (cfg.blockShorts) {
+            if (cfg.blockShorts && isShortTarget) {
                 val shortsIds = listOf(
                     "com.google.android.youtube:id/reel_watch_fragment_root",
                     "com.google.android.youtube:id/reel_player_page_container",
@@ -873,7 +915,7 @@ class AppMonitorAccessibilityService : AccessibilityService() {
                         .getOrNull()?.isNotEmpty() == true
                 }
                 if (inShorts) {
-                    bounceTabletShorts(pkg, "YouTube Shorts trên Tablet đã bị phụ huynh chặn")
+                    handleShortBlocked(pkg, "YouTube Shorts đã bị phụ huynh chặn", cfg.shortActionMode)
                     return true
                 }
             }
@@ -909,12 +951,48 @@ class AppMonitorAccessibilityService : AccessibilityService() {
             return false
         }
 
-        // Browsers (Chrome, Lenovo Browser, Firefox): inspect URL bar
+        // 3. YouTube TV / TizenTube Cobalt / SmartTube / YouTube Kids (TV & Tablet)
+        if (pkg in setOf(
+                "com.google.android.youtube.tv",
+                "com.google.android.apps.youtube.kids",
+                "io.gh.reisxd.tizentube.cobalt",
+                "com.liskovsoft.smarttubetv",
+                "com.liskovsoft.smarttubetv.beta"
+            )
+        ) {
+            if (cfg.blockShorts && isShortTarget) {
+                val sb = StringBuilder()
+                event.text?.forEach { if (!it.isNullOrBlank()) sb.append(it).append(' ') }
+                event.contentDescription?.let { if (it.isNotBlank()) sb.append(it).append(' ') }
+                collectWindowText(root, sb, depth = 0, remaining = intArrayOf(48))
+                val lowerText = sb.toString().lowercase()
+
+                // Avoid false positives on Home sidebar tab alone; require active Shorts player indicators
+                val inTvShorts = cls.contains("reelwatch") ||
+                    cls.contains("shorts") ||
+                    lowerText.contains("youtube.com/shorts") ||
+                    lowerText.contains("shorts player") ||
+                    lowerText.contains("#shorts") ||
+                    lowerText.contains("reel_watch") ||
+                    (lowerText.contains("remix") && lowerText.contains("shorts")) ||
+                    (lowerText.contains("dislike") && lowerText.contains("shorts")) ||
+                    (lowerText.contains("không thích") && lowerText.contains("shorts"))
+                if (inTvShorts) {
+                    handleShortBlocked(pkg, "YouTube Shorts trên TV đã bị phụ huynh chặn", cfg.shortActionMode)
+                    return true
+                }
+            }
+            return false
+        }
+
+        // 4. Browsers (Chrome, Lenovo Browser, TCL Browser, Firefox): inspect URL bar
         val urlBarIds = listOf(
             "$pkg:id/url_bar",
             "$pkg:id/search_box_text",
             "$pkg:id/location_bar",
-            "$pkg:id/mozac_browser_toolbar_url_view"
+            "$pkg:id/mozac_browser_toolbar_url_view",
+            "$pkg:id/address_bar",
+            "$pkg:id/url"
         )
         var currentUrl = ""
         for (id in urlBarIds) {
@@ -928,14 +1006,15 @@ class AppMonitorAccessibilityService : AccessibilityService() {
         if (currentUrl.isBlank()) return false
         val lowerUrl = currentUrl.lowercase()
 
-        if (cfg.blockShorts && (lowerUrl.contains("youtube.com/shorts") || lowerUrl.contains("tiktok.com"))) {
+        if (cfg.blockShorts && isShortTarget &&
+            (lowerUrl.contains("youtube.com/shorts") || lowerUrl.contains("tiktok.com"))
+        ) {
             val reason = if (lowerUrl.contains("tiktok.com")) {
                 "Video ngắn TikTok trên trình duyệt đã bị chặn"
             } else {
                 "YouTube Shorts trên trình duyệt đã bị chặn"
             }
-            PolicyRepository.recordContentBlocked(pkg, currentUrl, "", reason)
-            triggerContentBlocked(pkg, reason, showLockOverlay = true)
+            handleShortBlocked(pkg, reason, cfg.shortActionMode, title = currentUrl)
             return true
         }
 
@@ -949,7 +1028,24 @@ class AppMonitorAccessibilityService : AccessibilityService() {
         return false
     }
 
-    private fun bounceTabletShorts(pkg: String, reason: String) {
+    private fun handleShortBlocked(
+        pkg: String,
+        reason: String,
+        actionMode: String,
+        title: String = "YouTube Shorts"
+    ) {
+        if (actionMode.equals(com.tvguard.parental.data.PolicyEngine.SHORT_ACTION_BACK_SKIP, ignoreCase = true)) {
+            bounceShorts(pkg, reason, title)
+        } else {
+            val now = SystemClock.elapsedRealtime()
+            if (now - lastShortsBounceMs < 900L) return
+            lastShortsBounceMs = now
+            PolicyRepository.recordContentBlocked(pkg, title, "", reason)
+            triggerContentBlocked(pkg, reason, showLockOverlay = true)
+        }
+    }
+
+    private fun bounceShorts(pkg: String, reason: String, title: String = "YouTube Shorts") {
         val now = SystemClock.elapsedRealtime()
         if (now - lastShortsBounceMs < 900L) return
         if (now - lastShortsBounceMs > 15_000L) {
@@ -958,19 +1054,27 @@ class AppMonitorAccessibilityService : AccessibilityService() {
         lastShortsBounceMs = now
         shortsBounceCount++
 
-        PolicyRepository.recordContentBlocked(pkg, "YouTube Shorts", "", reason)
+        PolicyRepository.recordContentBlocked(pkg, title, "", reason)
+        WarningOverlayManager.pauseAllMedia(this)
         runCatching { performGlobalAction(GLOBAL_ACTION_BACK) }
 
         if (shortsBounceCount >= 3) {
             shortsBounceCount = 0
             launchLockScreen(pkg, LockReason.CONTENT_BLOCKED, customDetail = reason)
         } else {
-            Toast.makeText(this, "🛡️ TV Guard: Đã chặn YouTube Shorts", Toast.LENGTH_SHORT).show()
+            Toast.makeText(this, "🛡️ TV Guard: Đã tự thoát video ngắn ($reason)", Toast.LENGTH_SHORT).show()
+        }
+    }
+
+    fun bounceShortsFromMediaMonitor(pkg: String, reason: String) {
+        handler.post {
+            bounceShorts(pkg, reason)
         }
     }
 
     fun triggerContentBlocked(pkg: String, detail: String, showLockOverlay: Boolean = true) {
         handler.post {
+            WarningOverlayManager.pauseAllMedia(this)
             runCatching { performGlobalAction(GLOBAL_ACTION_BACK) }
             if (showLockOverlay) {
                 launchLockScreen(pkg, LockReason.CONTENT_BLOCKED, customDetail = detail)
@@ -986,7 +1090,8 @@ class AppMonitorAccessibilityService : AccessibilityService() {
             "__DEVICE_SCREEN__"
         }
         handler.post {
-            PolicyRepository.revokeTemporaryUnlock(target)
+            PolicyRepository.setDeviceForceLocked(true)
+            WarningOverlayManager.pauseAllMedia(this)
             flushAndStopTracking()
             launchLockScreen(target, LockReason.FORCE_LOCKED)
         }
@@ -998,6 +1103,7 @@ class AppMonitorAccessibilityService : AccessibilityService() {
         if (VideoWarningActivity.isAnyWarningVisible()) {
             VideoWarningActivity.dismissAll(resumeMedia = false)
         }
+        WarningOverlayManager.pauseAllMedia(this)
         val now = SystemClock.elapsedRealtime()
         if (now - lastLockLaunchMs < 800L && PolicyRepository.lastLockRequestPackage == pkg) {
             return

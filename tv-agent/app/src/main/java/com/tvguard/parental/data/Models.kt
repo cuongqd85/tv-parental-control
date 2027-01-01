@@ -277,7 +277,9 @@ data class ContentFilterConfig(
     val enabled: Boolean = false,
     val blockShorts: Boolean = true,
     val safeSocialEnabled: Boolean = true,  // Cho phép nhắn tin & gọi Zalo/Messenger/FB nhưng chặn Video/Reels/Game tích hợp
-    val shortMaxSeconds: Int = 65,          // 0 = không chặn theo thời lượng trên TV (chỉ chặn #shorts & Tablet UI)
+    val shortMaxSeconds: Int = 65,          // 0 = chỉ chặn theo #shorts / TikTok / UI (1..600s = chặn theo thời lượng tự chọn)
+    val shortActionMode: String = "LOCK_PIN", // "LOCK_PIN" = khóa màn hình PIN ngay | "BACK_SKIP" = tự thoát Short nhẹ nhàng
+    val shortTargetApps: List<String> = emptyList(), // Rỗng = áp dụng mọi app Short mặc định; có chọn = chỉ áp dụng app đã chọn
     val channelFilterMode: String = "BLACKLIST", // "BLACKLIST" hoặc "WHITELIST"
     val blockedChannels: List<String> = emptyList(),
     val allowedChannels: List<String> = emptyList(),

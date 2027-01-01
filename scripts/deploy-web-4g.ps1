@@ -21,6 +21,13 @@ Write-Host " TV GUARD SAFE DEPLOY | Web v$($pkg.version)" -ForegroundColor Cyan
 Write-Host " Workspace: $root" -ForegroundColor Gray
 Write-Host "====================================================" -ForegroundColor Cyan
 
+Write-Host "`n[0/4] Running Web & Contract Regression Tests (node --test) ..." -ForegroundColor Cyan
+Set-Location $root
+& node --test "parent-web\tests\regression.test.mjs"
+if ($LASTEXITCODE -ne 0) {
+    throw "CHOT CHAN AN TOAN: Regression tests failed! Huy deploy de khong lam hong ban dang chay!"
+}
+
 Write-Host "`n[1/4] Building parent-web PWA (auto-embedding version & VN timestamp) ..." -ForegroundColor Cyan
 Set-Location (Join-Path $root "parent-web")
 & npm.cmd run build

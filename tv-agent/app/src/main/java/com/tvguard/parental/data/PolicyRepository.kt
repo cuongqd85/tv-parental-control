@@ -133,9 +133,19 @@ object PolicyRepository {
     private val SHORT_VIDEO_PACKAGES = setOf(
         "com.google.android.youtube.tv",
         "com.google.android.youtube",
+        "com.google.android.apps.youtube.kids",
         "io.gh.reisxd.tizentube.cobalt",
         "com.liskovsoft.smarttubetv",
         "com.liskovsoft.smarttubetv.beta",
+        "com.android.chrome",
+        "com.lenovo.browser.hd",
+        "com.tcl.browser",
+        "org.mozilla.firefox",
+        "com.ss.android.ugc.trill",
+        "com.zhiliaoapp.musically"
+    )
+
+    private val TIKTOK_PACKAGES = setOf(
         "com.ss.android.ugc.trill",
         "com.zhiliaoapp.musically"
     )
@@ -708,12 +718,25 @@ object PolicyRepository {
 
     fun isVideoContentPackage(packageName: String): Boolean = packageName in VIDEO_CONTENT_PACKAGES
 
+    fun getDefaultShortVideoPackages(): Set<String> = SHORT_VIDEO_PACKAGES
+
+    fun isTikTokPackage(packageName: String): Boolean = packageName in TIKTOK_PACKAGES
+
     fun getContentFilterConfig(): ContentFilterConfig {
+        val rawAction = prefs.getString("cf_short_action_mode", PolicyEngine.SHORT_ACTION_LOCK_PIN)
+            ?: PolicyEngine.SHORT_ACTION_LOCK_PIN
+        val actionMode = if (rawAction.equals(PolicyEngine.SHORT_ACTION_BACK_SKIP, ignoreCase = true)) {
+            PolicyEngine.SHORT_ACTION_BACK_SKIP
+        } else {
+            PolicyEngine.SHORT_ACTION_LOCK_PIN
+        }
         return ContentFilterConfig(
             enabled = prefs.getBoolean("cf_enabled", false),
             blockShorts = prefs.getBoolean("cf_block_shorts", true),
             safeSocialEnabled = prefs.getBoolean("cf_safe_social", true),
             shortMaxSeconds = prefs.getInt("cf_short_max_sec", 65),
+            shortActionMode = actionMode,
+            shortTargetApps = decodeStringList(prefs.getString("cf_short_target_apps", "") ?: ""),
             channelFilterMode = prefs.getString("cf_channel_mode", "BLACKLIST") ?: "BLACKLIST",
             blockedChannels = decodeStringList(prefs.getString("cf_blocked_channels", "") ?: ""),
             allowedChannels = decodeStringList(prefs.getString("cf_allowed_channels", "") ?: ""),
@@ -722,11 +745,18 @@ object PolicyRepository {
     }
 
     fun saveContentFilterConfig(cfg: ContentFilterConfig, fromRemote: Boolean = false) {
+        val actionMode = if (cfg.shortActionMode.equals(PolicyEngine.SHORT_ACTION_BACK_SKIP, ignoreCase = true)) {
+            PolicyEngine.SHORT_ACTION_BACK_SKIP
+        } else {
+            PolicyEngine.SHORT_ACTION_LOCK_PIN
+        }
         prefs.edit()
             .putBoolean("cf_enabled", cfg.enabled)
             .putBoolean("cf_block_shorts", cfg.blockShorts)
             .putBoolean("cf_safe_social", cfg.safeSocialEnabled)
-            .putInt("cf_short_max_sec", cfg.shortMaxSeconds.coerceIn(0, 300))
+            .putInt("cf_short_max_sec", cfg.shortMaxSeconds.coerceIn(0, 600))
+            .putString("cf_short_action_mode", actionMode)
+            .putString("cf_short_target_apps", encodeStringList(cfg.shortTargetApps))
             .putString("cf_channel_mode", if (cfg.channelFilterMode.equals("WHITELIST", ignoreCase = true)) "WHITELIST" else "BLACKLIST")
             .putString("cf_blocked_channels", encodeStringList(cfg.blockedChannels))
             .putString("cf_allowed_channels", encodeStringList(cfg.allowedChannels))
@@ -744,27 +774,10 @@ object PolicyRepository {
     private fun decodeStringList(raw: String): List<String> =
         raw.split('\n').map { it.trim() }.filter { it.isNotBlank() }.distinct()
 
-    private fun normalizeForMatch(input: String): String {
-        val lower = input.trim().lowercase(Locale.ROOT)
-        val decomposed = Normalizer.normalize(lower, Normalizer.Form.NFD)
-        return decomposed.replace(Regex("\\p{InCombiningDiacriticalMarks}+"), "")
-            .replace('đ', 'd')
-            .replace(Regex("\\s+"), " ")
-    }
+    private fun normalizeForMatch(input: String): String = PolicyEngine.normalizeForMatch(input)
 
-    private fun matchesAnyTerm(haystackRaw: String, terms: List<String>): String? {
-        if (haystackRaw.isBlank() || terms.isEmpty()) return null
-        val hayNorm = normalizeForMatch(haystackRaw)
-        for (term in terms) {
-            val t = term.trim()
-            if (t.isBlank()) continue
-            val tNorm = normalizeForMatch(t)
-            if (tNorm.isNotBlank() && hayNorm.contains(tNorm)) {
-                return t
-            }
-        }
-        return null
-    }
+    private fun matchesAnyTerm(haystackRaw: String, terms: List<String>): String? =
+        PolicyEngine.matchesAnyTerm(haystackRaw, terms)
 
     fun evaluateContentBlock(
         packageName: String,
@@ -772,53 +785,19 @@ object PolicyRepository {
         channel: String,
         durationSec: Long
     ): ContentBlockResult? {
-        if (isCleanUnlockActive()) return null
-        val cfg = getContentFilterConfig()
-        if (!cfg.enabled) return null
-        if (packageName !in VIDEO_CONTENT_PACKAGES) return null
-        if (getPolicy(packageName).isLearningApp) return null
-        if (isTemporarilyUnlocked(packageName)) return null
-
-        val combined = "$title $channel"
-
-        // 1. Blocked keywords (title or channel)
-        val matchedKw = matchesAnyTerm(combined, cfg.blockedKeywords)
-        if (matchedKw != null) {
-            return ContentBlockResult("KEYWORD", "Từ khóa bị cấm: \"$matchedKw\"")
-        }
-
-        // 2. Independent channel filter (Blacklist or Whitelist)
-        val cleanChannel = channel.trim()
-        if (cleanChannel.isNotBlank()) {
-            if (cfg.channelFilterMode.equals("WHITELIST", ignoreCase = true)) {
-                if (cfg.allowedChannels.isNotEmpty() && matchesAnyTerm(cleanChannel, cfg.allowedChannels) == null) {
-                    return ContentBlockResult("CHANNEL", "Kênh \"$cleanChannel\" chưa nằm trong danh sách kênh được phép")
-                }
-            } else {
-                val matchedCh = matchesAnyTerm(cleanChannel, cfg.blockedChannels)
-                if (matchedCh != null) {
-                    return ContentBlockResult("CHANNEL", "Kênh \"$cleanChannel\" nằm trong danh sách chặn")
-                }
-            }
-        }
-
-        // 3. YouTube Shorts / Short-form video check
-        if (cfg.blockShorts) {
-            val lowerTitle = title.lowercase(Locale.ROOT)
-            if (lowerTitle.contains("#shorts") || lowerTitle.contains("#short") || lowerTitle.contains("youtube shorts")) {
-                return ContentBlockResult("SHORTS", "Video YouTube Shorts đã bị phụ huynh chặn")
-            }
-            if (cfg.shortMaxSeconds > 0 && packageName in SHORT_VIDEO_PACKAGES &&
-                durationSec in 1L..cfg.shortMaxSeconds.toLong()
-            ) {
-                return ContentBlockResult(
-                    "SHORTS",
-                    "Video ngắn (${durationSec}s ≤ ${cfg.shortMaxSeconds}s / Shorts) đã bị phụ huynh chặn"
-                )
-            }
-        }
-
-        return null
+        return PolicyEngine.evaluateContentBlockPure(
+            cfg = getContentFilterConfig(),
+            packageName = packageName,
+            title = title,
+            channel = channel,
+            durationSec = durationSec,
+            isCleanUnlockActive = isCleanUnlockActive(),
+            isLearningApp = getPolicy(packageName).isLearningApp,
+            isTempUnlocked = isTemporarilyUnlocked(packageName),
+            videoContentPackages = VIDEO_CONTENT_PACKAGES,
+            shortVideoPackages = SHORT_VIDEO_PACKAGES,
+            tiktokPackages = TIKTOK_PACKAGES
+        )
     }
 
     fun updateNowPlaying(info: NowPlayingInfo?) {
@@ -1496,26 +1475,47 @@ object PolicyRepository {
         notifyChanged()
     }
 
+    fun isDeviceForceLocked(): Boolean {
+        if (!initialized) return false
+        return prefs.getBoolean("device_force_locked", false)
+    }
+
+    fun setDeviceForceLocked(locked: Boolean) {
+        val editor = prefs.edit().putBoolean("device_force_locked", locked)
+        if (locked) {
+            editor.putLong("clean_unlock_until_ms", 0L)
+            tempUnlockedUntilMs.clear()
+        }
+        editor.apply()
+        notifyChanged()
+    }
+
     fun unlockRemotely(packageName: String, minutes: Int = getGlobalConfig().unlockSessionMinutes) {
         val date = todayDate()
-        val existing = getPolicy(packageName)
-        var updated = existing
-        if (existing.forceLocked) {
-            updated = updated.copy(forceLocked = false)
-        }
-        val effectiveLimit = existing.effectiveDailyLimitMinutes()
-        if (effectiveLimit > 0) {
-            val remaining = getRemainingSecondsToday(packageName) ?: 0L
-            if (remaining < minutes * 60L) {
-                val neededMin = (((minutes * 60L - remaining) + 59L) / 60L).toInt().coerceAtLeast(minutes)
-                val curBonus = updated.effectiveBonusMinutes(date)
-                updated = updated.copy(bonusMinutesToday = curBonus + neededMin, bonusDate = date)
+        prefs.edit().putBoolean("device_force_locked", false).apply()
+        if (packageName.isNotBlank() && packageName != "__DEVICE_SCREEN__") {
+            val existing = getPolicy(packageName)
+            var updated = existing
+            if (existing.forceLocked) {
+                updated = updated.copy(forceLocked = false)
             }
+            val effectiveLimit = existing.effectiveDailyLimitMinutes()
+            if (effectiveLimit > 0) {
+                val remaining = getRemainingSecondsToday(packageName) ?: 0L
+                if (remaining < minutes * 60L) {
+                    val neededMin = (((minutes * 60L - remaining) + 59L) / 60L).toInt().coerceAtLeast(minutes)
+                    val curBonus = updated.effectiveBonusMinutes(date)
+                    updated = updated.copy(bonusMinutesToday = curBonus + neededMin, bonusDate = date)
+                }
+            }
+            policies[packageName] = updated
+            db.upsertPolicy(updated)
         }
-        policies[packageName] = updated
-        db.upsertPolicy(updated)
         val until = SystemClock.elapsedRealtime() + minutes.coerceAtLeast(1) * 60_000L
-        tempUnlockedUntilMs[packageName] = until
+        if (packageName.isNotBlank()) {
+            tempUnlockedUntilMs[packageName] = until
+        }
+        tempUnlockedUntilMs["__DEVICE_SCREEN__"] = until
         notifyChanged()
     }
 
@@ -1533,9 +1533,15 @@ object PolicyRepository {
      */
     fun evaluateLockReason(packageName: String): LockReason? {
         if (isCleanUnlockActive()) return null
+        val tempUnlocked = isTemporarilyUnlocked(packageName) || isTemporarilyUnlocked("__DEVICE_SCREEN__")
+
+        // 0. Device-wide explicit remote Lock Now (persists across Firebase/nowPlaying refreshes)
+        if (isDeviceForceLocked() && !tempUnlocked) {
+            return LockReason.FORCE_LOCKED
+        }
+
         val policy = getPolicy(packageName)
         val global = getGlobalConfig()
-        val tempUnlocked = isTemporarilyUnlocked(packageName)
 
         val exemptForChatCall = policy.safeChatCallOnly && !policy.forceLocked
 
@@ -1639,8 +1645,10 @@ object PolicyRepository {
         } else {
             System.currentTimeMillis() + minutes.coerceAtLeast(1) * 60_000L
         }
-        prefs.edit().putLong("clean_unlock_until_ms", until).apply()
-        // Clear any forceLocked flag on active locked screen
+        prefs.edit()
+            .putBoolean("device_force_locked", false)
+            .putLong("clean_unlock_until_ms", until)
+            .apply()
         notifyChanged()
     }
 
@@ -1772,87 +1780,21 @@ object PolicyRepository {
         val cfg = getAutoContextConfig()
         val cal = Calendar.getInstance()
         val nowMin = cal.get(Calendar.HOUR_OF_DAY) * 60 + cal.get(Calendar.MINUTE)
-        val activeSlot = cfg.slots.firstOrNull { it.enabled && it.contains(nowMin) }
-            ?: AutoContextConfig.defaultSlots().firstOrNull { it.contains(nowMin) }
-            ?: AutoContextConfig.defaultSlots().first()
-
-        if (!cfg.enabled) {
-            return AutoContextDecision(
-                exempt = false,
-                shouldWarn = true,
-                allowAutoLock = true,
-                periodLabel = activeSlot.label,
-                title = "",
-                message = "",
-                reason = "AI tự động đang tắt"
-            )
-        }
-
-        // 1. Learning apps are always exempt
-        if (!packageName.isNullOrBlank() && getPolicy(packageName).isLearningApp) {
-            return AutoContextDecision(
-                exempt = true,
-                shouldWarn = false,
-                allowAutoLock = false,
-                periodLabel = activeSlot.label,
-                title = "",
-                message = "",
-                reason = "Ứng dụng Học tập được miễn trừ"
-            )
-        }
-
-        // 2. TV / Sports / Live TV apps are ALWAYS exempt when exemptTvSports is enabled
-        if (isExemptTvOrSportsApp(packageName, cfg)) {
-            return AutoContextDecision(
-                exempt = true,
-                shouldWarn = false,
-                allowAutoLock = false,
-                periodLabel = activeSlot.label,
-                title = "",
-                message = "",
-                reason = "App Truyền hình / Thể thao — không tự tắt"
-            )
-        }
-
-        // 3. YouTube Adult News / Sports detection
-        if (cfg.exemptTvSports && np != null && np.packageName == packageName &&
-            packageName != "com.google.android.apps.youtube.kids" &&
-            classifyNowPlayingAsAdultTvOrSports(np)
-        ) {
-            return AutoContextDecision(
-                exempt = true,
-                shouldWarn = false,
-                allowAutoLock = false,
-                periodLabel = activeSlot.label,
-                title = "",
-                message = "",
-                reason = "Nội dung Thời sự / Thể thao trên YouTube — miễn trừ"
-            )
-        }
-
-        // 4. Kids-YouTube-Only Auto-Lock rule
+        val isLearning = !packageName.isNullOrBlank() && getPolicy(packageName).isLearningApp
+        val isExemptTv = isExemptTvOrSportsApp(packageName, cfg)
         val isKidsYt = isKidsYoutubePackage(packageName) ||
             (!packageName.isNullOrBlank() && packageName in com.tvguard.parental.util.AppDiscovery.KNOWN_GAME_PACKAGES)
-        if (cfg.kidsYoutubeOnlyAutoLock && !isKidsYt) {
-            return AutoContextDecision(
-                exempt = true,
-                shouldWarn = false,
-                allowAutoLock = false,
-                periodLabel = activeSlot.label,
-                title = "",
-                message = "",
-                reason = "Chỉ tự tắt YouTube / giải trí trẻ em"
-            )
-        }
+        val isAdultNews = classifyNowPlayingAsAdultTvOrSports(np)
 
-        return AutoContextDecision(
-            exempt = false,
-            shouldWarn = true,
-            allowAutoLock = isKidsYt,
-            periodLabel = activeSlot.label,
-            title = activeSlot.title,
-            message = activeSlot.message,
-            reason = "${activeSlot.label} • Canh YouTube/giải trí trẻ em"
+        return PolicyEngine.evaluateAutoContextPure(
+            cfg = cfg,
+            nowMin = nowMin,
+            packageName = packageName,
+            np = np,
+            isLearningApp = isLearning,
+            isExemptTvSports = isExemptTv,
+            isKidsOrGamePkg = isKidsYt,
+            isAdultNewsOrSports = isAdultNews
         )
     }
 

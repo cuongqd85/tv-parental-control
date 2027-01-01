@@ -47,6 +47,13 @@ export default function ControlTab({
   // AI Contextual Auto-Pilot
   autoContext,
   onToggleAutoContext,
+  // Quick Custom Shorts Filter shortcut
+  cfEnabled = false,
+  cfBlockShorts = true,
+  cfShortMaxSec = 65,
+  cfShortActionMode = 'LOCK_PIN',
+  cfShortTargetApps = [],
+  onQuickToggleShortsFilter,
   // Multi-device Lock & Clean Unlock
   onSendCommand,
   onSendCommandToDevices,
@@ -80,7 +87,7 @@ export default function ControlTab({
       const pr = allDevicePresences[dev.deviceId] || (dev.deviceId === selectedDevId ? presence : { online: false });
       const dType = st.deviceType || dev.deviceType || 'tv';
       const usedSec = Number(st.countedUsedSecondsToday ?? st.totalUsedSecondsToday ?? 0);
-      const locked = Boolean(st.currentlyLockedPackage);
+      const locked = Boolean(st.currentlyLockedPackage || st.deviceForceLocked);
       const cleanUnlockActive = Boolean(st.cleanUnlockActive);
       const cleanUnlockUntilMs = Number(st.cleanUnlockUntilMs || 0);
       const appsArr = st.apps ? (Array.isArray(st.apps) ? st.apps : Object.values(st.apps)) : [];
@@ -424,6 +431,46 @@ export default function ControlTab({
           </div>
         )}
       </div>
+
+      {/* ==================== 3b. LỌC KHÓA SHORTS THEO TỰ CHỌN ==================== */}
+      {onQuickToggleShortsFilter && (
+        <div className="card compact-card" style={{ borderColor: cfEnabled && cfBlockShorts ? 'rgba(56,189,248,.45)' : 'var(--border)' }}>
+          <div className="row" style={{ justifyContent: 'space-between', alignItems: 'center', gap: 8 }}>
+            <div style={{ flex: 1, minWidth: 160 }}>
+              <div className="row" style={{ gap: 6 }}>
+                <b style={{ fontSize: 14 }}>🛡️ {t('Lọc khóa Shorts theo tự chọn', 'Custom Shorts Filter')}</b>
+                {cfEnabled && cfBlockShorts && (
+                  <span className="badge live" style={{ fontSize: 10 }}>
+                    {Number(cfShortMaxSec) > 0 ? `≤ ${cfShortMaxSec}s` : '#shorts'}
+                  </span>
+                )}
+              </div>
+              <div style={{ fontSize: 11.5, color: 'var(--muted)', marginTop: 2 }}>
+                {cfEnabled && cfBlockShorts
+                  ? `${cfShortActionMode === 'BACK_SKIP' ? 'Tự thoát Short nhẹ nhàng' : 'Khóa màn hình PIN ngay'} • ${cfShortTargetApps.length > 0 ? `${cfShortTargetApps.length} app tự chọn` : 'Tất cả app Video/Shorts'}`
+                  : 'Đang tắt — chạm để bật nhanh chặn Shorts / TikTok'}
+              </div>
+            </div>
+            <div className="row" style={{ gap: 8, flexShrink: 0 }}>
+              <button
+                className="link-btn"
+                style={{ fontSize: 11.5, padding: 0 }}
+                onClick={() => onGoTab('warning', 'filter')}
+              >
+                Tùy chỉnh →
+              </button>
+              <label className="switch sm">
+                <input
+                  type="checkbox"
+                  checked={Boolean(cfEnabled && cfBlockShorts)}
+                  onChange={(e) => onQuickToggleShortsFilter(e.target.checked)}
+                />
+                <span className="slider" />
+              </label>
+            </div>
+          </div>
+        </div>
+      )}
 
       {/* ==================== 4. TỔNG THỜI GIAN SỬ DỤNG (DRILL-DOWN 3 TẦNG) ==================== */}
       <div className="card compact-card">

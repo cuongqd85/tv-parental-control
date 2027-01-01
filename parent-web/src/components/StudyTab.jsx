@@ -41,6 +41,8 @@ export default function StudyTab({
   extraStudy,
   onSaveExtraStudy,
   firebaseDbUrl,
+  firebaseApiKey = '',
+  userEmail = '',
   familyUid,
   ntfyTopic,
   onCastMediaToTv,
@@ -632,9 +634,12 @@ export default function StudyTab({
           onSaveExtraStudy={onSaveExtraStudy}
           studyChildren={children}
           firebaseDbUrl={firebaseDbUrl}
+          firebaseApiKey={firebaseApiKey}
+          userEmail={userEmail}
           familyUid={familyUid}
           ntfyTopic={ntfyTopic}
           onCastMediaToTv={onCastMediaToTv}
+          onSendCommand={onSendCommand}
           selectedTypeLabel={selectedTypeLabel}
           notify={notify}
         />

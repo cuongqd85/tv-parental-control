@@ -202,6 +202,8 @@ class LocalControlServer(
                             .put("enabled", cf.enabled)
                             .put("blockShorts", cf.blockShorts)
                             .put("shortMaxSeconds", cf.shortMaxSeconds)
+                            .put("shortActionMode", cf.shortActionMode)
+                            .put("shortTargetApps", JSONArray(cf.shortTargetApps))
                             .put("channelFilterMode", cf.channelFilterMode)
                             .put("blockedChannels", JSONArray(cf.blockedChannels))
                             .put("allowedChannels", JSONArray(cf.allowedChannels))
@@ -317,6 +319,7 @@ class LocalControlServer(
                             ?: ""
                     }
                     if (pkg.isNotBlank()) {
+                        PolicyRepository.setDeviceForceLocked(false)
                         PolicyRepository.unlockRemotely(pkg, minutes)
                         sendJson(out, 200, JSONObject().put("ok", true).put("packageName", pkg))
                     } else {
@@ -362,7 +365,9 @@ class LocalControlServer(
                     sendJson(out, 200, JSONObject().put("ok", true), allowedOrigin)
                 }
                 method == "POST" && path == "/api/lock-now" -> {
+                    PolicyRepository.setDeviceForceLocked(true)
                     com.tvguard.parental.ui.VideoWarningActivity.dismissAll(resumeMedia = false)
+                    com.tvguard.parental.ui.WarningOverlayManager.pauseAllMedia(context)
                     AppMonitorAccessibilityService.instance?.triggerImmediateLockOnCurrentApp()
                     sendJson(out, 200, JSONObject().put("ok", true), allowedOrigin)
                 }
@@ -448,6 +453,7 @@ class LocalControlServer(
             .put("currentForegroundName", fgName)
             .put("currentlyLockedPackage", lockedPkg)
             .put("currentlyLockedName", lockedName)
+            .put("deviceForceLocked", PolicyRepository.isDeviceForceLocked())
             .put("warningVisible", com.tvguard.parental.ui.VideoWarningActivity.isAnyWarningVisible())
             .put("totalUsedSecondsToday", totalUsedSecondsToday)
             .put("restrictedCount", restrictedCount)

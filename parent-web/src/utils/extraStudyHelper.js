@@ -1,14 +1,140 @@
-// Extra Study (Dặn dò Học thêm) Helper — v11.0.0
+// Extra Study (Dặn dò Học thêm) Helper — v11.1.0
 // Per-child class & Google Sheet/Doc link management + child comment highlighting
-// + in-app Lightbox embed resolver + pre-filled 0 VND Google Apps Script generator.
+// + smart Sheet/Doc/HTML/CSV/TSV parsers + 3-tier sync (Apps Script / Direct GViz / Direct Doc)
+// + safe merge preserving done flags & manual notes + in-app Lightbox embed resolver
+// + pre-filled 0 VND Google Apps Script generator with Web App doGet() & Google Doc support.
+
+const HTML_ENTITIES = {
+  '&amp;': '&',
+  '&lt;': '<',
+  '&gt;': '>',
+  '&quot;': '"',
+  '&#39;': "'",
+  '&apos;': "'",
+  '&nbsp;': ' '
+};
+
+function decodeHtmlEntities(str) {
+  return String(str || '').replace(/&(amp|lt|gt|quot|#39|apos|nbsp);/gi, (m) => {
+    return HTML_ENTITIES[m.toLowerCase()] || m;
+  });
+}
+
+function classifyMaterialType(url, title = '') {
+  const combined = `${url || ''} ${title || ''}`;
+  if (/youtube\.com|youtu\.be|\.mp4|\.webm|\.mov|vimeo\.com|\bvideo\b/i.test(combined)) {
+    return 'video';
+  }
+  if (/\.(png|jpe?g|webp|gif)(\?.*)?$/i.test(url || '') || /\.(png|jpe?g|webp|gif)\b/i.test(title || '')) {
+    return 'image';
+  }
+  return 'link';
+}
+
+export function stripHtmlToText(html) {
+  const cleaned = String(html || '')
+    .replace(/<script[\s\S]*?<\/script>/gi, ' ')
+    .replace(/<style[\s\S]*?<\/style>/gi, ' ')
+    .replace(/<br\s*\/?>/gi, '\n')
+    .replace(/<\/(p|div|li|tr|h[1-6])>/gi, '\n')
+    .replace(/<[^>]+>/g, ' ');
+  return decodeHtmlEntities(cleaned)
+    .replace(/\r/g, '')
+    .replace(/[ \t]+\n/g, '\n')
+    .replace(/\n{3,}/g, '\n\n')
+    .replace(/[ \t]{2,}/g, ' ')
+    .trim();
+}
+
+export function extractLinksFromHtmlFragment(htmlFragment, desc = '', prefix = 'm') {
+  const raw = String(htmlFragment || '');
+  const materials = [];
+  const seenUrls = new Set();
+
+  const pushUnique = (url, title, idx) => {
+    const cleanUrl = decodeHtmlEntities(String(url || '').trim()).replace(/[.,;)\]]+$/, '');
+    if (!/^https?:\/\//i.test(cleanUrl)) return;
+    if (seenUrls.has(cleanUrl)) return;
+    seenUrls.add(cleanUrl);
+    const cleanTitle = stripHtmlToText(title || '') || `Link đính kèm ${idx + 1}`;
+    materials.push({
+      id: `${prefix}_${idx}_${materials.length}`,
+      type: classifyMaterialType(cleanUrl, cleanTitle),
+      title: cleanTitle.slice(0, 120),
+      url: cleanUrl,
+      desc: String(desc || '').trim()
+    });
+  };
+
+  // 1. Capture <a href="...">label</a>
+  const anchorRe = /<a\b[^>]*\bhref\s*=\s*(?:"([^"]+)"|'([^']+)'|([^\s>]+))[^>]*>([\s\S]*?)<\/a>/gi;
+  let match;
+  let aIdx = 0;
+  while ((match = anchorRe.exec(raw)) !== null) {
+    const href = match[1] || match[2] || match[3] || '';
+    const label = match[4] || '';
+    pushUnique(href, label, aIdx++);
+  }
+
+  // 2. Capture bare https?:// URLs in stripped text
+  const plain = stripHtmlToText(raw);
+  const urlRe = /https?:\/\/[^\s<>"]+/gi;
+  let uIdx = 0;
+  while ((match = urlRe.exec(plain)) !== null) {
+    pushUnique(match[0], '', 100 + uIdx++);
+  }
+
+  return materials;
+}
+
+export function parseCsvRows(csvText) {
+  const input = String(csvText || '').replace(/\r\n/g, '\n').replace(/\r/g, '\n');
+  const rows = [];
+  let row = [];
+  let cell = '';
+  let inQuotes = false;
+
+  for (let i = 0; i < input.length; i++) {
+    const ch = input[i];
+    const next = input[i + 1];
+    if (inQuotes) {
+      if (ch === '"' && next === '"') {
+        cell += '"';
+        i++;
+      } else if (ch === '"') {
+        inQuotes = false;
+      } else {
+        cell += ch;
+      }
+    } else if (ch === '"') {
+      inQuotes = true;
+    } else if (ch === ',') {
+      row.push(cell);
+      cell = '';
+    } else if (ch === '\n') {
+      row.push(cell);
+      rows.push(row);
+      row = [];
+      cell = '';
+    } else {
+      cell += ch;
+    }
+  }
+  if (cell.length > 0 || row.length > 0) {
+    row.push(cell);
+    rows.push(row);
+  }
+  return rows;
+}
 
 export function parseGoogleSheetUrl(rawUrl) {
   const url = String(rawUrl || '').trim();
-  if (!url) return { valid: false, type: 'unknown', fileId: '', gid: '0', cleanUrl: '' };
+  if (!url) return { valid: false, type: 'unknown', fileId: '', gid: '0', tabId: '', cleanUrl: '' };
   const sheetMatch = url.match(/docs\.google\.com\/spreadsheets\/d\/([a-zA-Z0-9_-]+)/i);
   const docMatch = url.match(/docs\.google\.com\/document\/d\/([a-zA-Z0-9_-]+)/i);
-  const driveMatch = url.match(/drive\.google\.com\/file\/d\/([a-zA-Z0-9_-]+)/i);
+  const driveMatch = url.match(/drive\.google\.com\/(?:file\/d\/|open\?id=)([a-zA-Z0-9_-]+)/i);
   const gidMatch = url.match(/[?#&]gid=(\d+)/i);
+  const tabMatch = url.match(/[?#&]tab=([a-zA-Z0-9._-]+)/i);
 
   if (sheetMatch) {
     return {
@@ -16,6 +142,7 @@ export function parseGoogleSheetUrl(rawUrl) {
       type: 'sheet',
       fileId: sheetMatch[1],
       gid: gidMatch ? gidMatch[1] : '0',
+      tabId: '',
       cleanUrl: url
     };
   }
@@ -25,6 +152,7 @@ export function parseGoogleSheetUrl(rawUrl) {
       type: 'doc',
       fileId: docMatch[1],
       gid: '',
+      tabId: tabMatch ? tabMatch[1] : '',
       cleanUrl: url
     };
   }
@@ -34,17 +162,17 @@ export function parseGoogleSheetUrl(rawUrl) {
       type: 'drive',
       fileId: driveMatch[1],
       gid: '',
+      tabId: '',
       cleanUrl: url
     };
   }
-  return { valid: /^https?:\/\//i.test(url), type: 'link', fileId: '', gid: '', cleanUrl: url };
+  return { valid: /^https?:\/\//i.test(url), type: 'link', fileId: '', gid: '', tabId: '', cleanUrl: url };
 }
 
 export function resolveEmbedUrl(rawUrl) {
   const url = String(rawUrl || '').trim();
   if (!url) return { kind: 'none', embedUrl: '', directUrl: '' };
 
-  // YouTube watch / short / youtu.be
   const ytMatch =
     url.match(/(?:youtube\.com\/watch\?v=|youtu\.be\/|youtube\.com\/shorts\/)([a-zA-Z0-9_-]{11})/i);
   if (ytMatch) {
@@ -56,7 +184,6 @@ export function resolveEmbedUrl(rawUrl) {
     };
   }
 
-  // Google Drive file (/file/d/<id>/view or ?id=<id>)
   const drvMatch = url.match(/drive\.google\.com\/(?:file\/d\/|open\?id=)([a-zA-Z0-9_-]+)/i);
   if (drvMatch) {
     return {
@@ -67,12 +194,10 @@ export function resolveEmbedUrl(rawUrl) {
     };
   }
 
-  // Direct image link
   if (/\.(png|jpe?g|webp|gif)(\?.*)?$/i.test(url)) {
     return { kind: 'image', mediaType: 'image', embedUrl: url, directUrl: url };
   }
 
-  // Direct video link
   if (/\.(mp4|webm|mov)(\?.*)?$/i.test(url)) {
     return { kind: 'video', mediaType: 'video', embedUrl: url, directUrl: url };
   }
@@ -80,27 +205,715 @@ export function resolveEmbedUrl(rawUrl) {
   return { kind: 'link', mediaType: 'link', embedUrl: url, directUrl: url };
 }
 
+const VIET_STARTER_WORDS = new Set([
+  'co', 'thay', 'be', 'ban', 'chau', 'em', 'va', 'voi', 'cung', 'con', 'nha',
+  'lop', 'tu', 'cua', 'cho', 'theo', 'khi', 'nen', 'nhung', 'hay', 'hoac',
+  'sau', 'truoc', 'trong', 'ngoai', 'can', 'chu', 'xem', 'nghe', 'doc', 'viet',
+  'hoc', 'lam', 'on', 'noi', 'phat', 'chua', 'da', 'se', 'dang', 'rat', 'kha',
+  'tot', 'gioi', 'khen', 'nhac', 'bao', 'ngay', 'tuan', 'hom', 'buoi', 'bai',
+  'chu', 'rieng', 'ca', 'mot', 'hai', 'ba', 'con', 'lai', 'nhieu', 'it', 'them',
+  'hon', 'nhat', 'vui', 'dung', 'sai', 'co', 'khong', 'thieu', 'du', 'xong'
+]);
+
+function foldAscii(s) {
+  return String(s || '')
+    .toLowerCase()
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .replace(/đ/g, 'd');
+}
+
+function isUnicodeUpperStart(word) {
+  if (!word) return false;
+  const first = word[0];
+  return first !== first.toLowerCase() && first === first.toUpperCase();
+}
+
+function sentenceMatchesAlias(sentence, alias, allowedPrevWords, hasMultiWordAlias) {
+  const cleanAlias = String(alias || '').trim();
+  if (!cleanAlias) return false;
+  const aliasFold = foldAscii(cleanAlias).replace(/\s+/g, ' ').trim();
+  if (!aliasFold) return false;
+
+  // Multi-word alias (e.g. "Minh Nhật", "Minh Châu"): exact Unicode word-boundary match
+  if (aliasFold.includes(' ')) {
+    const escaped = aliasFold.replace(/[.*+?^${}()|[\]\\]/g, '\\$&').replace(/\s+/g, '\\s+');
+    const re = new RegExp(`(?:^|[^a-z0-9])${escaped}(?:$|[^a-z0-9])`, 'i');
+    return re.test(foldAscii(sentence));
+  }
+
+  // Single-word alias (e.g. "Nhật", "Châu", "Khôi")
+  const tokens = [];
+  const tokenRe = /[\p{L}\p{N}]+|[^\p{L}\p{N}]+/gu;
+  let m;
+  while ((m = tokenRe.exec(sentence)) !== null) {
+    tokens.push(m[0]);
+  }
+  const isWord = (t) => /^[\p{L}\p{N}]+$/u.test(t);
+
+  for (let i = 0; i < tokens.length; i++) {
+    const tok = tokens[i];
+    if (!isWord(tok)) continue;
+    if (foldAscii(tok) !== aliasFold) continue;
+
+    // Immediately adjacent words separated only by spaces (punctuation like "," breaks a compound name)
+    const prevSep = i >= 1 ? tokens[i - 1] : '';
+    const prevWord = i >= 2 && /^[ \t]+$/.test(prevSep) && isWord(tokens[i - 2]) ? tokens[i - 2] : '';
+    const nextSep = i + 1 < tokens.length ? tokens[i + 1] : '';
+    const nextWord = i + 2 < tokens.length && /^[ \t]+$/.test(nextSep) && isWord(tokens[i + 2]) ? tokens[i + 2] : '';
+
+    // Always reject "Chủ nhật" when matching "Nhật"
+    if (prevWord && foldAscii(prevWord) === 'chu' && aliasFold === 'nhat') {
+      continue;
+    }
+
+    // Reject if followed by a Capitalized word not in starters (e.g. "Nhật An", "Nhật Minh", "Châu Anh")
+    if (nextWord) {
+      const nextFold = foldAscii(nextWord);
+      if (isUnicodeUpperStart(nextWord) && !VIET_STARTER_WORDS.has(nextFold)) {
+        continue;
+      }
+    }
+
+    // When a full name alias was provided (e.g. "Minh Nhật, Nhật"), reject another Capitalized middle name (e.g. "Bảo Châu")
+    if (prevWord && hasMultiWordAlias) {
+      const prevFold = foldAscii(prevWord);
+      if (isUnicodeUpperStart(prevWord) && !allowedPrevWords.has(prevFold) && !VIET_STARTER_WORDS.has(prevFold)) {
+        continue;
+      }
+    }
+
+    return true;
+  }
+
+  return false;
+}
+
 export function extractChildComment(fullComment, keyword) {
   const raw = String(fullComment || '').trim();
   const kw = String(keyword || '').trim();
   if (!raw || !kw) return '';
 
-  const fold = (s) =>
-    s
-      .toLowerCase()
-      .normalize('NFD')
-      .replace(/[\u0300-\u036f]/g, '')
-      .replace(/đ/g, 'd');
+  const aliases = kw
+    .split(/[,|/;]+/)
+    .map((a) => a.trim())
+    .filter(Boolean);
+  if (aliases.length === 0) return '';
 
-  const kwFold = fold(kw);
+  const hasMultiWordAlias = aliases.some((a) => a.includes(' '));
+  const allowedPrevWords = new Set();
+  for (const a of aliases) {
+    const words = foldAscii(a).split(/\s+/).filter(Boolean);
+    if (words.length >= 2) {
+      allowedPrevWords.add(words[words.length - 2]);
+    }
+  }
+
   const sentences = raw
-    .split(/(?<=[.!?;\n])\s+/)
+    .split(/[.!?;\r\n]+/)
     .map((s) => s.trim())
     .filter(Boolean);
 
-  const matched = sentences.filter((s) => fold(s).includes(kwFold));
-  if (matched.length > 0) return matched.join(' ');
-  return fold(raw).includes(kwFold) ? raw : '';
+  const matched = sentences.filter((s) =>
+    aliases.some((alias) => sentenceMatchesAlias(s, alias, allowedPrevWords, hasMultiWordAlias))
+  );
+  return matched.join('. ');
+}
+
+function parseDateSortValue(dateStr) {
+  const s = String(dateStr || '').trim();
+  const m = s.match(/(\d{1,2})[\/.-](\d{1,2})(?:[\/.-](\d{2,4}))?/);
+  if (!m) return 0;
+  const d = parseInt(m[1], 10);
+  const mo = parseInt(m[2], 10);
+  let y = m[3] ? parseInt(m[3], 10) : new Date().getFullYear();
+  if (y < 100) y += 2000;
+  if (d < 1 || d > 31 || mo < 1 || mo > 12) return 0;
+  return new Date(y, mo - 1, d).getTime();
+}
+
+function splitHomeworkFromText(raw) {
+  const text = String(raw || '').trim();
+  if (!text) return { viSummary: '', viHomework: '' };
+  const hwMatch = text.match(/(?:BTVN|Bài tập về nhà|Bài tập|Homework|HW)\s*[:\-]\s*([\s\S]+)$/i);
+  if (hwMatch) {
+    return {
+      viSummary: text.slice(0, hwMatch.index).trim(),
+      viHomework: hwMatch[1].trim()
+    };
+  }
+  return { viSummary: text, viHomework: '' };
+}
+
+function extractHtmlTables(html) {
+  const tables = [];
+  const tableRe = /<table\b[^>]*>([\s\S]*?)<\/table>/gi;
+  let tm;
+  while ((tm = tableRe.exec(String(html || ''))) !== null) {
+    const trRe = /<tr\b[^>]*>([\s\S]*?)<\/tr>/gi;
+    const textRows = [];
+    const richRows = [];
+    let rm;
+    while ((rm = trRe.exec(tm[1])) !== null) {
+      const cellRe = /<(td|th)\b[^>]*>([\s\S]*?)<\/\1>/gi;
+      const tRow = [];
+      const rRow = [];
+      let cm;
+      while ((cm = cellRe.exec(rm[1])) !== null) {
+        rRow.push(cm[2]);
+        tRow.push(stripHtmlToText(cm[2]));
+      }
+      if (tRow.length > 0) {
+        textRows.push(tRow);
+        richRows.push(rRow);
+      }
+    }
+    if (textRows.length >= 2) {
+      tables.push({ textRows, richRows });
+    }
+  }
+  return tables;
+}
+
+function normalizeLessonOrderNewestFirst(lessons) {
+  if (lessons.length <= 1) return lessons;
+  const dated = lessons.map((l) => parseDateSortValue(l.date)).filter((v) => v > 0);
+  if (dated.length >= 2) {
+    const first = dated[0];
+    const last = dated[dated.length - 1];
+    if (first < last) {
+      return [...lessons].reverse();
+    }
+    if (first > last) {
+      return lessons;
+    }
+  }
+  return [...lessons].reverse();
+}
+
+export function buildLessonsFromTableRows(rows, richCellsOrNull = null, childKeyword = '', sourceType = 'sheet') {
+  if (!Array.isArray(rows) || rows.length < 2) return [];
+
+  let headerIdx = -1;
+  for (let r = 0; r < Math.min(6, rows.length); r++) {
+    const joined = (rows[r] || []).join(' ').toLowerCase();
+    const hits = [
+      /date|ngày/.test(joined),
+      /unit|bài|buổi|lesson/.test(joined),
+      /homework|btvn|nội dung|vietnamese|tiếng việt|content/.test(joined),
+      /comment|nhận xét|student/.test(joined),
+      /teacher|giáo viên/.test(joined),
+      /extra|material|video|link|tài liệu/.test(joined)
+    ].filter(Boolean).length;
+    if (hits >= 2) {
+      headerIdx = r;
+      break;
+    }
+  }
+
+  const startRow = headerIdx >= 0 ? headerIdx + 1 : 1;
+  const headers = (headerIdx >= 0 ? rows[headerIdx] : rows[0] || []).map((h) => String(h || '').toLowerCase());
+  const colOf = (pats, fallback) => {
+    const idx = headers.findIndex((h) => pats.some((p) => h.includes(p)));
+    return idx >= 0 ? idx : fallback;
+  };
+
+  const cTeacher = colOf(['teacher', 'giáo viên', 'gv'], -1);
+  const cUnit = colOf(['unit', 'bài học', 'buổi', 'topic', 'chủ đề'], headers.length >= 4 ? 1 : -1);
+  const cDate = colOf(['date', 'ngày'], headers.length >= 3 ? 2 : 0);
+  const extraCols = headers
+    .map((h, idx) => (/extra|material|video|link|tài liệu|attachment/.test(h) ? idx : -1))
+    .filter((idx) => idx >= 0);
+  const cExtra = extraCols.length > 0 ? extraCols[0] : -1;
+  const cComment = colOf(['comment', 'nhận xét', 'student', 'đánh giá'], -1);
+  // Dedicated Homework column ONLY when it is NOT a Videos column or the Vietnamese/English summary column
+  const cHomework = headers.findIndex(
+    (h) =>
+      /(homework|btvn|bài tập về nhà|bài tập)/.test(h) &&
+      !/(video|vietnamese|lesson content|english|tiếng việt)/.test(h)
+  );
+  const cEn = colOf(['lesson content', 'english', 'tiếng anh'], -1);
+  const cVi = colOf(['vietnamese', 'tiếng việt', 'nội dung', 'dặn dò', 'ghi chú'], -1);
+
+  const lessons = [];
+  const now = Date.now();
+  for (let r = startRow; r < rows.length; r++) {
+    const row = rows[r] || [];
+    const richRow = richCellsOrNull?.[r] || null;
+    const cellText = (idx) => (idx >= 0 && idx < row.length ? String(row[idx] || '').trim() : '');
+
+    const teacher = cellText(cTeacher);
+    const unit = cellText(cUnit).replace(/\s+/g, ' ');
+    const date = cellText(cDate);
+    const cmtRaw = cellText(cComment);
+    const enRaw = cellText(cEn);
+    const hwColRaw = cHomework >= 0 && cHomework !== cVi ? cellText(cHomework) : '';
+    let viRaw = cellText(cVi);
+
+    // Fallback when sheet has simple 2-3 columns without Vietnamese header
+    if (!viRaw && !enRaw && !hwColRaw) {
+      const rest = row
+        .map((v, idx) =>
+          idx === cTeacher || idx === cUnit || idx === cDate || idx === cComment || extraCols.includes(idx)
+            ? ''
+            : String(v || '').trim()
+        )
+        .filter(Boolean);
+      viRaw = rest.join('\n');
+    }
+
+    // Collect hyperlinks from ALL attachment/video columns first (supports Bruce 5 col 3 + col 4!), then rest
+    const materials = [];
+    const seenUrls = new Set();
+    const scanOrder = [...extraCols];
+    for (let ci = 0; ci < row.length; ci++) {
+      if (!extraCols.includes(ci)) scanOrder.push(ci);
+    }
+    for (const ci of scanOrder) {
+      const htmlFrag = richRow && ci < richRow.length ? richRow[ci] : '';
+      const plainFrag = ci < row.length ? String(row[ci] || '') : '';
+      const found = htmlFrag
+        ? extractLinksFromHtmlFragment(htmlFrag, unit, `r${r}_c${ci}`)
+        : extractLinksFromHtmlFragment(plainFrag, unit, `r${r}_c${ci}`);
+      for (const m of found) {
+        if (!seenUrls.has(m.url)) {
+          seenUrls.add(m.url);
+          materials.push(m);
+        }
+      }
+    }
+
+    if (!date && !unit && !viRaw && !enRaw && !hwColRaw && !cmtRaw && materials.length === 0) {
+      continue;
+    }
+
+    let viSummary = viRaw;
+    let viHomework = hwColRaw;
+    if (!viHomework && viRaw) {
+      const split = splitHomeworkFromText(viRaw);
+      viSummary = split.viSummary;
+      viHomework = split.viHomework;
+    } else if (!viHomework && enRaw) {
+      const splitEn = splitHomeworkFromText(enRaw);
+      if (splitEn.viHomework) viHomework = splitEn.viHomework;
+    }
+
+    lessons.push({
+      id: `row_${r + 1}`,
+      teacher,
+      unit: unit || 'Buổi học',
+      date,
+      teacherCommentFull: cmtRaw,
+      childComment: extractChildComment(cmtRaw, childKeyword),
+      viSummary,
+      viHomework,
+      enContent: enRaw,
+      done: false,
+      source: sourceType,
+      createdAt: now - (rows.length - r) * 1000,
+      materials
+    });
+  }
+
+  return normalizeLessonOrderNewestFirst(lessons);
+}
+
+export function parseGvizObjectToLessons(parsed, childKeyword = '') {
+  const cols = parsed?.table?.cols || [];
+  const dataRows = parsed?.table?.rows || [];
+
+  const headerRow = cols.map((c) => String(c?.label || '').trim());
+  const rows = [];
+  if (headerRow.some(Boolean)) rows.push(headerRow);
+
+  for (const r of dataRows) {
+    const cells = r?.c || [];
+    rows.push(
+      cells.map((cell) => {
+        if (!cell) return '';
+        return cell.f !== undefined && cell.f !== null ? String(cell.f) : String(cell.v ?? '');
+      })
+    );
+  }
+  return buildLessonsFromTableRows(rows, null, childKeyword, 'sheet');
+}
+
+export function parseGvizTableToLessons(gvizText, childKeyword = '') {
+  const raw = String(gvizText || '').trim();
+  const match = raw.match(/setResponse\(([\s\S]*)\);?\s*$/);
+  const jsonStr = match ? match[1] : raw;
+  const parsed = JSON.parse(jsonStr);
+  return parseGvizObjectToLessons(parsed, childKeyword);
+}
+
+export function fetchGvizJsonp(fileId, gid = '0', timeoutMs = 12000) {
+  return new Promise((resolve, reject) => {
+    if (typeof document === 'undefined' || typeof window === 'undefined') {
+      return reject(new Error('JSONP unavailable outside browser'));
+    }
+    const cbName = `__tvg_gviz_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
+    const script = document.createElement('script');
+    let done = false;
+    const cleanup = () => {
+      if (timer) clearTimeout(timer);
+      if (script.parentNode) script.parentNode.removeChild(script);
+      try { delete window[cbName]; } catch { window[cbName] = undefined; }
+    };
+    const timer = setTimeout(() => {
+      if (done) return;
+      done = true;
+      cleanup();
+      reject(new Error('Timeout loading Google Sheet JSONP'));
+    }, timeoutMs);
+
+    window[cbName] = (payload) => {
+      if (done) return;
+      done = true;
+      cleanup();
+      if (payload?.status === 'ok' && payload?.table) resolve(payload);
+      else reject(new Error(payload?.errors?.[0]?.detailed_message || 'Google Sheet returned error'));
+    };
+
+    script.onerror = () => {
+      if (done) return;
+      done = true;
+      cleanup();
+      reject(new Error('Unable to load Google Sheet (private or blocked)'));
+    };
+
+    script.src = `https://docs.google.com/spreadsheets/d/${encodeURIComponent(fileId)}/gviz/tq?tqx=${encodeURIComponent(`out:json;responseHandler:${cbName}`)}&headers=0&gid=${encodeURIComponent(gid || '0')}`;
+    document.head.appendChild(script);
+  });
+}
+
+export function parseGoogleDocContentToLessons({ html = '', text = '', childKeyword = '', sourceType = 'doc' } = {}) {
+  const rawHtml = String(html || '');
+  const rawText = String(text || '');
+
+  // 1. If the Doc contains a structured lesson table, parse it directly
+  if (/<table\b/i.test(rawHtml)) {
+    const tables = extractHtmlTables(rawHtml);
+    for (const tbl of tables) {
+      const parsed = buildLessonsFromTableRows(tbl.textRows, tbl.richRows, childKeyword, sourceType);
+      if (parsed.length > 0) return parsed;
+    }
+  }
+
+  // 2. Otherwise parse section/paragraph-based Google Doc notes
+  const plain = rawText.trim() || stripHtmlToText(rawHtml);
+  if (!plain && !rawHtml) return [];
+
+  const lines = plain
+    .split('\n')
+    .map((l) => l.trim())
+    .filter(Boolean);
+  if (lines.length === 0) return [];
+
+  const headingRe = /^(?:ngày|buổi|date|tuần|week|unit|lesson|bài)?\s*(\d{1,2}[\/.-]\d{1,2}(?:[\/.-]\d{2,4})?)\b|^(?:unit|lesson|buổi|tuần)\s+\d+\b/i;
+
+  const sections = [];
+  let cur = null;
+  for (const line of lines) {
+    if (headingRe.test(line) && line.length <= 120) {
+      if (cur && cur.lines.length > 0) sections.push(cur);
+      const dm = line.match(/(\d{1,2}[\/.-]\d{1,2}(?:[\/.-]\d{2,4})?)/);
+      cur = {
+        header: line,
+        date: dm ? dm[1] : '',
+        lines: []
+      };
+    } else {
+      if (!cur) {
+        const d = new Date();
+        cur = {
+          header: 'Dặn dò mới',
+          date: `${String(d.getDate()).padStart(2, '0')}/${String(d.getMonth() + 1).padStart(2, '0')}/${String(d.getFullYear()).slice(-2)}`,
+          lines: []
+        };
+      }
+      cur.lines.push(line);
+    }
+  }
+  if (cur && (cur.lines.length > 0 || cur.date)) sections.push(cur);
+
+  // Extract all links from HTML (or text) once if single section, or match per section
+  const allDocLinks = extractLinksFromHtmlFragment(rawHtml || plain, '', 'doc');
+  const now = Date.now();
+  const lessons = sections.map((sec, idx) => {
+    const cmtLines = [];
+    const hwLines = [];
+    const enLines = [];
+    const viLines = [];
+    let mode = 'vi';
+
+    for (const line of sec.lines) {
+      if (/^(?:nhận xét|comment|đánh giá|feedback|student)\s*[:\-]/i.test(line)) {
+        mode = 'comment';
+        cmtLines.push(line.replace(/^[^:\-]+[:\-]\s*/i, '').trim());
+      } else if (/^(?:btvn|bài tập về nhà|bài tập|homework|hw)\s*[:\-]/i.test(line)) {
+        mode = 'hw';
+        hwLines.push(line.replace(/^[^:\-]+[:\-]\s*/i, '').trim());
+      } else if (/^(?:english|lesson content|tiếng anh)\s*[:\-]/i.test(line)) {
+        mode = 'en';
+        enLines.push(line.replace(/^[^:\-]+[:\-]\s*/i, '').trim());
+      } else if (/^(?:nội dung|tiếng việt|vietnamese|tóm tắt)\s*[:\-]/i.test(line)) {
+        mode = 'vi';
+        viLines.push(line.replace(/^[^:\-]+[:\-]\s*/i, '').trim());
+      } else {
+        if (mode === 'comment') cmtLines.push(line);
+        else if (mode === 'hw') hwLines.push(line);
+        else if (mode === 'en') enLines.push(line);
+        else viLines.push(line);
+      }
+    }
+
+    const cmtFull = cmtLines.join(' ').trim();
+    const secText = `${sec.header} ${sec.lines.join(' ')}`;
+    const secLinks =
+      sections.length === 1
+        ? allDocLinks
+        : allDocLinks.filter((lnk) => secText.includes(lnk.url) || (lnk.title && secText.includes(lnk.title)));
+
+    const d = sec.date || '';
+    const unitTitle = sec.header.replace(/\s+/g, ' ').trim();
+    let viSummary = viLines.join('\n').trim();
+    let viHomework = hwLines.join('\n').trim();
+    if (!viHomework && viSummary) {
+      const split = splitHomeworkFromText(viSummary);
+      viSummary = split.viSummary;
+      viHomework = split.viHomework;
+    }
+
+    return {
+      id: `doc_${idx + 1}`,
+      teacher: '',
+      unit: unitTitle || 'Dặn dò Google Doc',
+      date: d,
+      teacherCommentFull: cmtFull,
+      childComment: extractChildComment(cmtFull, childKeyword),
+      viSummary,
+      viHomework,
+      enContent: enLines.join('\n').trim(),
+      done: false,
+      source: sourceType,
+      createdAt: now - (sections.length - idx) * 1000,
+      materials: secLinks.map((m, mi) => ({ ...m, id: `doc_${idx}_m${mi}`, desc: unitTitle }))
+    };
+  });
+
+  // If multiple sections exist and some links were unmatched, attach them to the newest lesson
+  if (sections.length > 1 && allDocLinks.length > 0 && lessons.every((l) => l.materials.length === 0)) {
+    lessons[lessons.length - 1].materials = allDocLinks;
+  }
+
+  return normalizeLessonOrderNewestFirst(lessons);
+}
+
+export function parsePastedSheetOrDoc({ html = '', text = '', childKeyword = '', sourceHint = '' } = {}) {
+  const rawHtml = String(html || '');
+  const rawText = String(text || '');
+
+  // 1. Pasted HTML table from Google Sheets / Excel / Google Doc
+  if (sourceHint !== 'doc' && /<table\b/i.test(rawHtml)) {
+    const tables = extractHtmlTables(rawHtml);
+    if (tables.length > 0) {
+      const parsed = buildLessonsFromTableRows(tables[0].textRows, tables[0].richRows, childKeyword, 'paste');
+      if (parsed.length > 0) return parsed;
+    }
+  }
+
+  // 2. Pasted TSV (tab-separated from Google Sheets / Excel)
+  if (sourceHint !== 'doc' && rawText.includes('\t')) {
+    const tsvRows = rawText
+      .replace(/\r\n/g, '\n')
+      .replace(/\r/g, '\n')
+      .split('\n')
+      .map((line) => line.split('\t'));
+    if (tsvRows.some((r) => r.length >= 3) && tsvRows.length >= 2) {
+      const parsed = buildLessonsFromTableRows(tsvRows, null, childKeyword, 'paste');
+      if (parsed.length > 0) return parsed;
+    }
+  }
+
+  // 3. CSV upload
+  if (sourceHint === 'csv') {
+    const csvRows = parseCsvRows(rawText);
+    return buildLessonsFromTableRows(csvRows, null, childKeyword, 'paste');
+  }
+
+  // 4. Google Doc / free-text notes
+  return parseGoogleDocContentToLessons({ html: rawHtml, text: rawText, childKeyword, sourceType: 'paste' });
+}
+
+export function mergeSyncedLessons(existingLessons = [], incomingLessons = [], { maxLessons = 30 } = {}) {
+  const existing = Array.isArray(existingLessons) ? existingLessons.filter(Boolean) : [];
+  const incoming = Array.isArray(incomingLessons) ? incomingLessons.filter(Boolean) : [];
+
+  const foldKey = (l) => {
+    const d = String(l.date || '').trim().toLowerCase();
+    const u = String(l.unit || '').trim().toLowerCase().replace(/\s+/g, ' ');
+    if (d || u) return `${d}|${u}`;
+    return String(l.id || '');
+  };
+
+  const existingByKey = new Map();
+  for (const l of existing) {
+    existingByKey.set(foldKey(l), l);
+  }
+
+  let addedCount = 0;
+  let updatedCount = 0;
+  const matchedKeys = new Set();
+  const merged = [];
+
+  for (const inc of incoming) {
+    const key = foldKey(inc);
+    const prev = existingByKey.get(key);
+    if (prev) {
+      matchedKeys.add(key);
+      const prevHasUrls = (prev.materials || []).some((m) => /^https?:\/\//i.test(m?.url || ''));
+      const incHasUrls = (inc.materials || []).some((m) => /^https?:\/\//i.test(m?.url || ''));
+      const keptMaterials = incHasUrls ? inc.materials : (prevHasUrls ? prev.materials : (inc.materials || []));
+      const changed =
+        (inc.viSummary || '') !== (prev.viSummary || '') ||
+        (inc.viHomework || '') !== (prev.viHomework || '') ||
+        (inc.teacherCommentFull || '') !== (prev.teacherCommentFull || '') ||
+        (inc.childComment || '') !== (prev.childComment || '') ||
+        (inc.enContent || '') !== (prev.enContent || '') ||
+        keptMaterials.length !== (prev.materials || []).length;
+      if (changed) updatedCount += 1;
+      merged.push({
+        ...prev,
+        ...inc,
+        id: prev.id,
+        done: Boolean(prev.done),
+        materials: keptMaterials,
+        createdAt: prev.createdAt || inc.createdAt || Date.now()
+      });
+    } else {
+      addedCount += 1;
+      merged.push({
+        ...inc,
+        id: inc.id || `les_${Date.now()}_${merged.length}`,
+        done: Boolean(inc.done),
+        createdAt: inc.createdAt || Date.now()
+      });
+    }
+  }
+
+  // Always preserve manual notes added by parents!
+  for (const prev of existing) {
+    const key = foldKey(prev);
+    if (matchedKeys.has(key)) continue;
+    if ((prev.source || 'manual') === 'manual') {
+      merged.push(prev);
+    }
+  }
+
+  return {
+    lessons: merged.slice(0, maxLessons),
+    addedCount,
+    updatedCount
+  };
+}
+
+export async function syncClassFromGoogleUrl(cls, childKeyword = '', { appsScriptWebAppUrl = '' } = {}) {
+  const parsed = parseGoogleSheetUrl(cls?.sheetUrl);
+  if (!parsed.valid || !parsed.fileId) {
+    return { ok: false, reason: 'INVALID_URL', message: 'Link Google Sheet / Google Doc không hợp lệ.' };
+  }
+
+  // Tier 1: Optional Apps Script Web App URL (works even on Private / Email-shared .XLSX, Sheet & Doc!)
+  const webAppUrl = String(appsScriptWebAppUrl || '').trim();
+  if (/^https:\/\/script\.google\.com\/macros\/s\/.+\/exec/i.test(webAppUrl)) {
+    try {
+      const qs = new URLSearchParams({
+        action: 'sync',
+        fileId: parsed.fileId,
+        gid: cls.sheetGid || parsed.gid || '0',
+        type: parsed.type,
+        keyword: childKeyword || ''
+      });
+      const resp = await fetch(`${webAppUrl}?${qs.toString()}`);
+      if (resp.ok) {
+        const data = await resp.json();
+        if (data?.ok && Array.isArray(data.lessons)) {
+          return { ok: true, mode: 'apps_script', lessons: data.lessons };
+        }
+      }
+    } catch {
+      // Fall through to direct public fetch
+    }
+  }
+
+  // Tier 2: Direct Google Sheet (Browser JSONP bypasses CORS with ZERO setup!)
+  if (parsed.type === 'sheet') {
+    const gid = cls.sheetGid || parsed.gid || '0';
+    if (typeof document !== 'undefined' && typeof window !== 'undefined') {
+      try {
+        const gvizObj = await fetchGvizJsonp(parsed.fileId, gid);
+        const lessons = parseGvizObjectToLessons(gvizObj, childKeyword);
+        return { ok: true, mode: 'direct_sheet_jsonp', lessons };
+      } catch {
+        // fall through to fetch/CSV fallback
+      }
+    }
+    try {
+      const gvizUrl = `https://docs.google.com/spreadsheets/d/${parsed.fileId}/gviz/tq?tqx=out:json&headers=0&gid=${encodeURIComponent(gid)}`;
+      const resp = await fetch(gvizUrl);
+      const body = await resp.text();
+      if (resp.ok && body.includes('setResponse') && !/accounts\.google\.com/i.test(body)) {
+        const lessons = parseGvizTableToLessons(body, childKeyword);
+        return { ok: true, mode: 'direct_sheet', lessons };
+      }
+    } catch {
+      // try CSV fallback
+    }
+    try {
+      const csvUrl = `https://docs.google.com/spreadsheets/d/${parsed.fileId}/export?format=csv&gid=${encodeURIComponent(gid)}`;
+      const resp = await fetch(csvUrl);
+      const body = await resp.text();
+      if (resp.ok && body.trim() && !/<!doctype html|accounts\.google\.com/i.test(body.slice(0, 400))) {
+        const lessons = buildLessonsFromTableRows(parseCsvRows(body), null, childKeyword, 'sheet');
+        return { ok: true, mode: 'direct_sheet_csv', lessons };
+      }
+    } catch {
+      // fall through to private file message
+    }
+  }
+
+  // Tier 3: Direct Google Doc HTML export (with TXT fallback)
+  if (parsed.type === 'doc') {
+    try {
+      const htmlUrl = `https://docs.google.com/document/d/${parsed.fileId}/export?format=html`;
+      const resp = await fetch(htmlUrl);
+      const body = await resp.text();
+      if (resp.ok && body.trim() && !/accounts\.google\.com\/ServiceLogin|Sign in - Google Accounts/i.test(body.slice(0, 1000))) {
+        const lessons = parseGoogleDocContentToLessons({ html: body, childKeyword, sourceType: 'doc' });
+        return { ok: true, mode: 'direct_doc', lessons };
+      }
+    } catch {
+      // try TXT fallback
+    }
+    try {
+      const txtUrl = `https://docs.google.com/document/d/${parsed.fileId}/export?format=txt`;
+      const resp = await fetch(txtUrl);
+      const body = await resp.text();
+      if (resp.ok && body.trim() && !/<!doctype html|accounts\.google\.com/i.test(body.slice(0, 400))) {
+        const lessons = parseGoogleDocContentToLessons({ text: body, childKeyword, sourceType: 'doc' });
+        return { ok: true, mode: 'direct_doc_txt', lessons };
+      }
+    } catch {
+      // fall through
+    }
+  }
+
+  return {
+    ok: false,
+    reason: 'PRIVATE_FILE',
+    message:
+      'File đang để chế độ Riêng tư / Chia sẻ theo email (Google chặn đọc trực tiếp từ trình duyệt). Hãy dùng nút "📋 Dán nhanh (5s)" hoặc cài "🔗 Auto Sheet 24/7" 1 lần duy nhất!'
+  };
 }
 
 export function createDefaultExtraStudy(studyChildren = []) {
@@ -129,6 +942,7 @@ export function createDefaultExtraStudy(studyChildren = []) {
     version: 1,
     updatedAt: Date.now(),
     lastSeenAt: 0,
+    appsScriptWebAppUrl: '',
     children: baseChildren
   };
 }
@@ -172,6 +986,7 @@ export function normalizeExtraStudy(raw, studyChildren = []) {
           viHomework: String(l.viHomework || '').trim(),
           enContent: String(l.enContent || '').trim(),
           done: Boolean(l.done),
+          source: String(l.source || 'manual'),
           createdAt: Number(l.createdAt || 0),
           materials: rawMats.filter(Boolean).map((m, mi) => ({
             id: m.id || `mat_${li}_${mi}`,
@@ -182,11 +997,13 @@ export function normalizeExtraStudy(raw, studyChildren = []) {
           }))
         };
       });
+      const sheetUrl = String(cls.sheetUrl || '').trim();
       return {
         id: cls.id || `cls_${idx}_${ci}`,
         name: String(cls.name || 'Lớp học thêm').trim(),
-        sheetUrl: String(cls.sheetUrl || '').trim(),
+        sheetUrl,
         sheetGid: String(cls.sheetGid || '').trim(),
+        sourceType: cls.sourceType || parseGoogleSheetUrl(sheetUrl).type || 'sheet',
         lastSyncAt: Number(cls.lastSyncAt || 0),
         lessons
       };
@@ -206,6 +1023,7 @@ export function normalizeExtraStudy(raw, studyChildren = []) {
     version: 1,
     updatedAt: Number(raw.updatedAt || Date.now()),
     lastSeenAt: Number(raw.lastSeenAt || 0),
+    appsScriptWebAppUrl: String(raw.appsScriptWebAppUrl || '').trim(),
     children: children.length > 0 ? children : def.children
   };
 }
@@ -235,9 +1053,18 @@ export function getLatestExtraNotificationSummary(extraStudy) {
   return newest;
 }
 
-export function generatePersonalAppsScript({ firebaseDbUrl, familyUid, ntfyTopic, children }) {
+export function generatePersonalAppsScript({
+  firebaseDbUrl,
+  familyUid,
+  firebaseApiKey = '',
+  userEmail = '',
+  ntfyTopic,
+  children
+}) {
   const cleanDb = String(firebaseDbUrl || 'https://tv-control-e1d8e-default-rtdb.asia-southeast1.firebasedatabase.app').replace(/\/+$/, '');
   const cleanUid = String(familyUid || 'YOUR_FAMILY_UID').trim();
+  const cleanApiKey = String(firebaseApiKey || '').trim();
+  const cleanEmail = String(userEmail || '').trim();
   const cleanNtfy = String(ntfyTopic || '').trim();
 
   const childConfigs = (children || []).map((c) => ({
@@ -254,6 +1081,7 @@ export function generatePersonalAppsScript({ firebaseDbUrl, familyUid, ntfyTopic
           id: cls.id,
           name: cls.name,
           sheetUrl: cls.sheetUrl,
+          sourceType: cls.sourceType || parsed.type || 'sheet',
           fileId: parsed.fileId,
           gid: cls.sheetGid || parsed.gid || '0'
         };
@@ -261,25 +1089,51 @@ export function generatePersonalAppsScript({ firebaseDbUrl, familyUid, ntfyTopic
   }));
 
   return `/**
- * TV Guard v11 — Tự động đồng bộ Dặn dò Học thêm (Google Sheet / .XLSX) -> Firebase (0 VNĐ)
- * Dán vào https://script.google.com -> Bật dịch vụ nâng cao "Drive API" (v3) -> Chạy installTrigger() 1 lần!
+ * TV Guard v11.1 — Tự động đồng bộ Dặn dò Học thêm (Google Sheet / .XLSX / Google Doc / .DOCX) -> Firebase (0 VNĐ)
+ * Hướng dẫn nhanh:
+ * 1. Dán vào https://script.google.com -> Bật dịch vụ nâng cao "Drive API" (v3).
+ * 2. Điền FIREBASE_PASSWORD (mật khẩu TV Guard 4G).
+ * 3. Chạy hàm installTrigger() 1 lần (tự chạy mỗi 30 phút).
+ * 4. (Tùy chọn) Triển khai -> Triển khai mới -> Ứng dụng web (Ai có quyền truy cập: Bất kỳ ai)
+ *    rồi dán link .../exec vào Web TV Guard để bật nút "🔄 Cập nhật ngay" cho file riêng tư!
  */
 const CONFIG = {
   FIREBASE_DB_URL: ${JSON.stringify(cleanDb)},
   FAMILY_UID: ${JSON.stringify(cleanUid)},
-  // Lấy Firebase Database Secret hoặc tạo 1 rule cho phép ghi, hoặc điền email/password đăng nhập Firebase Auth (API Key)
-  FIREBASE_API_KEY: "", // Dán Web API Key của Firebase (từ file firebase.js)
-  FIREBASE_EMAIL: "",   // Email đăng nhập TV Guard 4G của bố/mẹ
-  FIREBASE_PASSWORD: "",// Mật khẩu đăng nhập TV Guard 4G
-  NTFY_TOPIC: ${JSON.stringify(cleanNtfy)}, // Kênh ntfy nhận báo sớm về điện thoại (tùy chọn)
+  FIREBASE_API_KEY: ${JSON.stringify(cleanApiKey)},
+  FIREBASE_EMAIL: ${JSON.stringify(cleanEmail)},
+  FIREBASE_PASSWORD: "", // Điền mật khẩu đăng nhập TV Guard 4G của bố/mẹ
+  NTFY_TOPIC: ${JSON.stringify(cleanNtfy)},
   MAX_LESSONS_PER_CLASS: 25,
-  CHILDREN: ${JSON.stringify(childConfigs, null, 2)}
+  FALLBACK_CHILDREN: ${JSON.stringify(childConfigs, null, 2)}
 };
 
 function installTrigger() {
   ScriptApp.getProjectTriggers().forEach(t => ScriptApp.deleteTrigger(t));
   ScriptApp.newTrigger('syncAllExtraClasses').timeBased().everyMinutes(30).create();
   syncAllExtraClasses();
+}
+
+function doGet(e) {
+  try {
+    const p = (e && e.parameter) || {};
+    if (p.action === 'sync' && p.fileId) {
+      const lessons = p.type === 'doc'
+        ? readClassGoogleDoc_(p.fileId, p.keyword || '')
+        : readClassSpreadsheet_(p.fileId, p.gid || '0', p.keyword || '');
+      return ContentService
+        .createTextOutput(JSON.stringify({ ok: true, lessons: lessons.slice(0, CONFIG.MAX_LESSONS_PER_CLASS) }))
+        .setMimeType(ContentService.MimeType.JSON);
+    }
+    syncAllExtraClasses();
+    return ContentService
+      .createTextOutput(JSON.stringify({ ok: true, message: 'Synced all extra classes' }))
+      .setMimeType(ContentService.MimeType.JSON);
+  } catch (err) {
+    return ContentService
+      .createTextOutput(JSON.stringify({ ok: false, error: String(err) }))
+      .setMimeType(ContentService.MimeType.JSON);
+  }
 }
 
 function getFirebaseIdToken_() {
@@ -295,60 +1149,272 @@ function getFirebaseIdToken_() {
   return JSON.parse(resp.getContentText()).idToken || "";
 }
 
+function readLiveExtraStudy_(authQs) {
+  try {
+    const resp = UrlFetchApp.fetch(CONFIG.FIREBASE_DB_URL + '/family_quotas/' + CONFIG.FAMILY_UID + '/extraStudy.json' + authQs, {
+      method: 'get',
+      muteHttpExceptions: true
+    });
+    if (resp.getResponseCode() === 200) {
+      const parsed = JSON.parse(resp.getContentText() || 'null');
+      if (parsed && parsed.children) return parsed;
+    }
+  } catch (e) {
+    Logger.log('Cannot read live extraStudy: ' + e);
+  }
+  return null;
+}
+
+function parseSourceUrl_(rawUrl) {
+  const url = String(rawUrl || '').trim();
+  const s = url.match(/docs\\.google\\.com\\/spreadsheets\\/d\\/([a-zA-Z0-9_-]+)/i);
+  const d = url.match(/docs\\.google\\.com\\/document\\/d\\/([a-zA-Z0-9_-]+)/i);
+  const f = url.match(/drive\\.google\\.com\\/(?:file\\/d\\/|open\\?id=)([a-zA-Z0-9_-]+)/i);
+  const g = url.match(/[?#&]gid=(\\d+)/i);
+  if (s) return { type: 'sheet', fileId: s[1], gid: g ? g[1] : '0' };
+  if (d) return { type: 'doc', fileId: d[1], gid: '' };
+  if (f) return { type: 'drive', fileId: f[1], gid: '' };
+  return { type: 'unknown', fileId: '', gid: '' };
+}
+
+function mergeLessons_(existing, incoming) {
+  const keyOf = l => {
+    const d = String(l.date || '').trim().toLowerCase();
+    const u = String(l.unit || '').trim().toLowerCase().replace(/\\s+/g, ' ');
+    return (d || u) ? (d + '|' + u) : String(l.id || '');
+  };
+  const exMap = {};
+  (existing || []).forEach(l => { if (l) exMap[keyOf(l)] = l; });
+  const matched = {};
+  const merged = [];
+  (incoming || []).forEach(inc => {
+    const k = keyOf(inc);
+    const prev = exMap[k];
+    if (prev) {
+      matched[k] = true;
+      const prevHas = (prev.materials || []).some(m => /^https?:\\/\\//i.test(m && m.url || ''));
+      const incHas = (inc.materials || []).some(m => /^https?:\\/\\//i.test(m && m.url || ''));
+      merged.push(Object.assign({}, prev, inc, {
+        id: prev.id,
+        done: Boolean(prev.done),
+        materials: incHas ? inc.materials : (prevHas ? prev.materials : (inc.materials || [])),
+        createdAt: prev.createdAt || inc.createdAt
+      }));
+    } else {
+      merged.push(inc);
+    }
+  });
+  (existing || []).forEach(prev => {
+    if (!prev) return;
+    const k = keyOf(prev);
+    if (!matched[k] && (prev.source || 'manual') === 'manual') merged.push(prev);
+  });
+  return merged.slice(0, CONFIG.MAX_LESSONS_PER_CLASS);
+}
+
 function syncAllExtraClasses() {
   const token = getFirebaseIdToken_();
+  const authQs = token ? ('?auth=' + encodeURIComponent(token)) : '';
+  const live = readLiveExtraStudy_(authQs);
+  const liveChildren = live && live.children
+    ? (Array.isArray(live.children) ? live.children : Object.values(live.children))
+    : CONFIG.FALLBACK_CHILDREN;
+
   const props = PropertiesService.getScriptProperties();
   const resultChildren = [];
 
-  CONFIG.CHILDREN.forEach(child => {
+  liveChildren.forEach(child => {
+    if (!child) return;
+    const rawClasses = child.classes
+      ? (Array.isArray(child.classes) ? child.classes : Object.values(child.classes))
+      : [];
     const outClasses = [];
-    (child.classes || []).forEach(cls => {
-      if (!cls.fileId) return;
+
+    rawClasses.forEach(cls => {
+      if (!cls) return;
+      const parsed = parseSourceUrl_(cls.sheetUrl);
+      const fileId = cls.fileId || parsed.fileId;
+      const gid = cls.sheetGid || cls.gid || parsed.gid || '0';
+      const srcType = cls.sourceType || parsed.type || 'sheet';
+      const existingLessons = cls.lessons
+        ? (Array.isArray(cls.lessons) ? cls.lessons : Object.values(cls.lessons))
+        : [];
+
+      if (!fileId) {
+        outClasses.push(Object.assign({}, cls, { lessons: existingLessons }));
+        return;
+      }
       try {
-        const lessons = readClassSpreadsheet_(cls.fileId, cls.gid, child.commentKeyword);
-        const latestKey = lessons[0] ? (lessons[0].date + '|' + lessons[0].unit) : '';
+        const fetched = srcType === 'doc'
+          ? readClassGoogleDoc_(fileId, child.commentKeyword || child.name || '')
+          : readClassSpreadsheet_(fileId, gid, child.commentKeyword || child.name || '');
+
+        const latestKey = fetched[0] ? (fetched[0].date + '|' + fetched[0].unit) : '';
         const propKey = 'LAST_' + child.id + '_' + cls.id;
         const prevKey = props.getProperty(propKey) || '';
         if (latestKey && latestKey !== prevKey) {
           props.setProperty(propKey, latestKey);
           if (prevKey && CONFIG.NTFY_TOPIC) {
-            const note = lessons[0].childComment ? (' — Cô nhắc riêng ' + child.name + '!') : '';
+            const note = fetched[0].childComment ? (' — Cô nhắc riêng ' + child.name + '!') : '';
             UrlFetchApp.fetch('https://ntfy.sh/' + encodeURIComponent(CONFIG.NTFY_TOPIC), {
               method: 'post',
               headers: { 'Title': 'Dặn dò mới: ' + cls.name, 'Priority': 'high' },
-              payload: 'Ngày ' + lessons[0].date + ' (' + lessons[0].unit + ')' + note + '\\n' + (lessons[0].viHomework || lessons[0].viSummary || '')
+              payload: 'Ngày ' + fetched[0].date + ' (' + fetched[0].unit + ')' + note + '\\n' + (fetched[0].viHomework || fetched[0].viSummary || '')
             });
           }
         }
-        outClasses.push({
-          id: cls.id,
-          name: cls.name,
-          sheetUrl: cls.sheetUrl,
-          sheetGid: String(cls.gid || ''),
+        outClasses.push(Object.assign({}, cls, {
+          sheetGid: String(gid || ''),
+          sourceType: srcType,
           lastSyncAt: Date.now(),
-          lessons: lessons.slice(0, CONFIG.MAX_LESSONS_PER_CLASS)
-        });
+          lessons: mergeLessons_(existingLessons, fetched)
+        }));
       } catch (e) {
         Logger.log('Error reading ' + cls.name + ': ' + e);
+        outClasses.push(Object.assign({}, cls, { lessons: existingLessons }));
       }
     });
+
     resultChildren.push({
       id: child.id,
       name: child.name,
-      avatar: child.avatar,
-      color: child.color,
-      commentKeyword: child.commentKeyword,
+      avatar: child.avatar || '👧',
+      color: child.color || '#0284c7',
+      commentKeyword: child.commentKeyword || child.name || '',
       classes: outClasses
     });
   });
 
-  const payload = { version: 1, updatedAt: Date.now(), children: resultChildren };
-  const authQs = token ? ('?auth=' + encodeURIComponent(token)) : '';
+  const payload = {
+    version: 1,
+    updatedAt: Date.now(),
+    appsScriptWebAppUrl: (live && live.appsScriptWebAppUrl) || '',
+    children: resultChildren
+  };
   UrlFetchApp.fetch(CONFIG.FIREBASE_DB_URL + '/family_quotas/' + CONFIG.FAMILY_UID + '/extraStudy.json' + authQs, {
     method: 'put',
     contentType: 'application/json',
     payload: JSON.stringify(payload)
   });
+}
+
+function readClassGoogleDoc_(fileId, childKeyword) {
+  let doc = null;
+  let tempId = '';
+  try {
+    doc = DocumentApp.openById(fileId);
+  } catch (e) {
+    // File .DOCX on Drive -> convert temporarily via Drive API v3
+    const copy = Drive.Files.copy({ name: '_tvguard_doc_tmp_' + Date.now(), mimeType: MimeType.GOOGLE_DOCS }, fileId);
+    tempId = copy.id;
+    doc = DocumentApp.openById(tempId);
+  }
+  try {
+    const body = doc.getBody();
+    const tables = body.getTables();
+    // If Doc has structured lesson tables, parse them
+    if (tables.length > 0) {
+      const tbl = tables[0];
+      const rows = [];
+      for (let r = 0; r < tbl.getNumRows(); r++) {
+        const rowObj = tbl.getRow(r);
+        const rowTexts = [];
+        for (let c = 0; c < rowObj.getNumCells(); c++) {
+          rowTexts.push(rowObj.getCell(c).getText().trim());
+        }
+        rows.push(rowTexts);
+      }
+      if (rows.length >= 2) {
+        return rows.slice(1).filter(r => r.join('').trim()).map((r, i) => {
+          const joined = r.join(' | ');
+          const links = (joined.match(/https?:\\/\\/\\S+/g) || []).map((u, li) => ({
+            id: 'dm_' + i + '_' + li,
+            type: /youtube|youtu\\.be|mp4|video/i.test(u) ? 'video' : 'link',
+            title: 'Link đính kèm ' + (li + 1),
+            url: u,
+            desc: r[1] || ''
+          }));
+          const hwM = joined.match(/(?:BTVN|Homework)\\s*[:\\-]\\s*([^|]+)/i);
+          return {
+            id: 'doc_row_' + (i + 1),
+            date: r[0] || '',
+            unit: r[1] || 'Buổi học',
+            teacherCommentFull: '',
+            childComment: extractChildSentence_(joined, childKeyword),
+            viSummary: r[2] || joined,
+            viHomework: hwM ? hwM[1].trim() : '',
+            enContent: '',
+            source: 'doc',
+            materials: links,
+            createdAt: Date.now() - i * 1000
+          };
+        });
+      }
+    }
+
+    // Paragraph-based Google Doc with hyperlink extraction
+    const textAll = body.getText() || '';
+    const lines = textAll.split(/\\r?\\n/).map(s => s.trim()).filter(Boolean);
+    const links = [];
+    const seen = {};
+    const numChildren = body.getNumChildren();
+    for (let i = 0; i < numChildren; i++) {
+      const el = body.getChild(i);
+      if (el.getType() !== DocumentApp.ElementType.PARAGRAPH) continue;
+      const pText = el.asParagraph().editAsText();
+      const str = pText.getText();
+      let start = -1;
+      let curUrl = null;
+      for (let idx = 0; idx < str.length; idx++) {
+        const u = pText.getLinkUrl(idx);
+        if (u && u === curUrl) continue;
+        if (curUrl && start >= 0 && !seen[curUrl]) {
+          seen[curUrl] = true;
+          links.push({
+            id: 'dl_' + links.length,
+            type: /youtube|youtu\\.be|mp4|video/i.test(curUrl) ? 'video' : 'link',
+            title: str.slice(start, idx).trim() || 'Tài liệu',
+            url: curUrl,
+            desc: ''
+          });
+        }
+        curUrl = u;
+        start = u ? idx : -1;
+      }
+      if (curUrl && start >= 0 && !seen[curUrl]) {
+        seen[curUrl] = true;
+        links.push({
+          id: 'dl_' + links.length,
+          type: /youtube|youtu\\.be|mp4|video/i.test(curUrl) ? 'video' : 'link',
+          title: str.slice(start).trim() || 'Tài liệu',
+          url: curUrl,
+          desc: ''
+        });
+      }
+    }
+
+    const hwMatch = textAll.match(/(?:BTVN|Bài tập về nhà|Homework)\\s*[:\\-]\\s*([\\s\\S]+?)(?:\\n\\n|$)/i);
+    const cmtMatch = textAll.match(/(?:Nhận xét|Comment)\\s*[:\\-]\\s*([\\s\\S]+?)(?:\\n\\n|$)/i);
+    const cmtFull = cmtMatch ? cmtMatch[1].trim() : '';
+    const dateMatch = textAll.match(/(\\d{1,2}[\\/.-]\\d{1,2}(?:[\\/.-]\\d{2,4})?)/);
+    return [{
+      id: 'doc_main',
+      date: dateMatch ? dateMatch[1] : Utilities.formatDate(new Date(), 'Asia/Ho_Chi_Minh', 'dd/MM/yy'),
+      unit: (lines[0] || 'Dặn dò Google Doc').slice(0, 80),
+      teacherCommentFull: cmtFull,
+      childComment: extractChildSentence_(cmtFull || textAll, childKeyword),
+      viSummary: textAll.slice(0, 1200).trim(),
+      viHomework: hwMatch ? hwMatch[1].trim() : '',
+      enContent: '',
+      source: 'doc',
+      materials: links,
+      createdAt: Date.now()
+    }];
+  } finally {
+    if (tempId) {
+      try { DriveApp.getFileById(tempId).setTrashed(true); } catch (e) {}
+    }
+  }
 }
 
 function readClassSpreadsheet_(fileId, gid, childKeyword) {
@@ -357,7 +1423,6 @@ function readClassSpreadsheet_(fileId, gid, childKeyword) {
   try {
     ss = SpreadsheetApp.openById(fileId);
   } catch (e) {
-    // File .XLSX on Drive -> convert temporarily via Drive API v3 (supports View-Only / Email-shared files!)
     const copy = Drive.Files.copy({ name: '_tvguard_tmp_' + Date.now(), mimeType: MimeType.GOOGLE_SHEETS }, fileId);
     tempId = copy.id;
     ss = SpreadsheetApp.openById(tempId);
@@ -373,11 +1438,10 @@ function readClassSpreadsheet_(fileId, gid, childKeyword) {
     const values = range.getDisplayValues();
     const rich = range.getRichTextValues();
 
-    // Auto-detect header row (looks for Unit / Date / Homework)
     let headerIdx = 0;
     for (let r = 0; r < Math.min(6, values.length); r++) {
       const joined = values[r].join(' ').toLowerCase();
-      if (joined.includes('date') || joined.includes('unit') || joined.includes('homework')) {
+      if (joined.includes('date') || joined.includes('unit') || joined.includes('homework') || joined.includes('ngày')) {
         headerIdx = r;
         break;
       }
@@ -390,10 +1454,11 @@ function readClassSpreadsheet_(fileId, gid, childKeyword) {
     const cTeacher = colOf(['teacher', 'giáo viên'], 0);
     const cUnit = colOf(['unit', 'bài'], 1);
     const cDate = colOf(['date', 'ngày'], 2);
-    const cExtra = colOf(['extra', 'material', 'video', 'link', 'tài liệu'], 3);
+    const extraCols = headers.map((h, idx) => (/extra|material|video|link|tài liệu|attachment/.test(h) ? idx : -1)).filter(idx => idx >= 0);
     const cComment = colOf(['comment', 'nhận xét', 'student'], 4);
     const cEn = colOf(['lesson content', 'english'], 5);
     const cVi = colOf(['vietnamese', 'tiếng việt', 'nội dung'], 6);
+    const cHw = headers.findIndex(h => /(homework|btvn|bài tập)/.test(h) && !/(video|vietnamese|lesson content|english|tiếng việt)/.test(h));
 
     const lessons = [];
     for (let r = headerIdx + 1; r < values.length; r++) {
@@ -403,33 +1468,38 @@ function readClassSpreadsheet_(fileId, gid, childKeyword) {
       const viRaw = String(row[cVi] || '').trim();
       const enRaw = String(row[cEn] || '').trim();
       const cmtRaw = String(row[cComment] || '').trim();
-      if (!dateStr && !unitStr && !viRaw && !enRaw) continue;
+      const hwCol = cHw >= 0 && cHw !== cVi ? String(row[cHw] || '').trim() : '';
+      if (!dateStr && !unitStr && !viRaw && !enRaw && !hwCol) continue;
 
-      // Extract ALL hyperlinks from Extra Materials cell (rich-text runs + raw URLs)
       const materials = [];
-      const rt = rich[r][cExtra];
-      if (rt) {
-        rt.getRuns().forEach((run, ri) => {
-          const u = run.getLinkUrl();
-          const t = String(run.getText() || '').trim();
-          if (u) {
-            const isVid = /youtube|youtu\\.be|mp4|video/i.test(u + ' ' + t);
-            const isImg = /\\.png|\\.jpg|\\.jpeg|\\.webp/i.test(t + ' ' + u);
-            materials.push({ id: 'm_' + r + '_' + ri, type: isVid ? 'video' : isImg ? 'image' : 'link', title: t || 'Tài liệu', url: u, desc: unitStr });
-          }
-        });
-      }
-      const extraText = String(row[cExtra] || '').trim();
-      if (materials.length === 0 && extraText) {
+      const seenU = {};
+      extraCols.forEach(ec => {
+        const rt = rich[r][ec];
+        if (rt) {
+          rt.getRuns().forEach((run, ri) => {
+            const u = run.getLinkUrl();
+            const t = String(run.getText() || '').trim();
+            if (u && !seenU[u]) {
+              seenU[u] = true;
+              const isVid = /youtube|youtu\\.be|mp4|video/i.test(u + ' ' + t);
+              const isImg = /\\.png|\\.jpg|\\.jpeg|\\.webp/i.test(t + ' ' + u);
+              materials.push({ id: 'm_' + r + '_' + ec + '_' + ri, type: isVid ? 'video' : isImg ? 'image' : 'link', title: t || 'Tài liệu', url: u, desc: unitStr });
+            }
+          });
+        }
+        const extraText = String(row[ec] || '').trim();
         const urls = extraText.match(/https?:\\/\\/\\S+/g) || [];
         urls.forEach((u, ui) => {
-          materials.push({ id: 'u_' + r + '_' + ui, type: /youtube|youtu\\.be/i.test(u) ? 'video' : 'link', title: 'Link đính kèm ' + (ui + 1), url: u, desc: unitStr });
+          if (!seenU[u]) {
+            seenU[u] = true;
+            materials.push({ id: 'u_' + r + '_' + ec + '_' + ui, type: /youtube|youtu\\.be/i.test(u) ? 'video' : 'link', title: 'Link đính kèm ' + (ui + 1), url: u, desc: unitStr });
+          }
         });
-      }
+      });
 
-      const hwMatch = viRaw.match(/BTVN\\s*[:\\-]\\s*([\\s\\S]+)$/i);
-      const viHomework = hwMatch ? hwMatch[1].trim() : '';
-      const viSummary = hwMatch ? viRaw.slice(0, hwMatch.index).trim() : viRaw;
+      const hwMatch = viRaw.match(/(?:BTVN|Bài tập về nhà|Homework)\\s*[:\\-]\\s*([\\s\\S]+)$/i);
+      const viHomework = hwCol || (hwMatch ? hwMatch[1].trim() : '');
+      const viSummary = !hwCol && hwMatch ? viRaw.slice(0, hwMatch.index).trim() : viRaw;
 
       lessons.push({
         id: 'row_' + (r + 1),
@@ -441,11 +1511,12 @@ function readClassSpreadsheet_(fileId, gid, childKeyword) {
         viSummary: viSummary,
         viHomework: viHomework,
         enContent: enRaw,
+        source: 'sheet',
         materials: materials,
         createdAt: Date.now() - (values.length - r) * 1000
       });
     }
-    return lessons.reverse(); // Newest first!
+    return lessons.reverse();
   } finally {
     if (tempId) {
       try { DriveApp.getFileById(tempId).setTrashed(true); } catch (e) {}
@@ -456,10 +1527,33 @@ function readClassSpreadsheet_(fileId, gid, childKeyword) {
 function extractChildSentence_(text, kw) {
   if (!text || !kw) return '';
   const fold = s => String(s).toLowerCase().normalize('NFD').replace(/[\\u0300-\\u036f]/g, '').replace(/đ/g, 'd');
-  const k = fold(kw);
-  const parts = String(text).split(/(?<=[.!?;\\n])\\s+/);
-  const hits = parts.filter(p => fold(p).indexOf(k) >= 0);
-  return hits.length ? hits.join(' ') : (fold(text).indexOf(k) >= 0 ? text : '');
+  const starters = ['co','thay','be','ban','chau','em','va','voi','cung','con','nha','lop','tu','cua','cho','theo','khi','nen','nhung','hay','hoac','sau','truoc','trong','ngoai','can','chu','xem','nghe','doc','viet','hoc','lam','on','noi','phat','chua','da','se','dang','rat','kha','tot','gioi','khen','nhac','bao','ngay','tuan','hom','buoi','bai','rieng','ca','lai','nhieu','it','them','hon','vui','dung','sai','khong','thieu','du','xong'];
+  const aliases = String(kw).split(/[,|/;]+/).map(s => s.trim()).filter(Boolean);
+  const hasFull = aliases.some(a => a.indexOf(' ') >= 0);
+  const allowedPrev = {};
+  aliases.forEach(a => { const ws = fold(a).split(/\\s+/).filter(Boolean); if (ws.length >= 2) allowedPrev[ws[ws.length - 2]] = true; });
+  const isUpper = w => w && w[0] !== w[0].toLowerCase() && w[0] === w[0].toUpperCase();
+  const matchesAlias = (sent, alias) => {
+    const af = fold(alias).replace(/\\s+/g, ' ').trim();
+    if (!af) return false;
+    if (af.indexOf(' ') >= 0) {
+      return new RegExp('(?:^|[^a-z0-9])' + af.replace(/[.*+?^\${}()|[\\]\\\\]/g, '\\\\$&').replace(/\\s+/g, '\\\\s+') + '(?:$|[^a-z0-9])', 'i').test(fold(sent));
+    }
+    const toks = sent.match(/[\\p{L}\\p{N}]+|[^\\p{L}\\p{N}]+/gu) || [];
+    for (let i = 0; i < toks.length; i++) {
+      if (fold(toks[i]) !== af) continue;
+      const pw = i >= 2 && /^[ \\t]+$/.test(toks[i - 1]) ? toks[i - 2] : '';
+      const nw = i + 2 < toks.length && /^[ \\t]+$/.test(toks[i + 1]) ? toks[i + 2] : '';
+      if (pw && fold(pw) === 'chu' && af === 'nhat') continue;
+      if (nw && isUpper(nw) && starters.indexOf(fold(nw)) < 0) continue;
+      if (pw && hasFull && isUpper(pw) && !allowedPrev[fold(pw)] && starters.indexOf(fold(pw)) < 0) continue;
+      return true;
+    }
+    return false;
+  };
+  const parts = String(text).split(/[.!?;\\r\\n]+/).map(s => s.trim()).filter(Boolean);
+  const hits = parts.filter(p => aliases.some(a => matchesAlias(p, a)));
+  return hits.join('. ');
 }
 `;
 }

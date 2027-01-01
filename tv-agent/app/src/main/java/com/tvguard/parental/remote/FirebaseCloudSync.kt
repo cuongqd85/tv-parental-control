@@ -561,6 +561,8 @@ class FirebaseCloudSync(private val context: Context) {
                         blockShorts = cfSnap.child("blockShorts").getValue(Boolean::class.java) ?: curCf.blockShorts,
                         safeSocialEnabled = cfSnap.child("safeSocialEnabled").getValue(Boolean::class.java) ?: curCf.safeSocialEnabled,
                         shortMaxSeconds = cfSnap.child("shortMaxSeconds").getValue(Int::class.java) ?: curCf.shortMaxSeconds,
+                        shortActionMode = cfSnap.child("shortActionMode").getValue(String::class.java) ?: curCf.shortActionMode,
+                        shortTargetApps = readStringListSnapshot(cfSnap.child("shortTargetApps")),
                         channelFilterMode = cfSnap.child("channelFilterMode").getValue(String::class.java) ?: curCf.channelFilterMode,
                         blockedChannels = readStringListSnapshot(cfSnap.child("blockedChannels")),
                         allowedChannels = readStringListSnapshot(cfSnap.child("allowedChannels")),
@@ -708,10 +710,12 @@ class FirebaseCloudSync(private val context: Context) {
 
         when (type) {
             "LOCK_NOW" -> {
+                PolicyRepository.setDeviceForceLocked(true)
                 PolicyRepository.cancelCleanUnlock()
                 mainHandler.post {
                     VideoWarningActivity.dismissAll(resumeMedia = false)
                     com.tvguard.parental.ui.StudyBoardOverlayManager.dismiss()
+                    com.tvguard.parental.ui.WarningOverlayManager.pauseAllMedia(appCtx)
                 }
                 val acc = AppMonitorAccessibilityService.instance
                 if (acc != null) {
@@ -741,6 +745,7 @@ class FirebaseCloudSync(private val context: Context) {
                 }
             }
             "UNLOCK_NOW" -> {
+                PolicyRepository.setDeviceForceLocked(false)
                 mainHandler.post {
                     VideoWarningActivity.dismissAll(resumeMedia = false)
                     com.tvguard.parental.ui.StudyBoardOverlayManager.dismiss()
@@ -760,7 +765,9 @@ class FirebaseCloudSync(private val context: Context) {
             }
             "CLEAN_UNLOCK" -> {
                 val durMin = snapshot.child("minutes").getValue(Int::class.java) ?: 0
+                PolicyRepository.setDeviceForceLocked(false)
                 PolicyRepository.grantCleanUnlock(durMin)
+                PolicyRepository.grantTemporaryUnlock("__DEVICE_SCREEN__", if (durMin > 0) durMin else 1440)
                 mainHandler.post {
                     VideoWarningActivity.dismissAll(resumeMedia = true)
                     com.tvguard.parental.ui.StudyBoardOverlayManager.dismiss()
@@ -1081,6 +1088,7 @@ class FirebaseCloudSync(private val context: Context) {
             put("language", cfg.language)
             put("cleanUnlockActive", PolicyRepository.isCleanUnlockActive())
             put("cleanUnlockUntilMs", PolicyRepository.getCleanUnlockUntilMs().let { if (it == Long.MAX_VALUE) -1L else it })
+            put("deviceForceLocked", PolicyRepository.isDeviceForceLocked())
             put(
                 "autoContext",
                 PolicyRepository.getAutoContextConfig().let { ac ->
@@ -1168,6 +1176,8 @@ class FirebaseCloudSync(private val context: Context) {
                         "blockShorts" to cf.blockShorts,
                         "safeSocialEnabled" to cf.safeSocialEnabled,
                         "shortMaxSeconds" to cf.shortMaxSeconds,
+                        "shortActionMode" to cf.shortActionMode,
+                        "shortTargetApps" to cf.shortTargetApps,
                         "channelFilterMode" to cf.channelFilterMode,
                         "blockedChannels" to cf.blockedChannels,
                         "allowedChannels" to cf.allowedChannels,

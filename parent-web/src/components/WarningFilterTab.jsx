@@ -50,6 +50,8 @@ export default function WarningFilterTab({
   cfEnabled, setCfEnabled,
   cfBlockShorts, setCfBlockShorts,
   cfShortMaxSec, setCfShortMaxSec,
+  cfShortActionMode = 'LOCK_PIN', setCfShortActionMode,
+  cfShortTargetApps = [], setCfShortTargetApps,
   cfChannelMode, setCfChannelMode,
   cfBlockedChannels, setCfBlockedChannels,
   cfAllowedChannels, setCfAllowedChannels,
@@ -104,6 +106,7 @@ export default function WarningFilterTab({
   const addChannel = () => {
     const val = newChannelInput.trim();
     if (!val) return;
+    if (!cfEnabled) setCfEnabled(true);
     if (cfChannelMode === 'BLACKLIST') {
       if (!cfBlockedChannels.includes(val)) setCfBlockedChannels([...cfBlockedChannels, val]);
     } else {
@@ -115,8 +118,33 @@ export default function WarningFilterTab({
   const addKeyword = () => {
     const kw = newKeywordInput.trim();
     if (!kw) return;
+    if (!cfEnabled) setCfEnabled(true);
     if (!cfBlockedKeywords.includes(kw)) setCfBlockedKeywords([...cfBlockedKeywords, kw]);
     setNewKeywordInput('');
+  };
+
+  const SHORT_APP_GROUPS = [
+    { key: 'yt_tv', label: '📺 YouTube TV', pkgs: ['com.google.android.youtube.tv'] },
+    { key: 'yt', label: '▶️ YouTube', pkgs: ['com.google.android.youtube'] },
+    { key: 'yt_kids', label: '🧒 YT Kids', pkgs: ['com.google.android.apps.youtube.kids'] },
+    { key: 'smarttube', label: '⚡ SmartTube / TizenTube', pkgs: ['com.liskovsoft.smarttubetv', 'com.liskovsoft.smarttubetv.beta', 'io.gh.reisxd.tizentube.cobalt'] },
+    { key: 'tiktok', label: '🎵 TikTok', pkgs: ['com.ss.android.ugc.trill', 'com.zhiliaoapp.musically'] },
+    { key: 'browser', label: '🌐 Trình duyệt Web', pkgs: ['com.android.chrome', 'com.tcl.browser', 'com.lenovo.browser.hd', 'org.mozilla.firefox'] }
+  ];
+
+  const isShortGroupSelected = (group) => group.pkgs.some((p) => cfShortTargetApps.includes(p));
+
+  const toggleShortAppGroup = (group) => {
+    if (!setCfShortTargetApps) return;
+    if (!cfEnabled) setCfEnabled(true);
+    if (!cfBlockShorts) setCfBlockShorts(true);
+    const active = isShortGroupSelected(group);
+    if (active) {
+      setCfShortTargetApps(cfShortTargetApps.filter((p) => !group.pkgs.includes(p)));
+    } else {
+      const merged = Array.from(new Set([...cfShortTargetApps, ...group.pkgs]));
+      setCfShortTargetApps(merged);
+    }
   };
 
   const isMom = editSpeaker === 'MOM';
@@ -535,24 +563,152 @@ export default function WarningFilterTab({
               </label>
             </div>
 
+            {!cfEnabled && (
+              <div
+                style={{
+                  marginBottom: 10,
+                  padding: '8px 10px',
+                  borderRadius: 10,
+                  background: 'rgba(245,158,11,.14)',
+                  border: '1px solid rgba(245,158,11,.45)',
+                  color: '#fcd34d',
+                  fontSize: 12
+                }}
+              >
+                ⚠️ Công tắc <b>Bộ lọc nội dung</b> phía trên đang TẮT — bấm bật hoặc chọn tùy chọn bên dưới sẽ tự kích hoạt!
+              </div>
+            )}
+
             <div className="schedule-box">
               <div className="row" style={{ justifyContent: 'space-between', marginBottom: 8 }}>
-                <b style={{ fontSize: 13.5, color: 'var(--cyan)' }}>🎬 Chặn Video ngắn / Shorts &amp; TikTok</b>
+                <b style={{ fontSize: 13.5, color: 'var(--cyan)' }}>🎬 Chặn Video ngắn / Shorts theo tự chọn</b>
                 <label className="switch sm">
-                  <input type="checkbox" checked={cfBlockShorts} onChange={(e) => setCfBlockShorts(e.target.checked)} />
+                  <input
+                    type="checkbox"
+                    checked={cfBlockShorts}
+                    onChange={(e) => {
+                      const next = e.target.checked;
+                      setCfBlockShorts(next);
+                      if (next && !cfEnabled) setCfEnabled(true);
+                    }}
+                  />
                   <span className="slider" />
                 </label>
               </div>
               {cfBlockShorts && (
-                <div className="row" style={{ gap: 6 }}>
-                  {[[0, 'Chỉ #shorts'], [65, '≤ 65s ★'], [90, '≤ 90s'], [120, '≤ 2p']].map(([sec, lbl]) => (
-                    <button key={sec} className={`sm ${Number(cfShortMaxSec) === sec ? 'primary' : 'ghost'}`} onClick={() => setCfShortMaxSec(sec)}>
-                      {lbl}
-                    </button>
-                  ))}
-                  {selectedDeviceType === 'tv' && (
-                    <button className="sm amber" onClick={onLockStockYoutubeTv}>🔐 Khóa YT gốc</button>
-                  )}
+                <div style={{ display: 'flex', flexDirection: 'column', gap: 9 }}>
+                  <div>
+                    <div style={{ fontSize: 11.5, color: 'var(--muted)', marginBottom: 5 }}>
+                      1. Chọn nhanh hoặc nhập thời lượng tối đa bị coi là video ngắn:
+                    </div>
+                    <div className="row" style={{ gap: 5, marginBottom: 6 }}>
+                      {[
+                        [0, 'Chỉ #shorts (0s)'],
+                        [60, '≤ 60s'],
+                        [65, '≤ 65s ★'],
+                        [90, '≤ 90s'],
+                        [120, '≤ 2p'],
+                        [180, '≤ 3p']
+                      ].map(([sec, lbl]) => (
+                        <button
+                          key={sec}
+                          className={`sm ${Number(cfShortMaxSec) === sec ? 'primary' : 'ghost'}`}
+                          style={{ padding: '4px 8px', fontSize: 11.5 }}
+                          onClick={() => {
+                            if (!cfEnabled) setCfEnabled(true);
+                            setCfShortMaxSec(sec);
+                          }}
+                        >
+                          {lbl}
+                        </button>
+                      ))}
+                    </div>
+                    <div className="row" style={{ gap: 6, alignItems: 'center' }}>
+                      <label style={{ fontSize: 11.5, color: 'var(--muted)', flex: 1 }}>
+                        Tự chọn thời lượng tối đa (giây, 0 = chỉ chặn #shorts/TikTok):
+                      </label>
+                      <input
+                        type="number"
+                        min={0}
+                        max={600}
+                        aria-label="Tự chọn thời lượng tối đa Shorts (giây)"
+                        value={cfShortMaxSec}
+                        onChange={(e) => {
+                          if (!cfEnabled) setCfEnabled(true);
+                          const val = Math.max(0, Math.min(600, Number(e.target.value) || 0));
+                          setCfShortMaxSec(val);
+                        }}
+                        style={{ width: 82, padding: '5px 8px', fontWeight: 700, textAlign: 'center' }}
+                      />
+                      <span style={{ fontSize: 11.5, color: 'var(--muted)' }}>giây</span>
+                    </div>
+                  </div>
+
+                  <div>
+                    <div style={{ fontSize: 11.5, color: 'var(--muted)', marginBottom: 5 }}>
+                      2. Cách xử lý khi phát hiện video ngắn / Shorts:
+                    </div>
+                    <div className="seg-2">
+                      <button
+                        type="button"
+                        className={`seg-btn ${cfShortActionMode !== 'BACK_SKIP' ? 'active' : ''}`}
+                        onClick={() => {
+                          if (!cfEnabled) setCfEnabled(true);
+                          if (setCfShortActionMode) setCfShortActionMode('LOCK_PIN');
+                        }}
+                      >
+                        🔒 Khóa màn hình PIN ngay
+                      </button>
+                      <button
+                        type="button"
+                        className={`seg-btn ${cfShortActionMode === 'BACK_SKIP' ? 'active' : ''}`}
+                        onClick={() => {
+                          if (!cfEnabled) setCfEnabled(true);
+                          if (setCfShortActionMode) setCfShortActionMode('BACK_SKIP');
+                        }}
+                      >
+                        ↩️ Tự thoát Short nhẹ nhàng
+                      </button>
+                    </div>
+                    <div style={{ fontSize: 11, color: 'var(--muted)', marginTop: 3 }}>
+                      {cfShortActionMode === 'BACK_SKIP'
+                        ? 'Tự bấm Back thoát khỏi Short; nếu mở lại 3 lần trong 15s sẽ khóa PIN.'
+                        : 'Dừng phát và hiện ngay màn hình khóa PIN phụ huynh.'}
+                    </div>
+                  </div>
+
+                  <div>
+                    <div style={{ fontSize: 11.5, color: 'var(--muted)', marginBottom: 5 }}>
+                      3. Chọn ứng dụng áp dụng lọc Shorts:
+                    </div>
+                    <div className="chips" style={{ gap: 5 }}>
+                      <span
+                        className={`chip ${cfShortTargetApps.length === 0 ? 'active' : ''}`}
+                        style={{ fontSize: 11.5, padding: '4px 9px' }}
+                        onClick={() => {
+                          if (!cfEnabled) setCfEnabled(true);
+                          if (setCfShortTargetApps) setCfShortTargetApps([]);
+                        }}
+                      >
+                        ✨ Tất cả app Video/Shorts (mặc định)
+                      </span>
+                      {SHORT_APP_GROUPS.map((g) => (
+                        <span
+                          key={g.key}
+                          className={`chip ${isShortGroupSelected(g) ? 'active' : ''}`}
+                          style={{ fontSize: 11.5, padding: '4px 9px' }}
+                          onClick={() => toggleShortAppGroup(g)}
+                        >
+                          {g.label}
+                        </span>
+                      ))}
+                    </div>
+                    {selectedDeviceType === 'tv' && (
+                      <div style={{ marginTop: 7 }}>
+                        <button className="sm amber" onClick={onLockStockYoutubeTv}>🔐 Khóa YT gốc (mật khẩu riêng)</button>
+                      </div>
+                    )}
+                  </div>
                 </div>
               )}
             </div>
@@ -620,9 +776,24 @@ export default function WarningFilterTab({
               </div>
             </div>
 
-            <button className="primary" style={{ width: '100%', padding: 11 }} onClick={() => onSaveContentFilter()}>
-              💾 Lưu bộ lọc xuống {selectedTypeLabel}
-            </button>
+            <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
+              <button
+                className="primary"
+                style={{ width: '100%', padding: 11 }}
+                onClick={() => onSaveContentFilter({}, deviceCount > 1)}
+              >
+                💾 {deviceCount > 1 ? `Lưu bộ lọc cho CẢ ${deviceCount} thiết bị` : `Lưu bộ lọc xuống ${selectedTypeLabel}`}
+              </button>
+              {deviceCount > 1 && (
+                <button
+                  className="sm ghost"
+                  style={{ width: '100%', padding: 7 }}
+                  onClick={() => onSaveContentFilter({}, false)}
+                >
+                  Chỉ lưu cho {selectedTypeLabel}
+                </button>
+              )}
+            </div>
           </div>
 
           {/* Watch History */}

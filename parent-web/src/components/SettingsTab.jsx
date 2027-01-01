@@ -373,7 +373,7 @@ export default function SettingsTab({
         <div>
           <b>TV Guard</b>{' '}
           <span style={{ color: 'var(--cyan)', fontFamily: 'monospace' }}>
-            v{typeof __APP_VERSION__ !== 'undefined' ? __APP_VERSION__ : '10.1.0'}
+            v{typeof __APP_VERSION__ !== 'undefined' ? __APP_VERSION__ : '11.1.0'}
           </span>
           {tvState?.appVersionName && (
             <span>

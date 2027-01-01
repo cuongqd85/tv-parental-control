@@ -211,6 +211,8 @@ export default function App() {
   const [cfBlockShorts, setCfBlockShorts] = useState(true);
   const [cfSafeSocial, setCfSafeSocial] = useState(true);
   const [cfShortMaxSec, setCfShortMaxSec] = useState(65);
+  const [cfShortActionMode, setCfShortActionMode] = useState('LOCK_PIN');
+  const [cfShortTargetApps, setCfShortTargetApps] = useState([]);
   const [cfChannelMode, setCfChannelMode] = useState('BLACKLIST');
   const [cfBlockedChannels, setCfBlockedChannels] = useState([]);
   const [cfAllowedChannels, setCfAllowedChannels] = useState([]);
@@ -570,6 +572,8 @@ export default function App() {
           setCfBlockShorts(cf.blockShorts !== false);
           setCfSafeSocial(cf.safeSocialEnabled !== false);
           setCfShortMaxSec(cf.shortMaxSeconds ?? 65);
+          setCfShortActionMode(cf.shortActionMode === 'BACK_SKIP' ? 'BACK_SKIP' : 'LOCK_PIN');
+          setCfShortTargetApps(toList(cf.shortTargetApps));
           setCfChannelMode(cf.channelFilterMode === 'WHITELIST' ? 'WHITELIST' : 'BLACKLIST');
           setCfBlockedChannels(toList(cf.blockedChannels));
           setCfAllowedChannels(toList(cf.allowedChannels));
@@ -975,24 +979,48 @@ export default function App() {
     notify(nextEnabled ? '💬 Đã BẬT: Cho nhắn tin/gọi Zalo, Mess, FB — khóa Video & Game!' : 'Đã tắt lá chắn Video/Game MXH');
   };
 
-  const saveContentFilter = async (override = {}) => {
+  const saveContentFilter = async (override = {}, syncAllDevices = false) => {
     if (!services || !selectedDevId) return;
+    const rawSec = override.shortMaxSeconds !== undefined ? override.shortMaxSeconds : cfShortMaxSec;
+    const clampedSec = Math.max(0, Math.min(600, Number(rawSec) || 0));
+    const rawAction = override.shortActionMode !== undefined ? override.shortActionMode : cfShortActionMode;
+    const rawTargets = override.shortTargetApps !== undefined ? override.shortTargetApps : cfShortTargetApps;
     const payload = {
       enabled: cfEnabled,
       blockShorts: cfBlockShorts,
       safeSocialEnabled: cfSafeSocial,
-      shortMaxSeconds: Number(cfShortMaxSec) || 0,
       channelFilterMode: cfChannelMode,
       blockedChannels: cfBlockedChannels,
       allowedChannels: cfAllowedChannels,
       blockedKeywords: cfBlockedKeywords,
-      ...override
+      ...override,
+      shortMaxSeconds: clampedSec,
+      shortActionMode: rawAction === 'BACK_SKIP' ? 'BACK_SKIP' : 'LOCK_PIN',
+      shortTargetApps: Array.isArray(rawTargets) ? rawTargets.filter(Boolean) : []
     };
-    await update(ref(services.db, `devices/${selectedDevId}/config`), {
-      updatedAt: serverTimestamp(),
-      contentFilter: payload
-    });
-    notify('Đã lưu bộ lọc nội dung xuống thiết bị!');
+    const targetIds = syncAllDevices && Object.keys(devices).length > 0 ? Object.keys(devices) : [selectedDevId];
+    for (const devId of targetIds) {
+      await update(ref(services.db, `devices/${devId}/config`), {
+        updatedAt: serverTimestamp(),
+        contentFilter: payload
+      });
+    }
+    notify(
+      targetIds.length > 1
+        ? `🛡️ Đã đồng bộ bộ lọc Shorts & nội dung cho cả ${targetIds.length} thiết bị!`
+        : 'Đã lưu bộ lọc nội dung xuống thiết bị!'
+    );
+  };
+
+  const handleQuickToggleShortsFilter = async (nextEnabled) => {
+    setCfEnabled(nextEnabled);
+    if (nextEnabled) {
+      setCfBlockShorts(true);
+    }
+    await saveContentFilter(
+      nextEnabled ? { enabled: true, blockShorts: true } : { enabled: false },
+      Object.keys(devices).length > 1
+    );
   };
 
   const quickBlockChannelNow = async (channelName) => {
@@ -1338,7 +1366,7 @@ export default function App() {
             <div className="row" style={{ gap: 6 }}>
               <h1 style={{ fontSize: 16 }}>TV Guard</h1>
               <span style={{ fontSize: 10.5, color: 'var(--muted)', fontFamily: 'monospace' }}>
-                v{typeof __APP_VERSION__ !== 'undefined' ? __APP_VERSION__ : '9.7.0'}
+                v{typeof __APP_VERSION__ !== 'undefined' ? __APP_VERSION__ : '11.1.0'}
               </span>
               {selectedDevId && (
                 <span className={`status-chip ${presence.online ? 'on' : 'off'}`}>
@@ -1507,6 +1535,12 @@ export default function App() {
               onSelectDevice={setSelectedDevId}
               autoContext={autoContext}
               onToggleAutoContext={(nextEnabled) => saveAutoContext({ ...autoContext, enabled: nextEnabled }, true)}
+              cfEnabled={cfEnabled}
+              cfBlockShorts={cfBlockShorts}
+              cfShortMaxSec={cfShortMaxSec}
+              cfShortActionMode={cfShortActionMode}
+              cfShortTargetApps={cfShortTargetApps}
+              onQuickToggleShortsFilter={handleQuickToggleShortsFilter}
               onSendCommand={sendCommand}
               onSendCommandToDevices={sendCommandToDevices}
               onQuickBlockChannel={quickBlockChannelNow}
@@ -1531,6 +1565,8 @@ export default function App() {
               extraStudy={extraStudy}
               onSaveExtraStudy={saveExtraStudy}
               firebaseDbUrl={services?.app?.options?.databaseURL || ''}
+              firebaseApiKey={services?.config?.apiKey || ''}
+              userEmail={user?.email || ''}
               familyUid={user?.uid || ''}
               ntfyTopic={ntfyTopic}
               onCastMediaToTv={(url, title) => {
@@ -1619,6 +1655,8 @@ export default function App() {
               cfEnabled={cfEnabled} setCfEnabled={setCfEnabled}
               cfBlockShorts={cfBlockShorts} setCfBlockShorts={setCfBlockShorts}
               cfShortMaxSec={cfShortMaxSec} setCfShortMaxSec={setCfShortMaxSec}
+              cfShortActionMode={cfShortActionMode} setCfShortActionMode={setCfShortActionMode}
+              cfShortTargetApps={cfShortTargetApps} setCfShortTargetApps={setCfShortTargetApps}
               cfChannelMode={cfChannelMode} setCfChannelMode={setCfChannelMode}
               cfBlockedChannels={cfBlockedChannels} setCfBlockedChannels={setCfBlockedChannels}
               cfAllowedChannels={cfAllowedChannels} setCfAllowedChannels={setCfAllowedChannels}

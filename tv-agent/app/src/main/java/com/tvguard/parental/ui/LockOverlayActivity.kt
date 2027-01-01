@@ -55,13 +55,19 @@ class LockOverlayActivity : AppCompatActivity() {
     private val remoteUnlockListener: () -> Unit = {
         runOnUiThread {
             if (isParentGate || targetPackage.isBlank()) return@runOnUiThread
-            val shouldDismiss = when {
-                targetPackage == "__DEVICE_SCREEN__" -> PolicyRepository.isTemporarilyUnlocked(targetPackage)
-                lockReason == LockReason.WARNING_AUTO_LOCK -> PolicyRepository.isTemporarilyUnlocked(targetPackage)
-                lockReason == LockReason.CONTENT_BLOCKED -> PolicyRepository.isTemporarilyUnlocked(targetPackage)
-                lockReason == LockReason.ANTI_TAMPER -> PolicyRepository.isTamperBypassActive()
-                else -> PolicyRepository.evaluateLockReason(targetPackage) == null
-            }
+            val isDeviceScreen = targetPackage == "__DEVICE_SCREEN__"
+            val shouldDismiss = com.tvguard.parental.data.PolicyEngine.shouldDismissLockScreen(
+                isParentGate = isParentGate,
+                targetPackage = targetPackage,
+                lockReason = lockReason,
+                isCleanUnlockActive = PolicyRepository.isCleanUnlockActive(),
+                isTargetTempUnlocked = PolicyRepository.isTemporarilyUnlocked(targetPackage),
+                isDeviceScreenTempUnlocked = PolicyRepository.isTemporarilyUnlocked("__DEVICE_SCREEN__"),
+                isTamperBypassActive = PolicyRepository.isTamperBypassActive(),
+                isDeviceForceLocked = PolicyRepository.isDeviceForceLocked(),
+                isAppForceLocked = !isDeviceScreen && PolicyRepository.getPolicy(targetPackage).forceLocked,
+                evaluatedLockReason = if (isDeviceScreen) null else PolicyRepository.evaluateLockReason(targetPackage)
+            )
             if (shouldDismiss) {
                 activeLockedPackage = null
                 finishToSafeScreen()
@@ -853,11 +859,15 @@ class LockOverlayActivity : AppCompatActivity() {
         }
 
         com.tvguard.parental.service.AppMonitorAccessibilityService.instance?.cancelPendingAutoLock()
-        val policy = PolicyRepository.getPolicy(targetPackage)
-        if (policy.forceLocked) {
-            PolicyRepository.savePolicy(policy.copy(forceLocked = false))
+        PolicyRepository.setDeviceForceLocked(false)
+        if (targetPackage.isNotBlank() && targetPackage != "__DEVICE_SCREEN__") {
+            val policy = PolicyRepository.getPolicy(targetPackage)
+            if (policy.forceLocked) {
+                PolicyRepository.savePolicy(policy.copy(forceLocked = false))
+            }
+            PolicyRepository.grantTemporaryUnlock(targetPackage)
         }
-        PolicyRepository.grantTemporaryUnlock(targetPackage)
+        PolicyRepository.grantTemporaryUnlock("__DEVICE_SCREEN__")
         activeLockedPackage = null
         finishToSafeScreen()
     }
