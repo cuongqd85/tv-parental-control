@@ -4,6 +4,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
+import { summarizeDeviceLockState } from '../src/utils/helpers.js';
 import {
   DEFAULT_AUTO_CONTEXT,
   normalizeAutoContext,
@@ -531,4 +532,41 @@ test('v11.2.1: per-app lock survives PIN unlock & app exit, StudyMediaPlayer is 
 
   const mainKt = readRepoFile('tv-agent/app/src/main/java/com/tvguard/parental/ui/MainActivity.kt');
   assert.match(mainKt, /btnPinKidStudy/);
+});
+
+test('summarizeDeviceLockState accurately distinguishes FULL_LOCK, PARTIAL_LOCK, CLEAN_UNLOCK, and OPEN', () => {
+  const open = summarizeDeviceLockState({ apps: [{ packageName: 'a', appName: 'App A' }] });
+  assert.equal(open.mode, 'OPEN');
+  assert.equal(open.totalLockedItems, 0);
+
+  const partial = summarizeDeviceLockState({
+    apps: [
+      { packageName: 'fb', appName: 'Facebook', forceLocked: true },
+      { packageName: 'zalo', appName: 'Zalo', safeChatCallOnly: true }
+    ],
+    contentFilter: { enabled: true, blockShorts: true },
+    bedtime: { enabled: true }
+  });
+  assert.equal(partial.mode, 'PARTIAL_LOCK');
+  assert.equal(partial.lockedApps.length, 2);
+  assert.equal(partial.activeGuards.length, 2);
+  assert.equal(partial.totalLockedItems, 4);
+
+  const full = summarizeDeviceLockState({ deviceForceLocked: true, apps: [] });
+  assert.equal(full.mode, 'FULL_LOCK');
+  assert.ok(full.fullReasons.length >= 1);
+
+  const clean = summarizeDeviceLockState({
+    cleanUnlockActive: true,
+    cleanUnlockUntilMs: Date.now() + 30 * 60_000,
+    deviceForceLocked: true
+  });
+  assert.equal(clean.mode, 'CLEAN_UNLOCK');
+  assert.match(clean.cleanUnlockLabel, /đến/);
+
+  const ctl = readRepoFile('parent-web/src/components/ControlTab.jsx');
+  assert.match(ctl, /summarizeDeviceLockState/);
+  assert.match(ctl, /Đang khóa gì\?/);
+  assert.match(ctl, /pendingAction/);
+  assert.match(ctl, /Khóa toàn phần/);
 });

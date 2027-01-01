@@ -1,10 +1,11 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import {
   classifyApp,
   fmtDuration,
   fmtShortDuration,
   getDeviceIcon,
-  getDeviceTypeLabel
+  getDeviceTypeLabel,
+  summarizeDeviceLockState
 } from '../utils/helpers';
 import { getActiveContextSlotNow } from '../utils/autoContextHelper';
 import { getLatestExtraNotificationSummary } from '../utils/extraStudyHelper';
@@ -65,10 +66,23 @@ export default function ControlTab({
   notify
 }) {
   const { t } = useI18n();
-  const [lockPickerOpen, setLockPickerOpen] = useState(false);
-  const [unlockPickerOpen, setUnlockPickerOpen] = useState(false);
+  const [lockDetailsOpen, setLockDetailsOpen] = useState(false);
+  const [advancedControlOpen, setAdvancedControlOpen] = useState(false);
+  const [pendingAction, setPendingAction] = useState(null); // { label, at }
   const [expandedDevId, setExpandedDevId] = useState('');
   const [expandedAppKey, setExpandedAppKey] = useState('');
+
+  useEffect(() => {
+    if (!pendingAction) return;
+    const timer = setTimeout(() => setPendingAction(null), 6000);
+    return () => clearTimeout(timer);
+  }, [pendingAction]);
+
+  useEffect(() => {
+    if (lastAck?.at && pendingAction && lastAck.at >= pendingAction.at - 1000) {
+      setPendingAction(null);
+    }
+  }, [lastAck?.at, pendingAction]);
 
   const missingOverlay = tvState && tvState.overlayPermission === false;
   const missingAcc = tvState && tvState.accessibilityEnabled === false;
@@ -88,6 +102,7 @@ export default function ControlTab({
       const dType = st.deviceType || dev.deviceType || 'tv';
       const usedSec = Number(st.countedUsedSecondsToday ?? st.totalUsedSecondsToday ?? 0);
       const locked = Boolean(st.currentlyLockedPackage || st.deviceForceLocked);
+      const lockSummary = summarizeDeviceLockState(st);
       const cleanUnlockActive = Boolean(st.cleanUnlockActive);
       const cleanUnlockUntilMs = Number(st.cleanUnlockUntilMs || 0);
       const appsArr = st.apps ? (Array.isArray(st.apps) ? st.apps : Object.values(st.apps)) : [];
@@ -103,6 +118,7 @@ export default function ControlTab({
         fgName: st.currentForegroundName || st.currentForegroundPackage || t('Màn hình chính', 'Home'),
         usedSec,
         locked,
+        lockSummary,
         cleanUnlockActive,
         cleanUnlockUntilMs,
         apps: sortedApps,
@@ -119,32 +135,69 @@ export default function ControlTab({
     [devicesSnapshot]
   );
 
-  const lockedCount = devicesSnapshot.filter((d) => d.locked).length;
+  const fullLockedCount = devicesSnapshot.filter((d) => d.lockSummary.mode === 'FULL_LOCK').length;
+  const partialLockedCount = devicesSnapshot.filter((d) => d.lockSummary.mode === 'PARTIAL_LOCK').length;
+  const totalLockedItemsAll = devicesSnapshot.reduce((acc, d) => acc + d.lockSummary.totalLockedItems, 0);
   const anyCleanUnlock = devicesSnapshot.some((d) => d.cleanUnlockActive);
+  const allCleanUnlock = devicesSnapshot.length > 0 && devicesSnapshot.every((d) => d.cleanUnlockActive);
   const allDevIds = devicesSnapshot.map((d) => d.deviceId);
   const activeSlot = getActiveContextSlotNow(autoContext);
   const liveCtx = tvState?.autoContext || null;
   const extraLatest = useMemo(() => getLatestExtraNotificationSummary(extraStudy), [extraStudy]);
   const liveNowPlayingDev = devicesSnapshot.find((d) => d.nowPlaying && (d.nowPlaying.title || d.nowPlaying.channel)) || null;
 
+  const overallBanner = allCleanUnlock
+    ? {
+        bg: 'rgba(34,197,94,.13)',
+        border: 'rgba(34,197,94,.5)',
+        color: '#86efac',
+        title: `🔓 ĐANG MỞ KHÓA SẠCH (${devicesSnapshot.length}/${devicesSnapshot.length} máy)`
+      }
+    : fullLockedCount > 0
+      ? {
+          bg: 'rgba(244,63,94,.13)',
+          border: 'rgba(244,63,94,.55)',
+          color: '#fda4af',
+          title: `⛔ ĐANG KHÓA TOÀN PHẦN (${fullLockedCount}/${devicesSnapshot.length} máy)`
+        }
+      : partialLockedCount > 0
+        ? {
+            bg: 'rgba(245,158,11,.13)',
+            border: 'rgba(245,158,11,.5)',
+            color: '#fcd34d',
+            title: `🔒 ĐANG KHÓA 1 PHẦN (${totalLockedItemsAll} mục đang khóa)`
+          }
+        : {
+            bg: 'rgba(148,163,184,.08)',
+            border: 'var(--border)',
+            color: 'var(--text)',
+            title: '✅ ĐANG MỞ BÌNH THƯỜNG (0 mục khóa)'
+          };
+
   const handleLockAll = async () => {
-    setLockPickerOpen(false);
+    setAdvancedControlOpen(false);
+    const label = allDevIds.length > 1 ? `Khóa toàn phần cả ${allDevIds.length} máy` : `Khóa toàn phần ${selectedTypeLabel}`;
+    setPendingAction({ label, at: Date.now() });
     await onSendCommandToDevices(allDevIds, { type: 'LOCK_NOW' });
-    notify(allDevIds.length > 1
-      ? `⛔ Đã gửi lệnh khóa đồng thời cả ${allDevIds.length} thiết bị!`
-      : `⛔ Đang khóa ${selectedTypeLabel}...`);
+    notify(`⛔ Đã gửi lệnh ${label}!`);
   };
 
   const handleCleanUnlock = async (devIds, minutes, label) => {
-    setUnlockPickerOpen(false);
+    setAdvancedControlOpen(false);
+    const actionLabel = `Mở khóa sạch (${label})`;
+    setPendingAction({ label: actionLabel, at: Date.now() });
     await onSendCommandToDevices(devIds, { type: 'CLEAN_UNLOCK', minutes });
-    notify(`🔓 Mở khóa sạch (${label}) — Đã tắt toàn bộ cảnh báo & nhắc học!`);
+    notify(`🔓 ${actionLabel} — Đã tắt toàn bộ cảnh báo & nhắc học!`);
   };
 
-  const handleCancelCleanUnlock = async () => {
-    const activeIds = devicesSnapshot.filter((d) => d.cleanUnlockActive).map((d) => d.deviceId);
-    await onSendCommandToDevices(activeIds.length ? activeIds : allDevIds, { type: 'CANCEL_CLEAN_UNLOCK' });
-    notify('🛡️ Đã bật lại chế độ giám sát & nhắc nhở bình thường!');
+  const handleCancelCleanUnlock = async (targetIds) => {
+    const ids = targetIds && targetIds.length
+      ? targetIds
+      : devicesSnapshot.filter((d) => d.cleanUnlockActive).map((d) => d.deviceId);
+    const finalIds = ids.length ? ids : allDevIds;
+    setPendingAction({ label: 'Bật lại chế độ khóa & giám sát', at: Date.now() });
+    await onSendCommandToDevices(finalIds, { type: 'CANCEL_CLEAN_UNLOCK' });
+    notify('🛡️ Đã bật lại chế độ khóa, giám sát & nhắc nhở bình thường!');
   };
 
   return (
@@ -282,34 +335,72 @@ export default function ControlTab({
         )}
       </div>
 
-      {/* ==================== 2 & 3. KHÓA THIẾT BỊ & MỞ KHÓA SẠCH ==================== */}
+      {/* ==================== 2 & 3. TRẠNG THÁI & KHÓA / MỞ KHÓA TRỰC QUAN ==================== */}
       <div className="card compact-card">
-        <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 8 }}>
-          {/* Block 2: Lock All / Pick Device */}
-          <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
-            <button
-              className="qtile danger"
-              style={{ width: '100%', padding: '12px 8px' }}
-              onClick={handleLockAll}
-            >
-              <span className="qtile-ic">⛔</span>
-              <b>{allDevIds.length > 1 ? t('Khóa toàn bộ', 'Lock All') : t('Khóa thiết bị', 'Lock Device')}</b>
-              <small>{lockedCount}/{allDevIds.length} {t('máy đang khóa', 'locked')}</small>
-            </button>
-            <button
-              className="sm ghost"
-              style={{ width: '100%', padding: '6px 8px', fontSize: 12 }}
-              onClick={() => {
-                setLockPickerOpen((v) => !v);
-                setUnlockPickerOpen(false);
-              }}
-            >
-              {t('Chọn từng máy', 'Pick Device')} {lockPickerOpen ? '▴' : '▾'}
-            </button>
+        {/* Clickable Live Status Banner */}
+        <div
+          style={{
+            padding: '9px 11px',
+            borderRadius: 12,
+            background: overallBanner.bg,
+            border: `1px solid ${overallBanner.border}`,
+            marginBottom: 10,
+            cursor: 'pointer'
+          }}
+          onClick={() => {
+            setLockDetailsOpen((v) => !v);
+            setAdvancedControlOpen(false);
+          }}
+        >
+          <div className="row" style={{ justifyContent: 'space-between', alignItems: 'center', gap: 6 }}>
+            <b style={{ fontSize: 13.5, color: overallBanner.color }}>{overallBanner.title}</b>
+            <span style={{ fontSize: 11, color: 'var(--muted)', flexShrink: 0 }}>
+              {lockDetailsOpen ? 'Thu gọn ▴' : 'Xem chi tiết ▾'}
+            </span>
           </div>
+          <div style={{ display: 'flex', flexDirection: 'column', gap: 3, marginTop: 5 }}>
+            {devicesSnapshot.map((d) => (
+              <div key={d.deviceId} style={{ fontSize: 11.5, color: 'var(--text)', opacity: 0.92 }}>
+                <b>{d.icon} {d.name}:</b>{' '}
+                <span>{d.lockSummary.shortBadge}</span>
+                <span style={{ color: 'var(--muted)' }}> • {d.lockSummary.summaryLine}</span>
+              </div>
+            ))}
+          </div>
+        </div>
 
-          {/* Block 3: Clean Silent Unlock (NO warnings / NO reminders!) */}
-          <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
+        {/* 2 Clear Primary Buttons */}
+        <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 8 }}>
+          <button
+            className="qtile danger"
+            style={{
+              width: '100%',
+              padding: '12px 8px',
+              boxShadow: fullLockedCount > 0 ? '0 0 0 2px rgba(244,63,94,.75)' : undefined
+            }}
+            onClick={handleLockAll}
+          >
+            <span className="qtile-ic">⛔</span>
+            <b>{fullLockedCount > 0 ? 'Đang khóa toàn phần' : (allDevIds.length > 1 ? 'Khóa toàn phần' : 'Khóa toàn màn hình')}</b>
+            <small>{fullLockedCount > 0 ? 'Bấm để khóa lại ngay' : 'Khóa toàn bộ màn hình'}</small>
+          </button>
+
+          {anyCleanUnlock ? (
+            <button
+              className="qtile"
+              style={{
+                width: '100%',
+                padding: '12px 8px',
+                borderColor: 'rgba(56,189,248,.65)',
+                background: 'rgba(56,189,248,.16)'
+              }}
+              onClick={() => handleCancelCleanUnlock()}
+            >
+              <span className="qtile-ic">🛡️</span>
+              <b>Bật lại khóa</b>
+              <small>Thoát chế độ mở sạch</small>
+            </button>
+          ) : (
             <button
               className="qtile ok"
               style={{ width: '100%', padding: '12px 8px' }}
@@ -317,87 +408,145 @@ export default function ControlTab({
             >
               <span className="qtile-ic">🔓</span>
               <b>{t('Mở khóa sạch', 'Clean Unlock')}</b>
-              <small>{t('Không cảnh báo & nhắc', 'No alerts / popups')}</small>
+              <small>Mở tự do &amp; tắt cảnh báo</small>
             </button>
-            <button
-              className="sm ghost"
-              style={{ width: '100%', padding: '6px 8px', fontSize: 12 }}
-              onClick={() => {
-                setUnlockPickerOpen((v) => !v);
-                setLockPickerOpen(false);
-              }}
-            >
-              {t('Mở theo giờ / máy', 'Timed / Single')} {unlockPickerOpen ? '▴' : '▾'}
-            </button>
-          </div>
+          )}
         </div>
 
-        {/* Active Clean Unlock Status Banner */}
-        {anyCleanUnlock && (
+        {/* Instant Pending Action Feedback */}
+        {pendingAction && (
           <div
-            className="row"
             style={{
-              justifyContent: 'space-between',
-              marginTop: 10,
-              padding: '8px 10px',
-              borderRadius: 10,
-              background: 'rgba(34,197,94,.12)',
-              border: '1px solid rgba(34,197,94,.45)',
-              fontSize: 12
+              marginTop: 8,
+              padding: '7px 10px',
+              borderRadius: 9,
+              background: 'rgba(56,189,248,.14)',
+              border: '1px solid rgba(56,189,248,.45)',
+              color: 'var(--cyan)',
+              fontSize: 12,
+              fontWeight: 700
             }}
           >
-            <span style={{ color: '#86efac', fontWeight: 700, flex: 1 }}>
-              ✓ Đang mở khóa sạch — đã tắt toàn bộ cảnh báo &amp; nhắc học
-            </span>
-            <button className="sm ghost" style={{ padding: '4px 8px', fontSize: 11.5 }} onClick={handleCancelCleanUnlock}>
-              🛡️ Bật lại
-            </button>
+            ⏳ Đang thực hiện: {pendingAction.label}...
           </div>
         )}
 
-        {/* Drawer: Pick Device to Lock / Unlock Individually */}
-        {lockPickerOpen && (
-          <div className="schedule-box" style={{ marginTop: 10, marginBottom: 0 }}>
-            <div style={{ fontSize: 12, fontWeight: 700, color: 'var(--muted)', marginBottom: 6 }}>
-              Chọn thiết bị cần khóa / mở riêng:
-            </div>
-            {devicesSnapshot.map((d) => (
-              <div key={d.deviceId} className="row" style={{ justifyContent: 'space-between', padding: '6px 0', borderBottom: '1px solid rgba(148,163,184,.12)' }}>
-                <span style={{ fontSize: 13, fontWeight: 700 }}>
-                  {d.icon} {d.name}
-                  <span style={{ fontSize: 11, color: 'var(--muted)', fontWeight: 400 }}> • {d.online ? 'Online' : 'Offline'}</span>
-                </span>
-                <div className="row" style={{ gap: 5 }}>
-                  <button
-                    className="sm danger"
-                    style={{ padding: '4px 9px' }}
-                    onClick={() => {
-                      onSendCommandToDevices([d.deviceId], { type: 'LOCK_NOW' });
-                      notify(`⛔ Đang khóa ${d.name}...`);
-                    }}
-                  >
-                    ⛔ Khóa
-                  </button>
-                  <button
-                    className="sm ok"
-                    style={{ padding: '4px 9px' }}
-                    onClick={() => handleCleanUnlock([d.deviceId], 0, d.name)}
-                  >
-                    🔓 Mở sạch
-                  </button>
+        {/* 2 Compact Secondary Toggles */}
+        <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 6, marginTop: 8 }}>
+          <button
+            className={`sm ${lockDetailsOpen ? 'cyan' : 'ghost'}`}
+            style={{ width: '100%', padding: '6px 8px', fontSize: 12 }}
+            onClick={() => {
+              setLockDetailsOpen((v) => !v);
+              setAdvancedControlOpen(false);
+            }}
+          >
+            🔍 Đang khóa gì? ({totalLockedItemsAll}) {lockDetailsOpen ? '▴' : '▾'}
+          </button>
+          <button
+            className={`sm ${advancedControlOpen ? 'primary' : 'ghost'}`}
+            style={{ width: '100%', padding: '6px 8px', fontSize: 12 }}
+            onClick={() => {
+              setAdvancedControlOpen((v) => !v);
+              setLockDetailsOpen(false);
+            }}
+          >
+            ⚙️ Từng máy / Hẹn giờ {advancedControlOpen ? '▴' : '▾'}
+          </button>
+        </div>
+
+        {/* Drawer 1: Exact Breakdown of What Is Locked on Each Device */}
+        {lockDetailsOpen && (
+          <div className="schedule-box" style={{ marginTop: 10, marginBottom: 0, display: 'flex', flexDirection: 'column', gap: 10 }}>
+            {devicesSnapshot.map((d) => {
+              const ls = d.lockSummary;
+              return (
+                <div key={d.deviceId} style={{ paddingBottom: 8, borderBottom: '1px solid rgba(148,163,184,.15)' }}>
+                  <div className="row" style={{ justifyContent: 'space-between', marginBottom: 6 }}>
+                    <b style={{ fontSize: 13 }}>{d.icon} {d.name}</b>
+                    <span className={`badge ${ls.tone === 'danger' ? 'red' : ls.tone === 'ok' ? 'green' : ls.tone === 'amber' ? 'amber' : ''}`} style={{ fontSize: 10.5 }}>
+                      {ls.badgeText}
+                    </span>
+                  </div>
+
+                  {ls.fullReasons.length > 0 && (
+                    <div style={{ display: 'flex', flexDirection: 'column', gap: 4, marginBottom: 6 }}>
+                      {ls.fullReasons.map((r, ri) => (
+                        <div key={ri} className="row" style={{ justifyContent: 'space-between', fontSize: 12, padding: '5px 8px', borderRadius: 8, background: 'rgba(244,63,94,.12)', border: '1px solid rgba(244,63,94,.35)' }}>
+                          <span>⛔ {r}</span>
+                          <button
+                            className="sm ok"
+                            style={{ padding: '2px 7px', fontSize: 11 }}
+                            onClick={() => handleCleanUnlock([d.deviceId], 0, d.name)}
+                          >
+                            🔓 Mở sạch
+                          </button>
+                        </div>
+                      ))}
+                    </div>
+                  )}
+
+                  {ls.lockedApps.length > 0 && (
+                    <div style={{ display: 'flex', flexDirection: 'column', gap: 4, marginBottom: 6 }}>
+                      {ls.lockedApps.map((item) => (
+                        <div key={item.packageName} className="row" style={{ justifyContent: 'space-between', fontSize: 12, padding: '5px 8px', borderRadius: 8, background: 'var(--card)', border: '1px solid var(--border)' }}>
+                          <span style={{ flex: 1, minWidth: 0 }}>
+                            <b>{item.appName}</b> <span style={{ color: 'var(--muted)' }}>— {item.ruleLabel}</span>
+                          </span>
+                          {onQuickUpdateDeviceAppRule && (
+                            <button
+                              className="sm ghost"
+                              style={{ padding: '2px 7px', fontSize: 11, flexShrink: 0 }}
+                              onClick={() => {
+                                setPendingAction({ label: `Mở ${item.appName} trên ${d.name}`, at: Date.now() });
+                                onQuickUpdateDeviceAppRule(d.deviceId, item.rawApp, {
+                                  forceLocked: false,
+                                  lockOnLaunch: false,
+                                  safeChatCallOnly: false
+                                });
+                              }}
+                            >
+                              🔓 Mở app
+                            </button>
+                          )}
+                        </div>
+                      ))}
+                    </div>
+                  )}
+
+                  {ls.activeGuards.length > 0 && (
+                    <div className="chips" style={{ gap: 4 }}>
+                      {ls.activeGuards.map((g, gi) => (
+                        <span
+                          key={gi}
+                          className="chip"
+                          style={{ fontSize: 11, padding: '3px 8px' }}
+                          onClick={() => onGoTab(g.includes('Giờ cấm') ? 'apps' : 'warning', g.includes('Giờ cấm') ? 'schedule' : 'filter')}
+                        >
+                          {g} →
+                        </span>
+                      ))}
+                    </div>
+                  )}
+
+                  {ls.totalLockedItems === 0 && (
+                    <div style={{ fontSize: 12, color: 'var(--muted)' }}>
+                      ✅ Chưa có ứng dụng hay khung giờ nào bị khóa trên {d.name}.
+                    </div>
+                  )}
                 </div>
-              </div>
-            ))}
+              );
+            })}
           </div>
         )}
 
-        {/* Drawer: Clean Unlock Durations & Single Device */}
-        {unlockPickerOpen && (
+        {/* Drawer 2: Unified Timed Clean Unlock & Per-Device Control */}
+        {advancedControlOpen && (
           <div className="schedule-box" style={{ marginTop: 10, marginBottom: 0 }}>
             <div style={{ fontSize: 12, fontWeight: 700, color: 'var(--muted)', marginBottom: 6 }}>
-              Mở khóa sạch (không hiện cảnh báo/nhắc nhở) cho tất cả máy:
+              Mở khóa sạch có hẹn giờ cho tất cả máy:
             </div>
-            <div className="row" style={{ gap: 6, marginBottom: devicesSnapshot.length > 1 ? 8 : 0 }}>
+            <div className="row" style={{ gap: 6, marginBottom: 10 }}>
               {[
                 [30, '30p'],
                 [60, '1 giờ'],
@@ -414,20 +563,51 @@ export default function ControlTab({
                 </button>
               ))}
             </div>
-            {devicesSnapshot.length > 1 && (
-              <div className="row" style={{ gap: 6 }}>
-                {devicesSnapshot.map((d) => (
+
+            <div style={{ fontSize: 12, fontWeight: 700, color: 'var(--muted)', marginBottom: 6 }}>
+              Khóa / Mở riêng từng máy:
+            </div>
+            {devicesSnapshot.map((d) => (
+              <div key={d.deviceId} className="row" style={{ justifyContent: 'space-between', padding: '6px 0', borderBottom: '1px solid rgba(148,163,184,.12)', gap: 6 }}>
+                <div style={{ flex: 1, minWidth: 0 }}>
+                  <div style={{ fontSize: 13, fontWeight: 700 }}>
+                    {d.icon} {d.name}
+                    <span style={{ fontSize: 11, color: 'var(--muted)', fontWeight: 400 }}> • {d.online ? 'Online' : 'Offline'}</span>
+                  </div>
+                  <div style={{ fontSize: 11, color: 'var(--muted)' }}>{d.lockSummary.shortBadge}</div>
+                </div>
+                <div className="row" style={{ gap: 4, flexShrink: 0 }}>
                   <button
-                    key={d.deviceId}
-                    className="sm ghost"
-                    style={{ flex: 1, fontSize: 11.5 }}
-                    onClick={() => handleCleanUnlock([d.deviceId], 60, `${d.name} 1g`)}
+                    className="sm danger"
+                    style={{ padding: '4px 8px', fontSize: 11.5 }}
+                    onClick={() => {
+                      setPendingAction({ label: `Khóa toàn phần ${d.name}`, at: Date.now() });
+                      onSendCommandToDevices([d.deviceId], { type: 'LOCK_NOW' });
+                      notify(`⛔ Đang khóa toàn phần ${d.name}...`);
+                    }}
                   >
-                    Chỉ {d.icon} {d.name} (1g)
+                    ⛔ Khóa
                   </button>
-                ))}
+                  {d.cleanUnlockActive ? (
+                    <button
+                      className="sm cyan"
+                      style={{ padding: '4px 8px', fontSize: 11.5 }}
+                      onClick={() => handleCancelCleanUnlock([d.deviceId])}
+                    >
+                      🛡️ Bật lại
+                    </button>
+                  ) : (
+                    <button
+                      className="sm ok"
+                      style={{ padding: '4px 8px', fontSize: 11.5 }}
+                      onClick={() => handleCleanUnlock([d.deviceId], 0, d.name)}
+                    >
+                      🔓 Mở sạch
+                    </button>
+                  )}
+                </div>
               </div>
-            )}
+            ))}
           </div>
         )}
       </div>

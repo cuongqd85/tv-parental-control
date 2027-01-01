@@ -291,3 +291,117 @@ export function parseDayInfo(dateStr) {
     isWeekend: day === 0 || day === 6
   };
 }
+
+export function summarizeDeviceLockState(st = {}, nowMs = Date.now()) {
+  const safeSt = st && typeof st === 'object' ? st : {};
+  const appsArr = safeSt.apps
+    ? Array.isArray(safeSt.apps)
+      ? safeSt.apps
+      : Object.values(safeSt.apps)
+    : [];
+
+  const cleanUnlockActive = Boolean(safeSt.cleanUnlockActive);
+  const cleanUnlockUntilMs = Number(safeSt.cleanUnlockUntilMs || 0);
+  const cleanUnlockLabel =
+    cleanUnlockUntilMs > nowMs && cleanUnlockUntilMs < 4102444800000
+      ? `đến ${new Date(cleanUnlockUntilMs).toLocaleTimeString('vi-VN', { hour: '2-digit', minute: '2-digit' })}`
+      : 'Tự do';
+
+  const fullReasons = [];
+  if (safeSt.deviceForceLocked || safeSt.currentlyLockedPackage === '__DEVICE_SCREEN__') {
+    fullReasons.push('Khóa toàn màn hình từ xa');
+  }
+  if (
+    safeSt.studyModeEnabled &&
+    (!safeSt.studyModeUntilMs || Number(safeSt.studyModeUntilMs) > nowMs)
+  ) {
+    fullReasons.push('Chế độ Học tập (chỉ mở app học)');
+  }
+
+  const lockedApps = [];
+  for (const app of appsArr) {
+    if (!app?.packageName) continue;
+    let ruleType = '';
+    let ruleLabel = '';
+    if (app.forceLocked) {
+      ruleType = 'force';
+      ruleLabel = '⛔ Chặn mở';
+    } else if (app.lockOnLaunch) {
+      ruleType = 'pin';
+      ruleLabel = '🔐 Khóa PIN';
+    } else if ((Number(app.dailyLimitMinutes) || 0) > 0) {
+      ruleType = 'limit';
+      ruleLabel = `⏱️ Giới hạn ${app.dailyLimitMinutes}p/ngày`;
+    } else if (app.safeChatCallOnly) {
+      ruleType = 'safe_social';
+      ruleLabel = '💬 Chỉ Nhắn & Gọi';
+    }
+    if (ruleType) {
+      lockedApps.push({
+        packageName: app.packageName,
+        appName: app.appName || app.packageName,
+        ruleType,
+        ruleLabel,
+        rawApp: app
+      });
+    }
+  }
+
+  const activeGuards = [];
+  if (safeSt.contentFilter?.enabled && safeSt.contentFilter?.blockShorts !== false) {
+    activeGuards.push('🛡️ Chặn Shorts / TikTok');
+  }
+  if (safeSt.contentFilter?.safeSocialEnabled) {
+    activeGuards.push('💬 Chặn Video/Game trong MXH');
+  }
+  if (safeSt.bedtime?.enabled) {
+    activeGuards.push('🌙 Đã bật lịch Giờ cấm');
+  }
+
+  let mode = 'OPEN';
+  let tone = 'muted';
+  let badgeText = '✅ Đang mở tự do';
+  let shortBadge = '✅ Đang mở';
+  let summaryLine = 'Chưa khóa ứng dụng hay khung giờ nào';
+
+  if (cleanUnlockActive) {
+    mode = 'CLEAN_UNLOCK';
+    tone = 'ok';
+    badgeText = `🔓 Đang mở khóa sạch (${cleanUnlockLabel})`;
+    shortBadge = '🔓 Mở sạch';
+    summaryLine = 'Tạm tắt mọi khóa & cảnh báo';
+  } else if (fullReasons.length > 0) {
+    mode = 'FULL_LOCK';
+    tone = 'danger';
+    badgeText = '⛔ Đang khóa toàn phần';
+    shortBadge = '⛔ Khóa toàn phần';
+    summaryLine = fullReasons.join(' • ');
+  } else if (lockedApps.length > 0 || activeGuards.length > 0) {
+    mode = 'PARTIAL_LOCK';
+    tone = 'amber';
+    badgeText = '🔒 Đang khóa 1 phần';
+    shortBadge = '🔒 Khóa 1 phần';
+    const parts = [];
+    if (lockedApps.length > 0) {
+      const sample = lockedApps.slice(0, 2).map((a) => a.appName).join(', ');
+      parts.push(`${lockedApps.length} app (${sample}${lockedApps.length > 2 ? '...' : ''})`);
+    }
+    if (activeGuards.length > 0) {
+      parts.push(`${activeGuards.length} lá chắn`);
+    }
+    summaryLine = parts.join(' • ');
+  }
+
+  return {
+    mode,
+    tone,
+    badgeText,
+    shortBadge,
+    summaryLine,
+    cleanUnlockLabel,
+    fullReasons,
+    lockedApps,
+    activeGuards,
+    totalLockedItems: fullReasons.length + lockedApps.length + activeGuards.length
+  };
+}
