@@ -10,8 +10,12 @@ import {
   getActiveContextSlotNow
 } from '../src/utils/autoContextHelper.js';
 import {
+  buildKidHubPayload,
+  buildUnifiedStudyTasks,
   createDefaultExtraStudy,
   extractChildComment,
+  findLinkedExtraChild,
+  findLinkedStudyChild,
   generatePersonalAppsScript,
   getLatestExtraNotificationSummary,
   getRecentClassComments,
@@ -20,8 +24,10 @@ import {
   parseGoogleSheetUrl,
   parseGvizTableToLessons,
   parsePastedSheetOrDoc,
+  resolveEmbedUrl,
   splitTextByChildKeyword
 } from '../src/utils/extraStudyHelper.js';
+import { extractHtmlZipLinksByRow } from '../../scripts/sync-extra-study-xlsx.mjs';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -395,9 +401,100 @@ test('ExtraStudyPanel always displays full class comments and sync script suppor
   assert.match(panel, /getRecentClassComments/);
   assert.match(panel, /splitTextByChildKeyword/);
   assert.match(panel, /sheetName/);
+  assert.match(panel, /buildUnifiedStudyTasks/);
+  assert.match(panel, /findLinkedStudyChild/);
+  assert.match(panel, /kid_hub/);
   assert.doesNotMatch(panel, /showAllCmtMap/);
   assert.doesNotMatch(panel, /Xem cả lớp/);
 
   const syncScript = readRepoFile('scripts/sync-extra-study-xlsx.mjs');
   assert.match(syncScript, /sheet=\$\{encodeURIComponent\(cleanSheetName\)\}/);
+  assert.match(syncScript, /export\?format=zip/);
+});
+
+test('extractHtmlZipLinksByRow splits multiple hyperlinks in the same cell into separate entries', () => {
+  const html = `
+    <table>
+      <tr>
+        <th id="R57"><div>58</div></th>
+        <td>Ms. A</td>
+        <td>Unit 6 Lesson 8</td>
+        <td>18/12/26</td>
+        <td>
+          <a href="https://drive.google.com/file/d/VID_ONE/view?usp=drive_link">I feel tired because...mp4</a><br>
+          <a href="https://drive.google.com/file/d/VID_TWO/view?usp=drive_link">13-18 and Values.mp4</a><br>
+          <a href="https://drive.google.com/file/d/VID_THREE/view?usp=drive_link">There are 4 people. Mom&#39;s name.mp4</a>
+        </td>
+        <td>
+          <a href="https://www.google.com/url?q=https%3A%2F%2Fdrive.google.com%2Ffile%2Fd%2FIMG_FOUR%2Fview">B3 U6 U8.png</a>
+        </td>
+      </tr>
+    </table>
+  `;
+  const byRow = extractHtmlZipLinksByRow({ 'Class 2A.html': html }, 'Class 2A');
+  assert.ok(byRow[58], 'Must map 1-based Excel row 58');
+  assert.equal(byRow[58].length, 4, 'Must extract all 4 distinct links from row 58');
+  assert.equal(byRow[58][0].url, 'https://drive.google.com/file/d/VID_ONE/view?usp=drive_link');
+  assert.equal(byRow[58][1].url, 'https://drive.google.com/file/d/VID_TWO/view?usp=drive_link');
+  assert.equal(byRow[58][2].title, "There are 4 people. Mom's name.mp4");
+  assert.equal(byRow[58][3].url, 'https://drive.google.com/file/d/IMG_FOUR/view');
+});
+
+test('findLinkedStudyChild, buildUnifiedStudyTasks, and buildKidHubPayload work cleanly without leaking secrets', () => {
+  const studyChild = {
+    id: 'sc_1',
+    name: 'Bé A',
+    grade: '2A',
+    todayItems: [
+      { id: 's1', text: 'Làm bài Toán trang 10', source: 'zalo', startDate: '2027-01-01', validUntil: '2027-01-02', done: true },
+      { id: 's2', text: 'Bài cũ đã hết hạn', source: 'zalo', startDate: '2026-12-01', validUntil: '2026-12-02', done: false }
+    ]
+  };
+  const extraChild = {
+    id: 'ec_1',
+    name: 'Trần Nam',
+    linkedStudyChildId: 'sc_1',
+    classes: [
+      {
+        id: 'cls_1',
+        name: 'Tiếng Anh 2A',
+        lessons: [
+          { id: 'l1', date: '29/12/26', unit: 'Unit 6', viHomework: 'Ôn từ vựng', done: false, materials: [{ id: 'm1', type: 'video', title: 'V1.mp4', url: 'https://youtu.be/dQw4w9WgXcQ' }] }
+        ]
+      }
+    ]
+  };
+
+  assert.equal(findLinkedStudyChild(extraChild, [studyChild])?.id, 'sc_1');
+  assert.equal(findLinkedExtraChild(studyChild, [extraChild])?.id, 'ec_1');
+
+  const unified = buildUnifiedStudyTasks({ studyChild, extraChild, todayYmd: '2027-01-01', maxExtraLessons: 2 });
+  assert.equal(unified.school.length, 1);
+  assert.equal(unified.school[0].done, true);
+  assert.equal(unified.extra.length, 1);
+  assert.equal(unified.all.length, 2);
+
+  const yt = resolveEmbedUrl('https://youtu.be/dQw4w9WgXcQ');
+  assert.match(yt.sandboxEmbedUrl, /youtube-nocookie\.com\/embed\/dQw4w9WgXcQ/);
+
+  const hub = buildKidHubPayload({
+    ownerUid: 'uid_demo',
+    studyBoard: { children: [studyChild], subjectPackRules: [] },
+    extraStudy: { appsScriptWebAppUrl: 'https://script.google.com/secret/exec', kidExitPin: '1234', children: [extraChild] }
+  });
+  assert.equal(hub.ownerUid, 'uid_demo');
+  assert.equal(hub.extraStudy.appsScriptWebAppUrl, undefined);
+  assert.equal(hub.extraStudy.kidExitPin, undefined);
+});
+
+test('KidStudyPage and Firebase rules enforce read-only kid sandbox without parent controls', () => {
+  const kidPage = readRepoFile('parent-web/src/components/KidStudyPage.jsx');
+  assert.doesNotMatch(kidPage, /LOCK_NOW/);
+  assert.doesNotMatch(kidPage, /CLEAN_UNLOCK/);
+  assert.match(kidPage, /sandboxEmbedUrl/);
+  assert.match(kidPage, /Con đã làm xong/);
+
+  const rulesRaw = readRepoFile('firebase/database.rules.json');
+  const rules = JSON.parse(rulesRaw);
+  assert.ok(rules.rules.kid_study_hubs, 'database.rules.json must define kid_study_hubs');
 });

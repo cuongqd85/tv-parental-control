@@ -74,6 +74,18 @@
         }
       }
     },
+    "kid_study_hubs": {
+      "$token": {
+        ".read": "auth != null",
+        ".write": "auth != null && (!data.exists() ? newData.child('ownerUid').val() === auth.uid : data.child('ownerUid').val() === auth.uid)",
+        "kidDone": {
+          "$itemKey": {
+            ".write": "auth != null && root.child('kid_study_hubs/' + $token + '/ownerUid').exists()",
+            ".validate": "newData.isBoolean()"
+          }
+        }
+      }
+    },
     "users": {
       "$uid": {
         ".read": "auth != null && auth.uid === $uid",

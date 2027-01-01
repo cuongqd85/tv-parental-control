@@ -1,6 +1,8 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
+  buildUnifiedStudyTasks,
   extractChildComment,
+  findLinkedStudyChild,
   generatePersonalAppsScript,
   getRecentClassComments,
   mergeSyncedLessons,
@@ -10,7 +12,18 @@ import {
   splitTextByChildKeyword,
   syncClassFromGoogleUrl
 } from '../utils/extraStudyHelper';
-import { CHILD_AVATARS, CHILD_COLORS } from '../utils/studyHelper';
+import {
+  addDaysYmd,
+  buildScheduledItemsFromList,
+  CHILD_AVATARS,
+  CHILD_COLORS,
+  formatYmd,
+  getItemLifecycleBadge,
+  isItemActiveOnDate,
+  isItemArchivedRecent,
+  parseZaloHomeworkText,
+  shortVnDateLabel
+} from '../utils/studyHelper';
 
 function getSourceBadge(sourceType, sheetUrl) {
   const t = sourceType || parseGoogleSheetUrl(sheetUrl).type;
@@ -46,7 +59,13 @@ function renderHighlightedComment(text, keyword) {
 export default function ExtraStudyPanel({
   extraStudy,
   onSaveExtraStudy,
+  studyBoard,
+  onSaveStudyBoard,
   studyChildren = [],
+  kidDoneMap = {},
+  onOpenKidMode,
+  onEnsureKidShareLink,
+  kidShareUrl = '',
   firebaseDbUrl,
   firebaseApiKey = '',
   userEmail = '',
@@ -60,14 +79,20 @@ export default function ExtraStudyPanel({
   const children = extraStudy?.children || [];
   const [selectedChildId, setSelectedChildId] = useState(() => children[0]?.id || '');
   const [selectedClassId, setSelectedClassId] = useState('');
+  const [scopeFilter, setScopeFilter] = useState('all'); // 'all' | 'school' | 'extra'
   const [viewMode, setViewMode] = useState('latest'); // 'latest' | 'library'
   const [libFilter, setLibFilter] = useState('all'); // 'all' | 'video' | 'image'
   const [showEnMap, setShowEnMap] = useState({});
   const [commentWindowDays, setCommentWindowDays] = useState(14);
   const [lightboxItem, setLightboxItem] = useState(null);
 
-  // Drawers: '' | 'manage' | 'add_lesson' | 'paste' | 'script'
+  // Drawers: '' | 'manage' | 'add_lesson' | 'paste' | 'script' | 'zalo_quick' | 'note_quick' | 'kid_hub'
   const [openDrawer, setOpenDrawer] = useState('');
+  const [quickZaloText, setQuickZaloText] = useState('');
+  const [quickNoteText, setQuickNoteText] = useState('');
+  const [quickNoteTarget, setQuickNoteTarget] = useState('school'); // 'school' | 'extra'
+  const [kidPinDraft, setKidPinDraft] = useState(() => extraStudy?.kidExitPin || '');
+  const [kidLinkBusy, setKidLinkBusy] = useState(false);
 
   // Sync status
   const [syncing, setSyncing] = useState(false);
@@ -115,10 +140,32 @@ export default function ExtraStudyPanel({
     [children, selectedChildId]
   );
 
+  const linkedStudyChild = useMemo(
+    () => findLinkedStudyChild(activeChild, studyChildren),
+    [activeChild, studyChildren]
+  );
+
+  const todayYmd = formatYmd();
   const classes = activeChild?.classes || [];
   const activeClass = useMemo(
     () => classes.find((c) => c.id === selectedClassId) || classes[0] || null,
     [classes, selectedClassId]
+  );
+
+  const unifiedTasks = useMemo(
+    () =>
+      buildUnifiedStudyTasks({
+        studyChild: linkedStudyChild,
+        extraChild: activeChild,
+        todayYmd,
+        maxExtraLessons: 2
+      }),
+    [linkedStudyChild, activeChild, todayYmd]
+  );
+
+  const schoolArchivedItems = useMemo(
+    () => (linkedStudyChild?.todayItems || []).filter((it) => isItemArchivedRecent(it, todayYmd)),
+    [linkedStudyChild, todayYmd]
   );
 
   const commit = async (updater, toastMsg) => {
@@ -127,6 +174,83 @@ export default function ExtraStudyPanel({
     next.updatedAt = Date.now();
     await onSaveExtraStudy(next);
     if (toastMsg) notify(toastMsg);
+  };
+
+  const commitStudyBoard = async (updater, toastMsg) => {
+    if (!studyBoard || !onSaveStudyBoard) return notify('Chưa kết nối dữ liệu lớp trên trường.');
+    const next = structuredClone(studyBoard);
+    updater(next);
+    next.updatedAt = Date.now();
+    await onSaveStudyBoard(next);
+    if (toastMsg) notify(toastMsg);
+  };
+
+  const handleToggleSchoolItemDone = async (itemId) => {
+    if (!linkedStudyChild) return;
+    await commitStudyBoard((b) => {
+      const sc = b.children.find((x) => x.id === linkedStudyChild.id);
+      const target = sc?.todayItems.find((x) => x.id === itemId);
+      if (target) target.done = !target.done;
+    });
+  };
+
+  const handleToggleExtraLessonDone = async (clsId, lessonId) => {
+    await commit((st) => {
+      const ch = st.children.find((x) => x.id === activeChild.id);
+      const cls = ch?.classes.find((x) => x.id === clsId);
+      const target = cls?.lessons.find((x) => x.id === lessonId);
+      if (target) target.done = !target.done;
+    });
+  };
+
+  const handleSaveQuickZalo = async () => {
+    if (!linkedStudyChild) return notify('Hãy liên kết hồ sơ TKB trên lớp trong ⚙️ Lớp & Link trước nhé!');
+    const lines = parseZaloHomeworkText(quickZaloText);
+    if (lines.length === 0) return notify('Dán tin nhắn cô giáo trước nhé!');
+    const built = buildScheduledItemsFromList(lines, { mode: 'auto', source: 'zalo', time: '19:30' });
+    await commitStudyBoard((b) => {
+      const sc = b.children.find((x) => x.id === linkedStudyChild.id);
+      if (sc) sc.todayItems.push(...built);
+    }, `✅ Đã thêm ${built.length} bài Zalo trên lớp cho ${linkedStudyChild.name}!`);
+    setQuickZaloText('');
+    setOpenDrawer('');
+  };
+
+  const handleSaveQuickNote = async () => {
+    const txt = quickNoteText.trim();
+    if (!txt) return notify('Nhập nội dung ghi chú trước nhé!');
+    if (quickNoteTarget === 'school') {
+      if (!linkedStudyChild) return notify('Hãy liên kết hồ sơ TKB trên lớp trong ⚙️ Lớp & Link trước nhé!');
+      const built = buildScheduledItemsFromList([txt], { mode: 'auto', source: 'manual', time: '19:30' });
+      await commitStudyBoard((b) => {
+        const sc = b.children.find((x) => x.id === linkedStudyChild.id);
+        if (sc) sc.todayItems.push(...built);
+      }, `🏫 Đã thêm ghi chú trên lớp cho ${linkedStudyChild.name}!`);
+    } else {
+      if (!activeClass) return notify('Thêm ít nhất 1 lớp học thêm trước nhé!');
+      await commit((st) => {
+        const ch = st.children.find((x) => x.id === activeChild.id);
+        const cls = ch?.classes.find((x) => x.id === activeClass.id);
+        if (!cls) return;
+        const d = new Date();
+        cls.lessons.unshift({
+          id: `les_${Date.now()}`,
+          date: `${String(d.getDate()).padStart(2, '0')}/${String(d.getMonth() + 1).padStart(2, '0')}/${String(d.getFullYear()).slice(-2)}`,
+          unit: 'Ghi chú học thêm',
+          teacherCommentFull: '',
+          childComment: '',
+          viSummary: '',
+          viHomework: txt,
+          enContent: '',
+          done: false,
+          source: 'manual',
+          createdAt: Date.now(),
+          materials: []
+        });
+      }, `📚 Đã thêm ghi chú học thêm cho ${activeChild.name}!`);
+    }
+    setQuickNoteText('');
+    setOpenDrawer('');
   };
 
   const resetLessonForm = () => {
@@ -523,7 +647,10 @@ export default function ExtraStudyPanel({
       <div className="study-child-pills">
         {children.map((c) => {
           const act = c.id === activeChild.id;
+          const sc = findLinkedStudyChild(c, studyChildren);
+          const scCount = sc ? (sc.todayItems || []).filter((it) => isItemActiveOnDate(it, todayYmd)).length : 0;
           const totalLes = (c.classes || []).reduce((acc, cl) => acc + (cl.lessons || []).length, 0);
+          const badgeNum = scCount > 0 ? scCount : totalLes;
           return (
             <button
               key={c.id}
@@ -538,8 +665,8 @@ export default function ExtraStudyPanel({
               }}
             >
               <span>{c.avatar}</span>
-              <span>{c.name}</span>
-              <span className="study-pill-count">{totalLes}</span>
+              <span>{c.name}{sc && sc.name.toLowerCase() !== c.name.toLowerCase() ? ` (${sc.name})` : ''}</span>
+              <span className="study-pill-count">{badgeNum}</span>
             </button>
           );
         })}
@@ -590,19 +717,32 @@ export default function ExtraStudyPanel({
             </button>
           )}
           <button
+            className={`sm ${openDrawer === 'zalo_quick' ? 'primary' : 'ok'}`}
+            onClick={() => setOpenDrawer(openDrawer === 'zalo_quick' ? '' : 'zalo_quick')}
+          >
+            💬 Dán Zalo
+          </button>
+          <button
+            className={`sm ${openDrawer === 'note_quick' ? 'primary' : 'ghost'}`}
+            onClick={() => setOpenDrawer(openDrawer === 'note_quick' ? '' : 'note_quick')}
+          >
+            ＋ Ghi chú
+          </button>
+          <button
             className={`sm ${openDrawer === 'paste' ? 'primary' : 'amber'}`}
             onClick={() => setOpenDrawer(openDrawer === 'paste' ? '' : 'paste')}
           >
-            📋 Dán Sheet/Doc
+            📋 Sheet/Doc
           </button>
           <button
-            className={`sm ${openDrawer === 'add_lesson' && !editingLessonId ? 'primary' : 'ghost'}`}
+            className={`sm ${openDrawer === 'kid_hub' ? 'primary' : 'cyan'}`}
+            title="Tạo link hoặc mở trang Góc Học Tập độc lập cho Tablet/iPad của con"
             onClick={() => {
-              resetLessonForm();
-              setOpenDrawer(openDrawer === 'add_lesson' && !editingLessonId ? '' : 'add_lesson');
+              setKidPinDraft(extraStudy?.kidExitPin || '');
+              setOpenDrawer(openDrawer === 'kid_hub' ? '' : 'kid_hub');
             }}
           >
-            ＋ Bài mới
+            🎓 Trang trẻ
           </button>
           <button
             className={`sm ${openDrawer === 'script' ? 'primary' : 'ghost'}`}
@@ -658,8 +798,33 @@ export default function ExtraStudyPanel({
           </div>
         )}
 
-        {/* Classes pills for this child */}
-        {classes.length > 0 ? (
+        {/* 3-mode Scope Switch: All (Unified) | School | Extra */}
+        <div className="seg-3" style={{ marginBottom: 8 }}>
+          <button
+            type="button"
+            className={`seg-btn ${scopeFilter === 'all' ? 'active' : ''}`}
+            onClick={() => setScopeFilter('all')}
+          >
+            📋 Tất cả ({unifiedTasks.all.length})
+          </button>
+          <button
+            type="button"
+            className={`seg-btn ${scopeFilter === 'school' ? 'active' : ''}`}
+            onClick={() => setScopeFilter('school')}
+          >
+            🏫 Trên lớp ({unifiedTasks.school.length})
+          </button>
+          <button
+            type="button"
+            className={`seg-btn ${scopeFilter === 'extra' ? 'active' : ''}`}
+            onClick={() => setScopeFilter('extra')}
+          >
+            📚 Học thêm ({lessons.length})
+          </button>
+        </div>
+
+        {/* Classes pills for this child (shown in All & Extra modes) */}
+        {scopeFilter !== 'school' && (classes.length > 0 ? (
           <div className="chips" style={{ marginBottom: 8 }}>
             {classes.map((cls) => (
               <span
@@ -678,10 +843,10 @@ export default function ExtraStudyPanel({
           <div style={{ padding: '8px 10px', borderRadius: 10, background: 'rgba(56,189,248,.1)', border: '1px dashed rgba(56,189,248,.45)', fontSize: 12, marginBottom: 8 }}>
             Chưa gắn lớp học thêm nào cho <b>{activeChild.name}</b>. Bấm <b>⚙️ Lớp &amp; Link</b> để dán link Google Sheet hoặc Google Doc riêng của lớp.
           </div>
-        )}
+        ))}
 
-        {/* Latest vs Library View Switch */}
-        {activeClass && (
+        {/* Latest vs Library View Switch (Extra mode) */}
+        {scopeFilter === 'extra' && activeClass && (
           <div className="seg-2">
             <button
               type="button"
@@ -700,6 +865,133 @@ export default function ExtraStudyPanel({
           </div>
         )}
       </div>
+
+      {/* DRAWER: Quick Zalo Paste (School Homework) */}
+      {openDrawer === 'zalo_quick' && (
+        <div className="card compact-card" style={{ borderColor: 'rgba(34,197,94,.55)' }}>
+          <div className="row" style={{ justifyContent: 'space-between', marginBottom: 6 }}>
+            <b style={{ fontSize: 14, color: '#86efac' }}>
+              💬 Dán Zalo cô trên lớp ({linkedStudyChild ? `${linkedStudyChild.name} • ${linkedStudyChild.grade || 'Chính khóa'}` : 'Chưa liên kết'})
+            </b>
+            <button className="sm ghost" onClick={() => setOpenDrawer('')}>✕</button>
+          </div>
+          {!linkedStudyChild ? (
+            <div style={{ fontSize: 12, color: 'var(--amber)' }}>
+              Vào <b>⚙️ Lớp &amp; Link</b> để liên kết <b>{activeChild.name}</b> với hồ sơ TKB trên lớp trước nhé.
+            </div>
+          ) : (
+            <>
+              <textarea
+                rows={3}
+                placeholder="Dán tin nhắn cô giáo chủ nhiệm từ Zalo (mỗi dòng 1 bài, tự hẹn ngày giữ bài)..."
+                value={quickZaloText}
+                onChange={(e) => setQuickZaloText(e.target.value)}
+                style={{ width: '100%', marginBottom: 8, fontSize: 12.5 }}
+              />
+              <button className="ok" style={{ width: '100%' }} onClick={handleSaveQuickZalo}>
+                ✅ Thêm vào lời dặn trên lớp của {linkedStudyChild.name}
+              </button>
+            </>
+          )}
+        </div>
+      )}
+
+      {/* DRAWER: Quick 1-line Note (School or Extra) */}
+      {openDrawer === 'note_quick' && (
+        <div className="card compact-card" style={{ borderColor: 'rgba(56,189,248,.55)' }}>
+          <div className="row" style={{ justifyContent: 'space-between', marginBottom: 6 }}>
+            <b style={{ fontSize: 14 }}>＋ Ghi chú nhanh cho {activeChild.name}</b>
+            <button className="sm ghost" onClick={() => setOpenDrawer('')}>✕</button>
+          </div>
+          <div className="seg-2" style={{ marginBottom: 8 }}>
+            <button type="button" className={`seg-btn ${quickNoteTarget === 'school' ? 'active' : ''}`} onClick={() => setQuickNoteTarget('school')}>
+              🏫 Trên lớp {linkedStudyChild ? `(${linkedStudyChild.name})` : ''}
+            </button>
+            <button type="button" className={`seg-btn ${quickNoteTarget === 'extra' ? 'active' : ''}`} onClick={() => setQuickNoteTarget('extra')}>
+              📚 Học thêm {activeClass ? `(${activeClass.name})` : ''}
+            </button>
+          </div>
+          <input
+            placeholder="VD: Ôn lại bảng chữ cái, mang bút màu..."
+            value={quickNoteText}
+            onChange={(e) => setQuickNoteText(e.target.value)}
+            style={{ width: '100%', marginBottom: 8, fontSize: 13 }}
+          />
+          <button className="primary" style={{ width: '100%' }} onClick={handleSaveQuickNote}>
+            💾 Lưu ghi chú
+          </button>
+        </div>
+      )}
+
+      {/* DRAWER: Kid Study Hub (Independent Tablet / iPad Learning Page) */}
+      {openDrawer === 'kid_hub' && (
+        <div className="card compact-card" style={{ borderColor: 'rgba(56,189,248,.65)', background: 'rgba(14,165,233,.07)' }}>
+          <div className="row" style={{ justifyContent: 'space-between', marginBottom: 6 }}>
+            <b style={{ fontSize: 14, color: 'var(--cyan)' }}>🎓 Góc Học Tập độc lập cho Trẻ (Tablet / iPad)</b>
+            <button className="sm ghost" onClick={() => setOpenDrawer('')}>✕</button>
+          </div>
+          <div style={{ fontSize: 12, color: 'var(--muted)', lineHeight: 1.5, marginBottom: 8 }}>
+            Trang học tập <b>chỉ gồm Lịch + Lời dặn + Tích xong + Video nghe/nói (Sandbox)</b> — không có mật khẩu bố mẹ, không có nút mở khóa TV hay cài đặt.
+          </div>
+          <div className="row" style={{ gap: 6, marginBottom: 8 }}>
+            <button
+              className="sm primary"
+              style={{ flex: 1 }}
+              disabled={kidLinkBusy}
+              onClick={async () => {
+                if (!onEnsureKidShareLink) return;
+                setKidLinkBusy(true);
+                try {
+                  const url = await onEnsureKidShareLink();
+                  if (url) {
+                    try {
+                      await navigator.clipboard.writeText(url);
+                      notify('✅ Đã tạo & copy link Góc Học Tập cho Tablet/iPad!');
+                    } catch {
+                      notify('✅ Đã tạo link — copy từ ô bên dưới nhé!');
+                    }
+                  }
+                } finally {
+                  setKidLinkBusy(false);
+                }
+              }}
+            >
+              {kidLinkBusy ? '⏳ Đang tạo...' : '🔗 Tạo & Copy link Tablet/iPad'}
+            </button>
+            {onOpenKidMode && (
+              <button className="sm ok" onClick={onOpenKidMode}>
+                🎓 Mở ngay
+              </button>
+            )}
+          </div>
+          {kidShareUrl && (
+            <input
+              readOnly
+              value={kidShareUrl}
+              onClick={(e) => e.currentTarget.select()}
+              style={{ width: '100%', fontSize: 11, fontFamily: 'monospace', marginBottom: 8 }}
+            />
+          )}
+          <div className="row" style={{ gap: 6 }}>
+            <input
+              placeholder="PIN 4 số thoát về Bố/Mẹ (tùy chọn)"
+              value={kidPinDraft}
+              onChange={(e) => setKidPinDraft(e.target.value.replace(/\D/g, '').slice(0, 6))}
+              style={{ flex: 1, fontSize: 12 }}
+            />
+            <button
+              className="sm ghost"
+              onClick={() =>
+                commit((st) => {
+                  st.kidExitPin = kidPinDraft.trim();
+                }, kidPinDraft.trim() ? '🔒 Đã lưu PIN thoát Góc Học Tập!' : 'Đã gỡ PIN thoát Góc Học Tập')
+              }
+            >
+              Lưu PIN
+            </button>
+          </div>
+        </div>
+      )}
 
       {/* DRAWER: Smart Paste / File Import from Google Sheet or Google Doc */}
       {openDrawer === 'paste' && (
@@ -814,11 +1106,11 @@ export default function ExtraStudyPanel({
             <button className="sm ghost" onClick={() => setOpenDrawer('')}>✕</button>
           </div>
 
-          <div className="row" style={{ gap: 6, marginBottom: 10 }}>
+          <div className="row" style={{ gap: 6, marginBottom: 8 }}>
             <input
               value={editKeywordDraft}
               onChange={(e) => setEditKeywordDraft(e.target.value)}
-              placeholder="Tên con, tên viết tắt (vd: Minh Nhật, Nhật)"
+              placeholder="Tên con, tên viết tắt (vd: Minh Khôi, Khôi)"
               style={{ flex: 1, fontSize: 12 }}
             />
             <button
@@ -833,6 +1125,29 @@ export default function ExtraStudyPanel({
               Lưu tên lọc
             </button>
           </div>
+
+          {studyChildren.length > 0 && (
+            <div className="row" style={{ gap: 6, marginBottom: 10 }}>
+              <span style={{ fontSize: 11.5, color: 'var(--muted)' }}>🔗 Gắn hồ sơ TKB trên lớp:</span>
+              <select
+                value={activeChild.linkedStudyChildId || linkedStudyChild?.id || ''}
+                onChange={(e) =>
+                  commit((st) => {
+                    const ch = st.children.find((x) => x.id === activeChild.id);
+                    if (ch) ch.linkedStudyChildId = e.target.value;
+                  }, '✅ Đã liên kết hồ sơ Trên lớp & Học thêm!')
+                }
+                style={{ flex: 1, fontSize: 12 }}
+              >
+                <option value="">-- Chưa liên kết --</option>
+                {studyChildren.map((sc) => (
+                  <option key={sc.id} value={sc.id}>
+                    {sc.avatar} {sc.name}{sc.grade ? ` (${sc.grade})` : ''}
+                  </option>
+                ))}
+              </select>
+            </div>
+          )}
 
           {classes.map((cls) => {
             const isEditing = editingClassId === cls.id;
@@ -1080,8 +1395,161 @@ export default function ExtraStudyPanel({
         </div>
       )}
 
-      {/* 3. MAIN CONTENT: LATEST LESSONS OR SCIENTIFIC VIDEO/MATERIAL LIBRARY */}
-      {activeClass && viewMode === 'latest' && (
+      {/* 3A. UNIFIED CHECKLIST (when scopeFilter === 'all') */}
+      {scopeFilter === 'all' && (
+        <div className="card compact-card" style={{ borderColor: 'rgba(34,197,94,.4)', marginBottom: 10 }}>
+          <div className="row" style={{ justifyContent: 'space-between', marginBottom: 8 }}>
+            <b style={{ fontSize: 13.5 }}>
+              ✅ Việc tối nay &amp; Lời dặn gộp ({unifiedTasks.all.length})
+            </b>
+            {activeClass && allMaterials.length > 0 && (
+              <button
+                className="link-btn"
+                style={{ fontSize: 11.5, padding: 0 }}
+                onClick={() => {
+                  setScopeFilter('extra');
+                  setViewMode('library');
+                }}
+              >
+                🎬 Kho Video ({allMaterials.length}) →
+              </button>
+            )}
+          </div>
+          {unifiedTasks.all.length === 0 ? (
+            <div style={{ fontSize: 12.5, color: 'var(--muted)', padding: '6px 0' }}>
+              Chưa có bài nào hôm nay. Bấm <b>💬 Dán Zalo</b> (cô trên lớp) hoặc <b>🔄 Cập nhật</b> (Sheet học thêm)!
+            </div>
+          ) : (
+            <div style={{ display: 'flex', flexDirection: 'column', gap: 7 }}>
+              {unifiedTasks.all.map((task) => {
+                const isSchool = task.sourceKind === 'school';
+                const kidKey = isSchool ? `school_${task.id}` : `extra_${task.classId}_${task.lessonId}`;
+                const kidChecked = kidDoneMap?.[kidKey] === true;
+                const isDone = Boolean(task.done || kidChecked);
+                return (
+                  <div
+                    key={task.id}
+                    style={{
+                      padding: '8px 10px',
+                      borderRadius: 10,
+                      background: 'var(--card)',
+                      border: `1px solid ${isSchool ? 'rgba(34,197,94,.42)' : 'rgba(56,189,248,.42)'}`
+                    }}
+                  >
+                    <div className="row" style={{ justifyContent: 'space-between', alignItems: 'flex-start', gap: 6 }}>
+                      <div style={{ flex: 1, minWidth: 0 }}>
+                        <div className="row" style={{ gap: 5, marginBottom: 3, flexWrap: 'wrap' }}>
+                          <span className={`badge ${isSchool ? 'live' : 'amber'}`} style={{ fontSize: 10.5 }}>
+                            {isSchool ? '🏫 Cô trên lớp' : `📚 ${task.sourceLabel}`}
+                          </span>
+                          {task.date && <span className="badge" style={{ fontSize: 10.5 }}>📅 {task.date}</span>}
+                          {kidChecked && !task.done && <span className="badge live" style={{ fontSize: 10 }}>Con đã tích</span>}
+                        </div>
+                        <div style={{ fontSize: 12.5, fontWeight: 600, lineHeight: 1.4, textDecoration: isDone ? 'line-through' : 'none', opacity: isDone ? 0.65 : 1 }}>
+                          {task.text}
+                        </div>
+                        {!isSchool && (task.materials || []).length > 0 && (
+                          <div className="row" style={{ gap: 4, marginTop: 6, flexWrap: 'wrap' }}>
+                            {task.materials.map((m) => (
+                              <button
+                                key={m.id}
+                                className="sm ghost"
+                                style={{ fontSize: 11, padding: '3px 7px' }}
+                                onClick={() => setLightboxItem({ ...m, unit: task.unit, date: task.date })}
+                              >
+                                {m.type === 'video' ? '🎬' : m.type === 'image' ? '🖼️' : '📄'} {m.title.slice(0, 28)}
+                              </button>
+                            ))}
+                          </div>
+                        )}
+                      </div>
+                      <button
+                        className={`sm ${isDone ? 'ok' : 'ghost'}`}
+                        style={{ flexShrink: 0, padding: '4px 8px', fontSize: 11.5 }}
+                        onClick={() =>
+                          isSchool
+                            ? handleToggleSchoolItemDone(task.id)
+                            : handleToggleExtraLessonDone(task.classId, task.lessonId)
+                        }
+                      >
+                        {isDone ? '✅ Xong' : '☐'}
+                      </button>
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          )}
+        </div>
+      )}
+
+      {/* 3B. SCHOOL-ONLY VIEW (when scopeFilter === 'school') */}
+      {scopeFilter === 'school' && (
+        <div className="card compact-card" style={{ borderColor: 'rgba(34,197,94,.45)' }}>
+          <div className="row" style={{ justifyContent: 'space-between', marginBottom: 8 }}>
+            <b style={{ fontSize: 13.5 }}>
+              🏫 Bài cô giao trên lớp {linkedStudyChild ? `— ${linkedStudyChild.name} (${linkedStudyChild.grade || 'Chính khóa'})` : ''}
+            </b>
+            <button className="sm ok" style={{ padding: '4px 8px', fontSize: 11.5 }} onClick={() => setOpenDrawer('zalo_quick')}>
+              💬 Dán Zalo
+            </button>
+          </div>
+          {!linkedStudyChild ? (
+            <div style={{ fontSize: 12.5, color: 'var(--amber)' }}>
+              Chưa liên kết hồ sơ TKB trên lớp. Bấm <b>⚙️ Lớp &amp; Link</b> để chọn bé tương ứng.
+            </div>
+          ) : unifiedTasks.school.length === 0 ? (
+            <div style={{ fontSize: 12.5, color: 'var(--muted)' }}>
+              Chưa có bài cô trên lớp hôm nay. Bấm <b>💬 Dán Zalo</b> hoặc <b>＋ Ghi chú</b> để thêm nhanh!
+            </div>
+          ) : (
+            <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
+              {unifiedTasks.school.map((task) => {
+                const life = getItemLifecycleBadge(task.rawItem, todayYmd);
+                return (
+                  <div key={task.id} className="study-item-row">
+                    <button
+                      className={`sm ${task.done ? 'ok' : 'ghost'}`}
+                      style={{ padding: '3px 7px', fontSize: 11.5 }}
+                      onClick={() => handleToggleSchoolItemDone(task.id)}
+                    >
+                      {task.done ? '✅' : '☐'}
+                    </button>
+                    <div style={{ flex: 1, minWidth: 0 }}>
+                      <div style={{ fontSize: 13, fontWeight: 600, textDecoration: task.done ? 'line-through' : 'none', opacity: task.done ? 0.65 : 1 }}>
+                        {task.text}
+                      </div>
+                      <div className="row" style={{ gap: 5, marginTop: 3 }}>
+                        {task.time && <span style={{ fontSize: 11, color: 'var(--muted)' }}>⏰ {task.time}</span>}
+                        {life && <span className={`badge ${life.urgent ? 'amber' : 'live'}`} style={{ fontSize: 10 }}>{life.text}</span>}
+                      </div>
+                    </div>
+                    <button
+                      className="sm ghost"
+                      onClick={() =>
+                        commitStudyBoard((b) => {
+                          const sc = b.children.find((x) => x.id === linkedStudyChild.id);
+                          if (sc) sc.todayItems = sc.todayItems.filter((x) => x.id !== task.id);
+                        })
+                      }
+                    >
+                      ✕
+                    </button>
+                  </div>
+                );
+              })}
+            </div>
+          )}
+          {schoolArchivedItems.length > 0 && (
+            <div style={{ marginTop: 10, paddingTop: 8, borderTop: '1px dashed var(--border)', fontSize: 11.5, color: 'var(--muted)' }}>
+              🗂️ Có {schoolArchivedItems.length} bài cũ đã tự động ẩn (bấm ↻ trong tab <b>TKB &amp; Bảng TV</b> nếu cần gia hạn).
+            </div>
+          )}
+        </div>
+      )}
+
+      {/* 3C. MAIN CONTENT: LATEST LESSONS OR SCIENTIFIC VIDEO/MATERIAL LIBRARY */}
+      {scopeFilter !== 'school' && activeClass && (scopeFilter === 'all' || viewMode === 'latest') && (
         <div>
           {recentComments.length > 0 && (
             <div
@@ -1311,7 +1779,7 @@ export default function ExtraStudyPanel({
         </div>
       )}
 
-      {activeClass && viewMode === 'library' && (
+      {scopeFilter === 'extra' && activeClass && viewMode === 'library' && (
         <div className="card compact-card">
           <div className="chips" style={{ marginBottom: 10 }}>
             {[

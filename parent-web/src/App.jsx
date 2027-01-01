@@ -3,6 +3,7 @@ import {
   createUserWithEmailAndPassword,
   onAuthStateChanged,
   sendPasswordResetEmail,
+  signInAnonymously,
   signInWithEmailAndPassword,
   signOut
 } from 'firebase/auth';
@@ -35,13 +36,19 @@ import {
 } from './utils/helpers';
 import ControlTab from './components/ControlTab';
 import StudyTab from './components/StudyTab';
+import KidStudyPage from './components/KidStudyPage';
 import AppsScheduleTab from './components/AppsScheduleTab';
 import WarningFilterTab from './components/WarningFilterTab';
 import SettingsTab from './components/SettingsTab';
 import AppDetailModal from './components/AppDetailModal';
 import DonatePopup, { openDonatePopup } from './components/DonatePopup';
 import { createDefaultStudyBoard, normalizeStudyBoard } from './utils/studyHelper';
-import { createDefaultExtraStudy, normalizeExtraStudy } from './utils/extraStudyHelper';
+import {
+  buildKidHubPayload,
+  createDefaultExtraStudy,
+  generateKidHubToken,
+  normalizeExtraStudy
+} from './utils/extraStudyHelper';
 import { DEFAULT_AUTO_CONTEXT, normalizeAutoContext } from './utils/autoContextHelper';
 import { useI18n } from './i18n';
 
@@ -132,6 +139,10 @@ export default function App() {
   const [studyBoard, setStudyBoard] = useState(() => createDefaultStudyBoard());
   const [extraStudy, setExtraStudy] = useState(() => createDefaultExtraStudy());
   const [studySubTab, setStudySubTab] = useState('extra');
+  const [sharedKidToken] = useState(() => new URLSearchParams(window.location.search).get('kid') || '');
+  const [kidModeOpen, setKidModeOpen] = useState(() => new URLSearchParams(window.location.search).get('mode') === 'kid');
+  const [kidHubData, setKidHubData] = useState(null);
+  const [kidDoneMap, setKidDoneMap] = useState({});
   const [autoContext, setAutoContext] = useState(() => structuredClone(DEFAULT_AUTO_CONTEXT));
   const [allDeviceStates, setAllDeviceStates] = useState({});
   const [allDevicePresences, setAllDevicePresences] = useState({});
@@ -269,6 +280,19 @@ export default function App() {
     try { localStorage.setItem('tvguard_ui_theme', uiTheme); } catch {}
   }, [uiTheme]);
 
+  const syncKidHubSnapshot = async (nextBoard, nextExtra) => {
+    if (!services || !user || !nextExtra?.kidHubToken) return;
+    const payload = buildKidHubPayload({
+      ownerUid: user.uid,
+      studyBoard: nextBoard,
+      extraStudy: nextExtra
+    });
+    await set(ref(services.db, `kid_study_hubs/${nextExtra.kidHubToken}`), {
+      ...payload,
+      kidDone: kidDoneMap || {}
+    }).catch(() => {});
+  };
+
   const saveStudyBoard = async (nextBoard) => {
     const normalized = normalizeStudyBoard(nextBoard);
     setStudyBoard(normalized);
@@ -277,6 +301,7 @@ export default function App() {
       ...normalized,
       updatedAt: serverTimestamp()
     });
+    await syncKidHubSnapshot(normalized, extraStudy);
   };
 
   const saveExtraStudy = async (nextExtra) => {
@@ -287,7 +312,49 @@ export default function App() {
       ...normalized,
       updatedAt: serverTimestamp()
     });
+    await syncKidHubSnapshot(studyBoard, normalized);
   };
+
+  const handleEnsureKidShareLink = async () => {
+    if (!services || !user) return '';
+    let token = String(extraStudy?.kidHubToken || '').trim();
+    let nextExtra = extraStudy;
+    if (!token) {
+      token = generateKidHubToken();
+      nextExtra = normalizeExtraStudy({ ...extraStudy, kidHubToken: token }, studyBoard?.children);
+      setExtraStudy(nextExtra);
+      await set(ref(services.db, `family_quotas/${user.uid}/extraStudy`), {
+        ...nextExtra,
+        updatedAt: serverTimestamp()
+      });
+    }
+    await syncKidHubSnapshot(studyBoard, nextExtra);
+    return `${window.location.origin}/?kid=${token}`;
+  };
+
+  // Independent Kid Hub Token mode (?kid=<token>) — anonymous read + kidDone write only!
+  useEffect(() => {
+    if (!services || !sharedKidToken) return;
+    if (!user) {
+      signInAnonymously(services.auth).catch(() => {});
+      return;
+    }
+    const unsubKid = onValue(ref(services.db, `kid_study_hubs/${sharedKidToken}`), (snap) => {
+      const val = snap.val();
+      setKidHubData(val || null);
+      setKidDoneMap(val?.kidDone || {});
+    });
+    return () => unsubKid();
+  }, [services, sharedKidToken, user]);
+
+  // Parent listens to kidDone updates when kidHubToken is active
+  useEffect(() => {
+    if (!services || !user || sharedKidToken || !extraStudy?.kidHubToken) return;
+    const unsubDone = onValue(ref(services.db, `kid_study_hubs/${extraStudy.kidHubToken}/kidDone`), (snap) => {
+      setKidDoneMap(snap.val() || {});
+    });
+    return () => unsubDone();
+  }, [services, user, sharedKidToken, extraStudy?.kidHubToken]);
 
   const saveAutoContext = async (nextCfg, syncAllDevices = true) => {
     const normalized = normalizeAutoContext(nextCfg);
@@ -1297,6 +1364,29 @@ export default function App() {
   if (!services) return <FirebaseSetupScreen onSaved={() => window.location.reload()} />;
   if (!authReady) return <div className="wrap"><div className="card">Đang kết nối TV Guard Cloud...</div></div>;
 
+  // Standalone Kid Study Hub via share link (?kid=<token>) — NO parent password required!
+  if (sharedKidToken) {
+    if (!user || !kidHubData) {
+      return <div className="wrap"><div className="card">🎓 Đang mở Góc Học Tập của con...</div></div>;
+    }
+    const kidStudyBoard = normalizeStudyBoard(kidHubData.studyBoard || {});
+    const kidExtraStudy = normalizeExtraStudy(kidHubData.extraStudy || {}, kidStudyBoard.children);
+    return (
+      <KidStudyPage
+        studyBoard={kidStudyBoard}
+        extraStudy={kidExtraStudy}
+        kidDoneMap={kidDoneMap}
+        isSharedTokenMode={true}
+        onToggleSchoolDone={async (_childId, itemId, nextDone) => {
+          await set(ref(services.db, `kid_study_hubs/${sharedKidToken}/kidDone/school_${itemId}`), Boolean(nextDone));
+        }}
+        onToggleExtraDone={async (_childId, clsId, lessonId, nextDone) => {
+          await set(ref(services.db, `kid_study_hubs/${sharedKidToken}/kidDone/extra_${clsId}_${lessonId}`), Boolean(nextDone));
+        }}
+      />
+    );
+  }
+
   if (!user) {
     return (
       <div className="wrap" style={{ maxWidth: 420, marginTop: 36 }}>
@@ -1355,6 +1445,34 @@ export default function App() {
 
   const isStudyActive = !!tvState?.studyModeEnabled && (!tvState?.studyModeUntilMs || tvState.studyModeUntilMs > Date.now());
   const studyRemainMin = isStudyActive && tvState?.studyModeUntilMs > 0 ? Math.max(1, Math.ceil((tvState.studyModeUntilMs - Date.now()) / 60_000)) : 0;
+
+  if (kidModeOpen) {
+    return (
+      <KidStudyPage
+        studyBoard={studyBoard}
+        extraStudy={extraStudy}
+        kidDoneMap={kidDoneMap}
+        isSharedTokenMode={false}
+        kidExitPin={extraStudy?.kidExitPin || ''}
+        onExitKidMode={() => setKidModeOpen(false)}
+        onToggleSchoolDone={async (childId, itemId, nextDone) => {
+          const next = structuredClone(studyBoard);
+          const sc = next.children.find((x) => x.id === childId);
+          const it = sc?.todayItems.find((x) => x.id === itemId);
+          if (it) it.done = Boolean(nextDone);
+          await saveStudyBoard(next);
+        }}
+        onToggleExtraDone={async (childId, clsId, lessonId, nextDone) => {
+          const next = structuredClone(extraStudy);
+          const ch = next.children.find((x) => x.id === childId);
+          const cls = ch?.classes.find((x) => x.id === clsId);
+          const les = cls?.lessons.find((x) => x.id === lessonId);
+          if (les) les.done = Boolean(nextDone);
+          await saveExtraStudy(next);
+        }}
+      />
+    );
+  }
 
   return (
     <div className="wrap">
@@ -1564,6 +1682,10 @@ export default function App() {
               onSaveStudyBoard={saveStudyBoard}
               extraStudy={extraStudy}
               onSaveExtraStudy={saveExtraStudy}
+              kidDoneMap={kidDoneMap}
+              onOpenKidMode={() => setKidModeOpen(true)}
+              onEnsureKidShareLink={handleEnsureKidShareLink}
+              kidShareUrl={extraStudy?.kidHubToken ? `${window.location.origin}/?kid=${extraStudy.kidHubToken}` : ''}
               firebaseDbUrl={services?.app?.options?.databaseURL || ''}
               firebaseApiKey={services?.config?.apiKey || ''}
               userEmail={user?.email || ''}

@@ -932,7 +932,8 @@ export function normalizeStudyBoard(raw) {
               createdDate: String(t.createdDate || todayYmd),
               startDate: String(t.startDate || t.createdDate || todayYmd),
               validUntil: String(t.validUntil || ''),
-              dayLabel: String(t.dayLabel || '')
+              dayLabel: String(t.dayLabel || ''),
+              done: Boolean(t.done)
             }))
             .filter((t) => {
               if (!t.text.trim()) return false;

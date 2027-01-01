@@ -180,6 +180,7 @@ export function resolveEmbedUrl(rawUrl) {
       kind: 'iframe',
       mediaType: 'video',
       embedUrl: `https://www.youtube.com/embed/${ytMatch[1]}?rel=0`,
+      sandboxEmbedUrl: `https://www.youtube-nocookie.com/embed/${ytMatch[1]}?rel=0&modestbranding=1&iv_load_policy=3`,
       directUrl: url
     };
   }
@@ -190,6 +191,7 @@ export function resolveEmbedUrl(rawUrl) {
       kind: 'iframe',
       mediaType: 'drive',
       embedUrl: `https://drive.google.com/file/d/${drvMatch[1]}/preview`,
+      sandboxEmbedUrl: `https://drive.google.com/file/d/${drvMatch[1]}/preview`,
       directUrl: url
     };
   }
@@ -1167,6 +1169,7 @@ export function normalizeExtraStudy(raw, studyChildren = []) {
       avatar: c.avatar || (idx % 2 === 0 ? '👧' : '👦'),
       color: c.color || ['#0284c7', '#ea580c', '#7c3aed', '#0d9488'][idx % 4],
       commentKeyword: String(c.commentKeyword ?? c.name ?? '').trim(),
+      linkedStudyChildId: String(c.linkedStudyChildId || '').trim(),
       classes
     };
   });
@@ -1176,7 +1179,163 @@ export function normalizeExtraStudy(raw, studyChildren = []) {
     updatedAt: Number(raw.updatedAt || Date.now()),
     lastSeenAt: Number(raw.lastSeenAt || 0),
     appsScriptWebAppUrl: String(raw.appsScriptWebAppUrl || '').trim(),
+    kidHubToken: String(raw.kidHubToken || '').trim(),
+    kidExitPin: String(raw.kidExitPin || '').trim(),
     children: children.length > 0 ? children : def.children
+  };
+}
+
+export function findLinkedStudyChild(extraChild, studyChildren = []) {
+  if (!extraChild || !Array.isArray(studyChildren) || studyChildren.length === 0) return null;
+  if (extraChild.linkedStudyChildId) {
+    const byLink = studyChildren.find((sc) => sc && sc.id === extraChild.linkedStudyChildId);
+    if (byLink) return byLink;
+  }
+  const byId = studyChildren.find((sc) => sc && sc.id === extraChild.id);
+  if (byId) return byId;
+  const nameFold = foldAscii(extraChild.name);
+  if (!nameFold) return null;
+  return studyChildren.find((sc) => sc && foldAscii(sc.name) === nameFold) || null;
+}
+
+export function findLinkedExtraChild(studyChild, extraChildren = []) {
+  if (!studyChild || !Array.isArray(extraChildren) || extraChildren.length === 0) return null;
+  const byLink = extraChildren.find((ec) => ec && ec.linkedStudyChildId === studyChild.id);
+  if (byLink) return byLink;
+  const byId = extraChildren.find((ec) => ec && ec.id === studyChild.id);
+  if (byId) return byId;
+  const nameFold = foldAscii(studyChild.name);
+  if (!nameFold) return null;
+  return extraChildren.find((ec) => ec && foldAscii(ec.name) === nameFold) || null;
+}
+
+export function buildUnifiedStudyTasks({ studyChild, extraChild, todayYmd, maxExtraLessons = 2 } = {}) {
+  const ymd = String(todayYmd || '').trim();
+  const schoolTasks = [];
+  for (const item of studyChild?.todayItems || []) {
+    if (!item || !String(item.text || '').trim()) continue;
+    const start = String(item.startDate || '').trim();
+    const until = String(item.validUntil || '').trim();
+    if (ymd && start.length === 10 && ymd < start) continue;
+    if (ymd && until.length === 10 && ymd > until) continue;
+    schoolTasks.push({
+      id: item.id,
+      sourceKind: 'school',
+      sourceLabel: item.source === 'zalo' ? 'Zalo cô trên lớp' : 'Cô trên lớp',
+      text: item.text,
+      time: item.time || '',
+      validUntil: item.validUntil || '',
+      dayLabel: item.dayLabel || '',
+      done: Boolean(item.done),
+      rawItem: item
+    });
+  }
+
+  const extraTasks = [];
+  for (const cls of extraChild?.classes || []) {
+    const picked = (cls.lessons || [])
+      .filter((l) => l && (l.viHomework || l.viSummary || (l.materials || []).length > 0))
+      .slice(0, maxExtraLessons);
+    for (const l of picked) {
+      extraTasks.push({
+        id: `extra_${cls.id}_${l.id}`,
+        sourceKind: 'extra',
+        sourceLabel: cls.name || 'Học thêm',
+        classId: cls.id,
+        lessonId: l.id,
+        date: l.date || '',
+        unit: l.unit || '',
+        text: l.viHomework || l.viSummary || 'Xem tài liệu buổi học',
+        viSummary: l.viSummary || '',
+        teacherCommentFull: l.teacherCommentFull || '',
+        childComment: l.childComment || '',
+        done: Boolean(l.done),
+        materials: l.materials || []
+      });
+    }
+  }
+
+  return {
+    all: [...schoolTasks, ...extraTasks],
+    school: schoolTasks,
+    extra: extraTasks
+  };
+}
+
+export function generateKidHubToken() {
+  const alphabet = 'abcdefghjkmnpqrstuvwxyz23456789';
+  const len = 24;
+  let out = '';
+  if (typeof crypto !== 'undefined' && typeof crypto.getRandomValues === 'function') {
+    const buf = new Uint8Array(len);
+    crypto.getRandomValues(buf);
+    for (let i = 0; i < len; i++) {
+      out += alphabet[buf[i] % alphabet.length];
+    }
+    return out;
+  }
+  for (let i = 0; i < len; i++) {
+    out += alphabet[Math.floor(Math.random() * alphabet.length)];
+  }
+  return out;
+}
+
+export function buildKidHubPayload({ ownerUid, studyBoard, extraStudy } = {}) {
+  const safeStudyChildren = (studyBoard?.children || []).map((c) => ({
+    id: c.id,
+    name: c.name || '',
+    grade: c.grade || '',
+    avatar: c.avatar || '👧',
+    color: c.color || '#0284c7',
+    uniformDays: Array.isArray(c.uniformDays) ? c.uniformDays : [],
+    schoolRuleNote: c.schoolRuleNote || '',
+    todayItems: Array.isArray(c.todayItems) ? c.todayItems : [],
+    extraClasses: Array.isArray(c.extraClasses) ? c.extraClasses : [],
+    tomorrowNotes: Array.isArray(c.tomorrowNotes) ? c.tomorrowNotes : [],
+    dayAfterItems: Array.isArray(c.dayAfterItems) ? c.dayAfterItems : [],
+    weeklyTimetable: c.weeklyTimetable || {}
+  }));
+
+  const safeExtraChildren = (extraStudy?.children || []).map((c) => ({
+    id: c.id,
+    name: c.name || '',
+    avatar: c.avatar || '👧',
+    color: c.color || '#0284c7',
+    commentKeyword: c.commentKeyword || c.name || '',
+    linkedStudyChildId: c.linkedStudyChildId || '',
+    classes: (c.classes || []).map((cls) => ({
+      id: cls.id,
+      name: cls.name || '',
+      lessons: (cls.lessons || []).map((l) => ({
+        id: l.id,
+        unit: l.unit || '',
+        date: l.date || '',
+        teacherCommentFull: l.teacherCommentFull || '',
+        childComment: l.childComment || '',
+        viSummary: l.viSummary || '',
+        viHomework: l.viHomework || '',
+        done: Boolean(l.done),
+        materials: (l.materials || []).map((m) => ({
+          id: m.id,
+          type: m.type || 'link',
+          title: m.title || 'Tài liệu',
+          url: m.url || '',
+          desc: m.desc || ''
+        }))
+      }))
+    }))
+  }));
+
+  return {
+    ownerUid: String(ownerUid || '').trim(),
+    updatedAt: Date.now(),
+    studyBoard: {
+      children: safeStudyChildren,
+      subjectPackRules: Array.isArray(studyBoard?.subjectPackRules) ? studyBoard.subjectPackRules : []
+    },
+    extraStudy: {
+      children: safeExtraChildren
+    }
   };
 }
 

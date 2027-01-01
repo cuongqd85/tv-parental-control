@@ -11,6 +11,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import zlib from 'node:zlib';
+import { pathToFileURL } from 'node:url';
 import { execFileSync } from 'node:child_process';
 import {
   mergeSyncedLessons,
@@ -87,7 +88,104 @@ function decodeXmlEntities(s) {
     .replace(/&lt;/g, '<')
     .replace(/&gt;/g, '>')
     .replace(/&quot;/g, '"')
-    .replace(/&#39;|&apos;/g, "'");
+    .replace(/&#39;|&#x27;|&apos;/gi, "'")
+    .replace(/&nbsp;/gi, ' ')
+    .replace(/&#(\d+);/g, (_, n) => String.fromCharCode(Number(n)));
+}
+
+function unwrapGoogleRedirectUrl(rawUrl) {
+  const clean = decodeXmlEntities(String(rawUrl || '').trim());
+  if (!/^https?:\/\//i.test(clean)) return '';
+  try {
+    const u = new URL(clean);
+    if (/^www\.google\./i.test(u.hostname) && u.pathname === '/url') {
+      const target = u.searchParams.get('q') || u.searchParams.get('url') || '';
+      if (/^https?:\/\//i.test(target)) return target.trim();
+    }
+  } catch {
+    // keep raw url
+  }
+  return clean;
+}
+
+function normalizeSheetKey(name) {
+  return String(name || '')
+    .toLowerCase()
+    .replace(/\.html?$/i, '')
+    .replace(/['’`]/g, '')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+export function extractHtmlZipLinksByRow(files, targetSheetName = '') {
+  const htmlKeys = Object.keys(files || {}).filter(
+    (k) => /\.html?$/i.test(k) && !k.startsWith('resources/') && !k.includes('__MACOSX')
+  );
+  if (htmlKeys.length === 0) return {};
+
+  const targetNorm = normalizeSheetKey(targetSheetName);
+  let chosenKey = '';
+  if (targetNorm) {
+    chosenKey =
+      htmlKeys.find((k) => normalizeSheetKey(path.basename(k)) === targetNorm) ||
+      htmlKeys.find((k) => normalizeSheetKey(path.basename(k)).includes(targetNorm)) ||
+      '';
+  }
+  if (!chosenKey) chosenKey = htmlKeys[0];
+
+  const html = files[chosenKey] || '';
+  const linksByRow = {};
+  const trRe = /<tr\b[^>]*>([\s\S]*?)<\/tr>/gi;
+  let tm;
+  let fallbackRow = 0;
+
+  while ((tm = trRe.exec(html)) !== null) {
+    fallbackRow += 1;
+    const tr = tm[1];
+    let rowNum = 0;
+
+    // Google Sheets HTML export puts 1-based row number inside <th ...><div ...>135</div></th>
+    const thMatch = tr.match(/<th\b[^>]*>[\s\S]*?<div[^>]*>\s*(\d+)\s*<\/div>[\s\S]*?<\/th>/i);
+    if (thMatch) {
+      rowNum = Number(thMatch[1]);
+    } else {
+      const idMatch = tr.match(/<th\b[^>]*\bid="[^"]*R(\d+)"/i);
+      if (idMatch) rowNum = Number(idMatch[1]) + 1;
+      else rowNum = fallbackRow;
+    }
+
+    const rowLinks = [];
+    const seenUrls = new Set();
+    const tdRe = /<td\b[^>]*>([\s\S]*?)<\/td>/gi;
+    let dm;
+    let colIdx = 0;
+    while ((dm = tdRe.exec(tr)) !== null) {
+      const tdHtml = dm[1];
+      const aRe = /<a\b[^>]*\bhref="([^"]+)"[^>]*>([\s\S]*?)<\/a>/gi;
+      let am;
+      while ((am = aRe.exec(tdHtml)) !== null) {
+        const url = unwrapGoogleRedirectUrl(am[1]);
+        if (!url || seenUrls.has(url)) continue;
+        seenUrls.add(url);
+        const label = decodeXmlEntities(am[2].replace(/<[^>]+>/g, ' '))
+          .replace(/\s+/g, ' ')
+          .trim()
+          .slice(0, 120);
+        rowLinks.push({
+          url,
+          title: label || 'Tài liệu đính kèm',
+          col: colIdx
+        });
+      }
+      colIdx += 1;
+    }
+
+    if (rowLinks.length > 0 && rowNum > 0) {
+      linksByRow[rowNum] = rowLinks;
+    }
+  }
+
+  return linksByRow;
 }
 
 function parseSharedStrings(xml) {
@@ -227,48 +325,78 @@ async function syncClassWithXlsx(cls, childKeyword, maxLessons) {
   }
   const lessons = parseGvizTableToLessons(gvizText, childKeyword);
 
-  // 2. Fetch .XLSX export to extract REAL embedded hyperlinks per cell/row
+  // 2. Prefer HTML-ZIP export (preserves EVERY individual <a href> inside multi-link cells!)
+  //    and fall back to .XLSX export only if HTML-ZIP fails or returns no links.
   let totalLinksAttached = 0;
+  let linkSource = 'none';
+  let linksByRow = {};
   try {
-    const xlsxUrl = `https://docs.google.com/spreadsheets/d/${parsed.fileId}/export?format=xlsx`;
-    const xlsxResp = await fetch(xlsxUrl);
-    if (xlsxResp.ok) {
-      const buf = Buffer.from(await xlsxResp.arrayBuffer());
+    const zipUrl = `https://docs.google.com/spreadsheets/d/${parsed.fileId}/export?format=zip`;
+    const zipResp = await fetch(zipUrl);
+    if (zipResp.ok) {
+      const buf = Buffer.from(await zipResp.arrayBuffer());
       const files = parseZipEntries(buf);
-      const linksByRow = extractSheetHyperlinksByRow(files, cls.sheetName || '');
-
-      for (const l of lessons) {
-        const rowM = String(l.id || '').match(/^row_(\d+)$/);
-        if (!rowM) continue;
-        // parseGvizTableToLessons is 0-indexed internally -> row_N matches 1-based Excel row N!
-        const excelRowNum = Number(rowM[1]);
-        const rowLinks = linksByRow[excelRowNum] || [];
-        if (rowLinks.length === 0) continue;
-        const existingUrls = new Set((l.materials || []).map((m) => m.url));
-        const nextMats = [...(l.materials || [])];
-        rowLinks.forEach((rl, idx) => {
-          if (existingUrls.has(rl.url)) return;
-          existingUrls.add(rl.url);
-          nextMats.push({
-            id: `xl_${excelRowNum}_${idx}`,
-            type: classifyMaterial(rl.url, rl.title),
-            title: rl.title,
-            url: rl.url,
-            desc: l.unit || ''
-          });
-          totalLinksAttached += 1;
-        });
-        l.materials = nextMats;
+      const htmlLinks = extractHtmlZipLinksByRow(files, cls.sheetName || '');
+      if (Object.keys(htmlLinks).length > 0) {
+        linksByRow = htmlLinks;
+        linkSource = 'html-zip';
       }
     }
   } catch (e) {
-    console.warn(`Warning: XLSX hyperlink extraction skipped for ${cls.name}: ${e.message}`);
+    console.warn(`Warning: HTML-ZIP hyperlink extraction skipped for ${cls.name}: ${e.message}`);
+  }
+
+  if (Object.keys(linksByRow).length === 0) {
+    try {
+      const xlsxUrl = `https://docs.google.com/spreadsheets/d/${parsed.fileId}/export?format=xlsx`;
+      const xlsxResp = await fetch(xlsxUrl);
+      if (xlsxResp.ok) {
+        const buf = Buffer.from(await xlsxResp.arrayBuffer());
+        const files = parseZipEntries(buf);
+        const xlsxLinks = extractSheetHyperlinksByRow(files, cls.sheetName || '');
+        if (Object.keys(xlsxLinks).length > 0) {
+          linksByRow = xlsxLinks;
+          linkSource = 'xlsx';
+        }
+      }
+    } catch (e) {
+      console.warn(`Warning: XLSX hyperlink extraction skipped for ${cls.name}: ${e.message}`);
+    }
+  }
+
+  for (const l of lessons) {
+    const rowM = String(l.id || '').match(/^row_(\d+)$/);
+    if (!rowM) continue;
+    const excelRowNum = Number(rowM[1]);
+    const rowLinks = linksByRow[excelRowNum] || [];
+    if (rowLinks.length === 0) continue;
+    const seenUrls = new Set();
+    const nextMats = [];
+    rowLinks.forEach((rl, idx) => {
+      if (seenUrls.has(rl.url)) return;
+      seenUrls.add(rl.url);
+      nextMats.push({
+        id: `hl_${excelRowNum}_${idx}`,
+        type: classifyMaterial(rl.url, rl.title),
+        title: rl.title,
+        url: rl.url,
+        desc: l.unit || ''
+      });
+      totalLinksAttached += 1;
+    });
+    for (const m of l.materials || []) {
+      if (!m?.url || seenUrls.has(m.url)) continue;
+      seenUrls.add(m.url);
+      nextMats.push(m);
+    }
+    l.materials = nextMats;
   }
 
   return {
     merged: mergeSyncedLessons(cls.lessons || [], lessons, { maxLessons }),
     rawCount: lessons.length,
-    totalLinksAttached
+    totalLinksAttached,
+    linkSource
   };
 }
 
@@ -299,7 +427,7 @@ async function main() {
   for (const child of extraStudy.children || []) {
     for (const cls of child.classes || []) {
       if (!cls.sheetUrl) continue;
-      const { merged, rawCount, totalLinksAttached } = await syncClassWithXlsx(
+      const { merged, rawCount, totalLinksAttached, linkSource } = await syncClassWithXlsx(
         cls,
         child.commentKeyword || child.name,
         args.maxLessons
@@ -312,7 +440,7 @@ async function main() {
       cls.sheetName = String(cls.sheetName || '').trim();
       const commentHits = cls.lessons.filter((l) => l.childComment).length;
       console.log(
-        `Synced ${child.name} / ${cls.name}: ${cls.lessons.length}/${rawCount} lessons (+${merged.addedCount} new, ${merged.updatedCount} upd), ${totalLinksAttached} XLSX hyperlinks attached, ${commentHits} child-specific comments.`
+        `Synced ${child.name} / ${cls.name}: ${cls.lessons.length}/${rawCount} lessons (+${merged.addedCount} new, ${merged.updatedCount} upd), ${totalLinksAttached} hyperlinks (${linkSource}), ${commentHits} child-specific comments.`
       );
       if (cls.lessons[0]) {
         console.log(`  Latest: [${cls.lessons[0].date}] ${cls.lessons[0].unit} | mats=${(cls.lessons[0].materials || []).length}`);
@@ -331,7 +459,10 @@ async function main() {
   }
 }
 
-main().catch((err) => {
-  console.error('FAILED:', err);
-  process.exit(1);
-});
+const isCliEntry = process.argv[1] && import.meta.url === pathToFileURL(path.resolve(process.argv[1])).href;
+if (isCliEntry) {
+  main().catch((err) => {
+    console.error('FAILED:', err);
+    process.exit(1);
+  });
+}

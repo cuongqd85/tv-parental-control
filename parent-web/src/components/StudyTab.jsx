@@ -40,6 +40,10 @@ export default function StudyTab({
   onSaveStudyBoard,
   extraStudy,
   onSaveExtraStudy,
+  kidDoneMap = {},
+  onOpenKidMode,
+  onEnsureKidShareLink,
+  kidShareUrl = '',
   firebaseDbUrl,
   firebaseApiKey = '',
   userEmail = '',
@@ -617,7 +621,7 @@ export default function StudyTab({
           className={`sub-tab-btn ${activeSubTab === 'extra' ? 'active' : ''}`}
           onClick={() => changeSubTab('extra')}
         >
-          📝 {t('Dặn dò Học thêm', 'Extra Classes')}
+          📝 {t('Lời dặn & Học tập', 'Homework & Study')}
         </button>
         <button
           type="button"
@@ -632,7 +636,13 @@ export default function StudyTab({
         <ExtraStudyPanel
           extraStudy={extraStudy}
           onSaveExtraStudy={onSaveExtraStudy}
+          studyBoard={studyBoard}
+          onSaveStudyBoard={onSaveStudyBoard}
           studyChildren={children}
+          kidDoneMap={kidDoneMap}
+          onOpenKidMode={onOpenKidMode}
+          onEnsureKidShareLink={onEnsureKidShareLink}
+          kidShareUrl={kidShareUrl}
           firebaseDbUrl={firebaseDbUrl}
           firebaseApiKey={firebaseApiKey}
           userEmail={userEmail}
@@ -828,9 +838,19 @@ export default function StudyTab({
               const life = getItemLifecycleBadge(t, todayYmd);
               return (
                 <div key={t.id} className={`study-item-row ${over ? 'overdue' : ''}`}>
-                  <span>{t.source === 'zalo' ? '💬' : over ? '⏰' : '📌'}</span>
+                  <button
+                    className={`sm ${t.done ? 'ok' : 'ghost'}`}
+                    style={{ padding: '3px 7px', fontSize: 11.5 }}
+                    onClick={() => commit((b) => {
+                      const c = b.children.find((x) => x.id === activeChild.id);
+                      const item = c?.todayItems.find((x) => x.id === t.id);
+                      if (item) item.done = !item.done;
+                    })}
+                  >
+                    {t.done ? '✅' : '☐'}
+                  </button>
                   <div style={{ flex: 1, minWidth: 0 }}>
-                    <div style={{ fontSize: 13, fontWeight: 600, lineHeight: 1.35 }}>{t.text}</div>
+                    <div style={{ fontSize: 13, fontWeight: 600, lineHeight: 1.35, textDecoration: t.done ? 'line-through' : 'none', opacity: t.done ? 0.65 : 1 }}>{t.text}</div>
                     <div className="row" style={{ gap: 5, marginTop: 3 }}>
                       {t.time && <span style={{ fontSize: 11, color: over ? 'var(--amber)' : 'var(--muted)' }}>⏰ {t.time}{over ? ' (quá giờ)' : ''}</span>}
                       {life && <span className={`badge ${life.urgent ? 'amber' : 'live'}`} style={{ fontSize: 10 }}>{life.text}</span>}
