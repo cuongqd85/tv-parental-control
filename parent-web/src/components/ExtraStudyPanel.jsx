@@ -2,10 +2,12 @@ import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   extractChildComment,
   generatePersonalAppsScript,
+  getRecentClassComments,
   mergeSyncedLessons,
   parseGoogleSheetUrl,
   parsePastedSheetOrDoc,
   resolveEmbedUrl,
+  splitTextByChildKeyword,
   syncClassFromGoogleUrl
 } from '../utils/extraStudyHelper';
 import { CHILD_AVATARS, CHILD_COLORS } from '../utils/studyHelper';
@@ -16,6 +18,29 @@ function getSourceBadge(sourceType, sheetUrl) {
   if (t === 'drive') return '📁 Drive';
   if (t === 'sheet') return '📊 Sheet';
   return '🔗 Link';
+}
+
+function renderHighlightedComment(text, keyword) {
+  const segments = splitTextByChildKeyword(text, keyword);
+  if (segments.length === 0) return text;
+  return segments.map((seg, idx) =>
+    seg.highlight ? (
+      <mark
+        key={idx}
+        style={{
+          background: 'rgba(245,158,11,.35)',
+          color: '#fef08a',
+          padding: '0 3px',
+          borderRadius: 4,
+          fontWeight: 700
+        }}
+      >
+        {seg.text}
+      </mark>
+    ) : (
+      <React.Fragment key={idx}>{seg.text}</React.Fragment>
+    )
+  );
 }
 
 export default function ExtraStudyPanel({
@@ -38,7 +63,7 @@ export default function ExtraStudyPanel({
   const [viewMode, setViewMode] = useState('latest'); // 'latest' | 'library'
   const [libFilter, setLibFilter] = useState('all'); // 'all' | 'video' | 'image'
   const [showEnMap, setShowEnMap] = useState({});
-  const [showAllCmtMap, setShowAllCmtMap] = useState({});
+  const [commentWindowDays, setCommentWindowDays] = useState(14);
   const [lightboxItem, setLightboxItem] = useState(null);
 
   // Drawers: '' | 'manage' | 'add_lesson' | 'paste' | 'script'
@@ -55,9 +80,11 @@ export default function ExtraStudyPanel({
   const [newChildAvatar, setNewChildAvatar] = useState('👧');
   const [newClassName, setNewClassName] = useState('');
   const [newClassUrl, setNewClassUrl] = useState('');
+  const [newClassSheetName, setNewClassSheetName] = useState('');
   const [editingClassId, setEditingClassId] = useState('');
   const [editClassName, setEditClassName] = useState('');
   const [editClassUrl, setEditClassUrl] = useState('');
+  const [editClassSheetName, setEditClassSheetName] = useState('');
   const [editKeywordDraft, setEditKeywordDraft] = useState('');
 
   // Web App URL draft for private 1-tap sync via Apps Script doGet()
@@ -119,6 +146,14 @@ export default function ExtraStudyPanel({
   if (!activeChild) return null;
 
   const lessons = activeClass?.lessons || [];
+  const recentComments = useMemo(
+    () =>
+      getRecentClassComments(lessons, {
+        days: commentWindowDays,
+        minCount: commentWindowDays === 7 ? 2 : 4
+      }),
+    [lessons, commentWindowDays]
+  );
   const allMaterials = useMemo(() => {
     const out = [];
     for (const l of lessons) {
@@ -356,6 +391,7 @@ export default function ExtraStudyPanel({
           name,
           sheetUrl: parsed.cleanUrl,
           sheetGid: parsed.gid || '',
+          sheetName: newClassSheetName.trim(),
           sourceType: parsed.type || 'sheet',
           lastSyncAt: 0,
           lessons: []
@@ -365,6 +401,7 @@ export default function ExtraStudyPanel({
     setSelectedClassId(id);
     setNewClassName('');
     setNewClassUrl('');
+    setNewClassSheetName('');
   };
 
   const handleSaveEditClass = async (clsId) => {
@@ -378,10 +415,12 @@ export default function ExtraStudyPanel({
         cls.name = name;
         cls.sheetUrl = parsed.cleanUrl;
         cls.sheetGid = parsed.gid || '';
+        cls.sheetName = editClassSheetName.trim();
         cls.sourceType = parsed.type || 'sheet';
       }
     }, '✅ Đã cập nhật thông tin lớp & link!');
     setEditingClassId('');
+    setEditClassSheetName('');
   };
 
   const handleOpenEditLesson = (lesson) => {
@@ -523,7 +562,7 @@ export default function ExtraStudyPanel({
             {activeChild.avatar} Dặn dò học thêm — {activeChild.name}
           </b>
           <div style={{ fontSize: 11.5, color: 'var(--muted)' }}>
-            Tự lọc nhận xét tên: <b style={{ color: 'var(--amber)' }}>"{activeChild.commentKeyword || activeChild.name}"</b>
+            Hiển thị đầy đủ nhận xét cả lớp • Tự tô sáng tên: <b style={{ color: 'var(--amber)' }}>"{activeChild.commentKeyword || activeChild.name}"</b>
             {activeClass?.lastSyncAt > 0 && (
               <span> • Cập nhật {new Date(activeClass.lastSyncAt).toLocaleString('vi-VN', { hour: '2-digit', minute: '2-digit', day: '2-digit', month: '2-digit' })}</span>
             )}
@@ -813,6 +852,12 @@ export default function ExtraStudyPanel({
                       placeholder="Link Google Sheet (#gid=...) hoặc Google Doc"
                       style={{ width: '100%', fontSize: 11.5, fontFamily: 'monospace' }}
                     />
+                    <input
+                      value={editClassSheetName}
+                      onChange={(e) => setEditClassSheetName(e.target.value)}
+                      placeholder="Tên tab Sheet (tùy chọn cho file .XLSX, vd: Lớp 2A)"
+                      style={{ width: '100%', fontSize: 11.5 }}
+                    />
                     <div className="row" style={{ gap: 5, justifyContent: 'flex-end' }}>
                       <button className="sm ghost" onClick={() => setEditingClassId('')}>Hủy</button>
                       <button className="sm primary" onClick={() => handleSaveEditClass(cls.id)}>💾 Lưu link</button>
@@ -828,7 +873,8 @@ export default function ExtraStudyPanel({
                       {cls.sheetUrl ? (
                         <div style={{ fontSize: 11, color: 'var(--cyan)', wordBreak: 'break-all', marginTop: 2 }}>
                           🔗 {cls.sheetUrl.slice(0, 72)}{cls.sheetUrl.length > 72 ? '...' : ''}
-                          {cls.sheetGid && <span> (gid={cls.sheetGid})</span>}
+                          {cls.sheetName && <span> (tab: {cls.sheetName})</span>}
+                          {!cls.sheetName && cls.sheetGid && <span> (gid={cls.sheetGid})</span>}
                         </div>
                       ) : (
                         <div style={{ fontSize: 11, color: 'var(--muted)' }}>Nhập thủ công (chưa dán link Sheet/Doc)</div>
@@ -841,6 +887,7 @@ export default function ExtraStudyPanel({
                           setEditingClassId(cls.id);
                           setEditClassName(cls.name);
                           setEditClassUrl(cls.sheetUrl || '');
+                          setEditClassSheetName(cls.sheetName || '');
                         }}
                       >
                         ✏️
@@ -877,6 +924,12 @@ export default function ExtraStudyPanel({
               value={newClassUrl}
               onChange={(e) => setNewClassUrl(e.target.value)}
               style={{ width: '100%', marginBottom: 6, fontSize: 12, fontFamily: 'monospace' }}
+            />
+            <input
+              placeholder="Tên tab Sheet (tùy chọn cho file .XLSX, vd: Lớp 2A)"
+              value={newClassSheetName}
+              onChange={(e) => setNewClassSheetName(e.target.value)}
+              style={{ width: '100%', marginBottom: 6, fontSize: 12 }}
             />
             <button className="sm primary" style={{ width: '100%' }} onClick={handleAddClassForChild}>
               ＋ Thêm lớp cho {activeChild.name}
@@ -1030,6 +1083,67 @@ export default function ExtraStudyPanel({
       {/* 3. MAIN CONTENT: LATEST LESSONS OR SCIENTIFIC VIDEO/MATERIAL LIBRARY */}
       {activeClass && viewMode === 'latest' && (
         <div>
+          {recentComments.length > 0 && (
+            <div
+              className="card compact-card"
+              style={{
+                borderColor: 'rgba(245,158,11,.55)',
+                background: 'rgba(245,158,11,.06)',
+                marginBottom: 10
+              }}
+            >
+              <div className="row" style={{ justifyContent: 'space-between', alignItems: 'center', gap: 6, marginBottom: 8 }}>
+                <b style={{ fontSize: 13.5, color: '#fcd34d' }}>
+                  📌 Toàn bộ nhận xét {commentWindowDays === 7 ? '1 tuần' : commentWindowDays === 14 ? '2 tuần' : 'tất cả'} gần nhất (đầy đủ cả lớp)
+                </b>
+                <div className="chips" style={{ gap: 4 }}>
+                  {[
+                    [7, '1 tuần'],
+                    [14, '2 tuần'],
+                    [0, 'Tất cả']
+                  ].map(([days, label]) => (
+                    <span
+                      key={days}
+                      className={`chip ${commentWindowDays === days ? 'active' : ''}`}
+                      style={{ fontSize: 11, padding: '3px 8px' }}
+                      onClick={() => setCommentWindowDays(days)}
+                    >
+                      {label}
+                    </span>
+                  ))}
+                </div>
+              </div>
+              <div style={{ display: 'flex', flexDirection: 'column', gap: 7, maxHeight: 380, overflowY: 'auto' }}>
+                {recentComments.map((l) => {
+                  const keyword = activeChild.commentKeyword || activeChild.name;
+                  const childCmt = l.childComment || extractChildComment(l.teacherCommentFull, keyword);
+                  return (
+                    <div
+                      key={`rc_${l.id}`}
+                      style={{
+                        padding: '8px 10px',
+                        borderRadius: 10,
+                        background: childCmt ? 'rgba(245,158,11,.13)' : 'var(--card)',
+                        border: `1px solid ${childCmt ? 'rgba(245,158,11,.48)' : 'var(--border)'}`,
+                        fontSize: 12.5,
+                        lineHeight: 1.5
+                      }}
+                    >
+                      <div className="row" style={{ gap: 6, marginBottom: 4, flexWrap: 'wrap' }}>
+                        {l.date && <span className="badge live">📅 {l.date}</span>}
+                        <b style={{ fontSize: 12 }}>{l.unit || 'Buổi học'}</b>
+                        {childCmt && <span className="badge amber">🌟 Có nhắc {activeChild.name}</span>}
+                      </div>
+                      <div style={{ whiteSpace: 'pre-line' }}>
+                        {renderHighlightedComment(l.teacherCommentFull, keyword)}
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            </div>
+          )}
+
           {lessons.length === 0 ? (
             <div className="card compact-card" style={{ textAlign: 'center', color: 'var(--muted)', fontSize: 13 }}>
               Chưa có buổi học nào trong lớp <b>{activeClass.name}</b>. Bấm <b>📋 Dán Sheet/Doc</b> để nhập trong 5 giây, <b>🔄 Cập nhật</b> nếu file công khai, hoặc <b>🔗 Auto</b> để tự chạy 24/7!
@@ -1037,8 +1151,9 @@ export default function ExtraStudyPanel({
           ) : (
             lessons.map((l, idx) => {
               const showEn = !!showEnMap[l.id];
-              const showAllCmt = !!showAllCmtMap[l.id];
-              const childCmt = l.childComment || extractChildComment(l.teacherCommentFull, activeChild.commentKeyword || activeChild.name);
+              const keyword = activeChild.commentKeyword || activeChild.name;
+              const childCmt = l.childComment || extractChildComment(l.teacherCommentFull, keyword);
+              const fullComment = l.teacherCommentFull || childCmt;
               const isNewest = idx === 0;
               return (
                 <div
@@ -1091,7 +1206,7 @@ export default function ExtraStudyPanel({
                     </div>
                   </div>
 
-                  {(childCmt || l.teacherCommentFull) && (
+                  {fullComment && (
                     <div
                       style={{
                         padding: '8px 10px',
@@ -1100,24 +1215,19 @@ export default function ExtraStudyPanel({
                         background: childCmt ? 'rgba(245,158,11,.13)' : 'rgba(148,163,184,.08)',
                         border: `1px solid ${childCmt ? 'rgba(245,158,11,.45)' : 'var(--border)'}`,
                         fontSize: 12.5,
-                        lineHeight: 1.45
+                        lineHeight: 1.5
                       }}
                     >
                       <div className="row" style={{ justifyContent: 'space-between', marginBottom: 3 }}>
                         <b style={{ fontSize: 11.5, color: childCmt ? 'var(--amber)' : 'var(--muted)' }}>
-                          {childCmt ? `🌟 Cô nhận xét riêng về ${activeChild.name}:` : '💬 Nhận xét chung của lớp:'}
+                          {childCmt
+                            ? `🌟 Nhận xét đầy đủ của lớp (có nhắc ${activeChild.name}):`
+                            : '💬 Nhận xét đầy đủ của lớp:'}
                         </b>
-                        {childCmt && l.teacherCommentFull && l.teacherCommentFull !== childCmt && (
-                          <button
-                            className="link-btn"
-                            style={{ fontSize: 11, padding: 0 }}
-                            onClick={() => setShowAllCmtMap((m) => ({ ...m, [l.id]: !m[l.id] }))}
-                          >
-                            {showAllCmt ? 'Thu gọn' : 'Xem cả lớp'}
-                          </button>
-                        )}
                       </div>
-                      <div>{showAllCmt || !childCmt ? l.teacherCommentFull : childCmt}</div>
+                      <div style={{ whiteSpace: 'pre-line' }}>
+                        {renderHighlightedComment(fullComment, keyword)}
+                      </div>
                     </div>
                   )}
 

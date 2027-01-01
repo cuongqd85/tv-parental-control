@@ -14,11 +14,13 @@ import {
   extractChildComment,
   generatePersonalAppsScript,
   getLatestExtraNotificationSummary,
+  getRecentClassComments,
   mergeSyncedLessons,
   normalizeExtraStudy,
   parseGoogleSheetUrl,
   parseGvizTableToLessons,
-  parsePastedSheetOrDoc
+  parsePastedSheetOrDoc,
+  splitTextByChildKeyword
 } from '../src/utils/extraStudyHelper.js';
 
 const __filename = fileURLToPath(import.meta.url);
@@ -342,4 +344,60 @@ test('extraStudyHelper uses zero-setup browser JSONP with headers=0', () => {
   assert.match(helperSrc, /fetchGvizJsonp/);
   assert.match(helperSrc, /headers=0/);
   assert.match(helperSrc, /direct_sheet_jsonp/);
+  assert.match(helperSrc, /sheetName/);
+});
+
+test('splitTextByChildKeyword preserves full text verbatim and highlights exact child mentions only', () => {
+  const sample =
+    'Các bạn sau chưa thuộc bài: Hoàng An, Bình, Chi, Quang, Nam. Bạn Chi, Nam và Đức hay lơ đãng.\nNam Phong và Nam Anh học tốt. Chủ nhật nghỉ.';
+  const segs = splitTextByChildKeyword(sample, 'Trần Nam, Nam');
+  assert.equal(segs.map((s) => s.text).join(''), sample, 'Must preserve every single character');
+  const hlTexts = segs.filter((s) => s.highlight).map((s) => s.text);
+  assert.deepEqual(hlTexts, ['Nam', 'Nam']);
+
+  const sampleLan = 'Cô khen Lan Anh. Bảo Lan và Lan học tốt.';
+  const lanSegs = splitTextByChildKeyword(sampleLan, 'Bảo Lan, Lan');
+  assert.equal(lanSegs.map((s) => s.text).join(''), sampleLan);
+  assert.deepEqual(lanSegs.filter((s) => s.highlight).map((s) => s.text), ['Bảo Lan', 'Lan']);
+});
+
+test('getRecentClassComments supports 1-week, 2-week, all windows and minCount fallback', () => {
+  const lessons = [
+    { id: '1', date: '29/12/26', teacherCommentFull: 'Buổi mới nhất' },
+    { id: '2', date: '25/12/26', teacherCommentFull: '' }, // empty skipped
+    { id: '3', date: '22/12/26', teacherCommentFull: 'Cách 7 ngày' },
+    { id: '4', date: '18/12/26', teacherCommentFull: 'Cách 11 ngày' },
+    { id: '5', date: '15/12/26', teacherCommentFull: 'Cách 14 ngày' },
+    { id: '6', date: '01/12/26', teacherCommentFull: 'Cũ hơn 2 tuần' }
+  ];
+  const week1 = getRecentClassComments(lessons, { days: 7, minCount: 2 });
+  assert.deepEqual(week1.map((x) => x.id), ['1', '3']);
+
+  const week2 = getRecentClassComments(lessons, { days: 14, minCount: 2 });
+  assert.deepEqual(week2.map((x) => x.id), ['1', '3', '4', '5']);
+
+  const fallback = getRecentClassComments(
+    [
+      { id: 'a', date: '29/12/26', teacherCommentFull: 'Moi' },
+      { id: 'b', date: '01/11/26', teacherCommentFull: 'Cu 1' },
+      { id: 'c', date: '20/10/26', teacherCommentFull: 'Cu 2' }
+    ],
+    { days: 7, minCount: 2 }
+  );
+  assert.deepEqual(fallback.map((x) => x.id), ['a', 'b']);
+
+  const all = getRecentClassComments(lessons, { days: 0 });
+  assert.deepEqual(all.map((x) => x.id), ['1', '3', '4', '5', '6']);
+});
+
+test('ExtraStudyPanel always displays full class comments and sync script supports sheetName', () => {
+  const panel = readRepoFile('parent-web/src/components/ExtraStudyPanel.jsx');
+  assert.match(panel, /getRecentClassComments/);
+  assert.match(panel, /splitTextByChildKeyword/);
+  assert.match(panel, /sheetName/);
+  assert.doesNotMatch(panel, /showAllCmtMap/);
+  assert.doesNotMatch(panel, /Xem cả lớp/);
+
+  const syncScript = readRepoFile('scripts/sync-extra-study-xlsx.mjs');
+  assert.match(syncScript, /sheet=\$\{encodeURIComponent\(cleanSheetName\)\}/);
 });

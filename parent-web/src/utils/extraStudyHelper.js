@@ -320,7 +320,149 @@ export function extractChildComment(fullComment, keyword) {
   return matched.join('. ');
 }
 
-function parseDateSortValue(dateStr) {
+export function splitTextByChildKeyword(fullText, keyword) {
+  const raw = String(fullText ?? '');
+  const kw = String(keyword || '').trim();
+  if (!raw || !kw) {
+    return raw ? [{ text: raw, highlight: false }] : [];
+  }
+
+  const aliases = kw
+    .split(/[,|/;]+/)
+    .map((a) => a.trim())
+    .filter(Boolean);
+  if (aliases.length === 0) return [{ text: raw, highlight: false }];
+
+  const hasMultiWordAlias = aliases.some((a) => a.includes(' '));
+  const allowedPrevWords = new Set();
+  const multiAliases = [];
+  const singleAliases = [];
+  for (const a of aliases) {
+    const words = foldAscii(a).split(/\s+/).filter(Boolean);
+    if (words.length >= 2) {
+      allowedPrevWords.add(words[words.length - 2]);
+      multiAliases.push(words);
+    } else if (words.length === 1) {
+      singleAliases.push(words[0]);
+    }
+  }
+  multiAliases.sort((a, b) => b.length - a.length);
+
+  const tokens = [];
+  const tokenRe = /[\p{L}\p{N}]+|[^\p{L}\p{N}]+/gu;
+  let m;
+  while ((m = tokenRe.exec(raw)) !== null) {
+    tokens.push(m[0]);
+  }
+  const isWord = (t) => /^[\p{L}\p{N}]+$/u.test(t);
+  const hl = new Array(tokens.length).fill(false);
+
+  // 1. Prioritize multi-word aliases (e.g. "Minh Khôi", "Lan Anh")
+  for (let i = 0; i < tokens.length; i++) {
+    if (!isWord(tokens[i])) continue;
+    for (const aliasWords of multiAliases) {
+      if (foldAscii(tokens[i]) !== aliasWords[0]) continue;
+      let matched = true;
+      let endIdx = i;
+      for (let w = 1; w < aliasWords.length; w++) {
+        const sepIdx = endIdx + 1;
+        const wordIdx = endIdx + 2;
+        if (
+          wordIdx >= tokens.length ||
+          !/^[ \t]+$/.test(tokens[sepIdx]) ||
+          !isWord(tokens[wordIdx]) ||
+          foldAscii(tokens[wordIdx]) !== aliasWords[w]
+        ) {
+          matched = false;
+          break;
+        }
+        endIdx = wordIdx;
+      }
+      if (matched) {
+        for (let k = i; k <= endIdx; k++) {
+          hl[k] = true;
+        }
+        break;
+      }
+    }
+  }
+
+  // 2. Match single-word aliases (e.g. "Khôi", "Anh") with compound-name false-positive guards
+  const singleSet = new Set(singleAliases);
+  for (let i = 0; i < tokens.length; i++) {
+    if (hl[i] || !isWord(tokens[i])) continue;
+    const tokFold = foldAscii(tokens[i]);
+    if (!singleSet.has(tokFold)) continue;
+
+    const prevSep = i >= 1 ? tokens[i - 1] : '';
+    const prevWord = i >= 2 && /^[ \t]+$/.test(prevSep) && isWord(tokens[i - 2]) ? tokens[i - 2] : '';
+    const nextSep = i + 1 < tokens.length ? tokens[i + 1] : '';
+    const nextWord = i + 2 < tokens.length && /^[ \t]+$/.test(nextSep) && isWord(tokens[i + 2]) ? tokens[i + 2] : '';
+
+    if (prevWord && foldAscii(prevWord) === 'chu' && tokFold === 'nhat') {
+      continue;
+    }
+    if (nextWord) {
+      const nextFold = foldAscii(nextWord);
+      if (isUnicodeUpperStart(nextWord) && !VIET_STARTER_WORDS.has(nextFold)) {
+        continue;
+      }
+    }
+    if (prevWord && hasMultiWordAlias) {
+      const prevFold = foldAscii(prevWord);
+      if (isUnicodeUpperStart(prevWord) && !allowedPrevWords.has(prevFold) && !VIET_STARTER_WORDS.has(prevFold)) {
+        continue;
+      }
+    }
+    hl[i] = true;
+  }
+
+  // 3. Merge adjacent tokens with identical highlight state (exact original text preserved)
+  const segments = [];
+  for (let i = 0; i < tokens.length; i++) {
+    const flag = hl[i];
+    if (segments.length > 0 && segments[segments.length - 1].highlight === flag) {
+      segments[segments.length - 1].text += tokens[i];
+    } else {
+      segments.push({ text: tokens[i], highlight: flag });
+    }
+  }
+  return segments;
+}
+
+export function getRecentClassComments(lessons = [], { days = 14, minCount = 4 } = {}) {
+  const commented = (Array.isArray(lessons) ? lessons : []).filter(
+    (l) => l && String(l.teacherCommentFull || '').trim().length > 0
+  );
+  if (commented.length === 0) return [];
+
+  const sorted = commented
+    .map((lesson, idx) => ({ lesson, idx, ts: parseDateSortValue(lesson.date) }))
+    .sort((a, b) => {
+      if (a.ts > 0 && b.ts > 0 && a.ts !== b.ts) return b.ts - a.ts;
+      if (a.ts > 0 && b.ts <= 0) return -1;
+      if (b.ts > 0 && a.ts <= 0) return 1;
+      return a.idx - b.idx;
+    });
+
+  if (days <= 0) {
+    return sorted.map((x) => x.lesson);
+  }
+
+  const anchorTs = sorted.find((x) => x.ts > 0)?.ts || 0;
+  if (anchorTs <= 0) {
+    return sorted.slice(0, Math.max(1, minCount)).map((x) => x.lesson);
+  }
+
+  const cutoff = anchorTs - days * 86400_000;
+  const inWindow = sorted.filter((x) => x.ts > 0 && x.ts >= cutoff);
+  if (inWindow.length >= minCount || sorted.length <= inWindow.length) {
+    return inWindow.map((x) => x.lesson);
+  }
+  return sorted.slice(0, Math.min(sorted.length, minCount)).map((x) => x.lesson);
+}
+
+export function parseDateSortValue(dateStr) {
   const s = String(dateStr || '').trim();
   const m = s.match(/(\d{1,2})[\/.-](\d{1,2})(?:[\/.-](\d{2,4}))?/);
   if (!m) return 0;
@@ -546,7 +688,7 @@ export function parseGvizTableToLessons(gvizText, childKeyword = '') {
   return parseGvizObjectToLessons(parsed, childKeyword);
 }
 
-export function fetchGvizJsonp(fileId, gid = '0', timeoutMs = 12000) {
+export function fetchGvizJsonp(fileId, gid = '0', timeoutMs = 12000, sheetName = '') {
   return new Promise((resolve, reject) => {
     if (typeof document === 'undefined' || typeof window === 'undefined') {
       return reject(new Error('JSONP unavailable outside browser'));
@@ -581,7 +723,11 @@ export function fetchGvizJsonp(fileId, gid = '0', timeoutMs = 12000) {
       reject(new Error('Unable to load Google Sheet (private or blocked)'));
     };
 
-    script.src = `https://docs.google.com/spreadsheets/d/${encodeURIComponent(fileId)}/gviz/tq?tqx=${encodeURIComponent(`out:json;responseHandler:${cbName}`)}&headers=0&gid=${encodeURIComponent(gid || '0')}`;
+    const cleanSheet = String(sheetName || '').trim();
+    const tabParam = cleanSheet
+      ? `sheet=${encodeURIComponent(cleanSheet)}`
+      : `gid=${encodeURIComponent(gid || '0')}`;
+    script.src = `https://docs.google.com/spreadsheets/d/${encodeURIComponent(fileId)}/gviz/tq?tqx=${encodeURIComponent(`out:json;responseHandler:${cbName}`)}&headers=0&${tabParam}`;
     document.head.appendChild(script);
   });
 }
@@ -824,6 +970,7 @@ export async function syncClassFromGoogleUrl(cls, childKeyword = '', { appsScrip
   }
 
   // Tier 1: Optional Apps Script Web App URL (works even on Private / Email-shared .XLSX, Sheet & Doc!)
+  const sheetName = String(cls?.sheetName || '').trim();
   const webAppUrl = String(appsScriptWebAppUrl || '').trim();
   if (/^https:\/\/script\.google\.com\/macros\/s\/.+\/exec/i.test(webAppUrl)) {
     try {
@@ -831,6 +978,7 @@ export async function syncClassFromGoogleUrl(cls, childKeyword = '', { appsScrip
         action: 'sync',
         fileId: parsed.fileId,
         gid: cls.sheetGid || parsed.gid || '0',
+        sheetName,
         type: parsed.type,
         keyword: childKeyword || ''
       });
@@ -851,7 +999,7 @@ export async function syncClassFromGoogleUrl(cls, childKeyword = '', { appsScrip
     const gid = cls.sheetGid || parsed.gid || '0';
     if (typeof document !== 'undefined' && typeof window !== 'undefined') {
       try {
-        const gvizObj = await fetchGvizJsonp(parsed.fileId, gid);
+        const gvizObj = await fetchGvizJsonp(parsed.fileId, gid, 12000, sheetName);
         const lessons = parseGvizObjectToLessons(gvizObj, childKeyword);
         return { ok: true, mode: 'direct_sheet_jsonp', lessons };
       } catch {
@@ -859,7 +1007,10 @@ export async function syncClassFromGoogleUrl(cls, childKeyword = '', { appsScrip
       }
     }
     try {
-      const gvizUrl = `https://docs.google.com/spreadsheets/d/${parsed.fileId}/gviz/tq?tqx=out:json&headers=0&gid=${encodeURIComponent(gid)}`;
+      const tabParam = sheetName
+        ? `sheet=${encodeURIComponent(sheetName)}`
+        : `gid=${encodeURIComponent(gid)}`;
+      const gvizUrl = `https://docs.google.com/spreadsheets/d/${parsed.fileId}/gviz/tq?tqx=out:json&headers=0&${tabParam}`;
       const resp = await fetch(gvizUrl);
       const body = await resp.text();
       if (resp.ok && body.includes('setResponse') && !/accounts\.google\.com/i.test(body)) {
@@ -1003,6 +1154,7 @@ export function normalizeExtraStudy(raw, studyChildren = []) {
         name: String(cls.name || 'Lớp học thêm').trim(),
         sheetUrl,
         sheetGid: String(cls.sheetGid || '').trim(),
+        sheetName: String(cls.sheetName || '').trim(),
         sourceType: cls.sourceType || parseGoogleSheetUrl(sheetUrl).type || 'sheet',
         lastSyncAt: Number(cls.lastSyncAt || 0),
         lessons
@@ -1083,7 +1235,8 @@ export function generatePersonalAppsScript({
           sheetUrl: cls.sheetUrl,
           sourceType: cls.sourceType || parsed.type || 'sheet',
           fileId: parsed.fileId,
-          gid: cls.sheetGid || parsed.gid || '0'
+          gid: cls.sheetGid || parsed.gid || '0',
+          sheetName: cls.sheetName || ''
         };
       })
   }));

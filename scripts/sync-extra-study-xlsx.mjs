@@ -215,7 +215,11 @@ async function syncClassWithXlsx(cls, childKeyword, maxLessons) {
   const gid = cls.sheetGid || parsed.gid || '0';
 
   // 1. Fetch GViz headers=0 for accurate display dates & Vietnamese text
-  const gvizUrl = `https://docs.google.com/spreadsheets/d/${parsed.fileId}/gviz/tq?tqx=out:json&headers=0&gid=${encodeURIComponent(gid)}`;
+  const cleanSheetName = String(cls.sheetName || '').trim();
+  const tabParam = cleanSheetName
+    ? `sheet=${encodeURIComponent(cleanSheetName)}`
+    : `gid=${encodeURIComponent(gid)}`;
+  const gvizUrl = `https://docs.google.com/spreadsheets/d/${parsed.fileId}/gviz/tq?tqx=out:json&headers=0&${tabParam}`;
   const gvizResp = await fetch(gvizUrl);
   const gvizText = await gvizResp.text();
   if (!gvizResp.ok || !gvizText.includes('setResponse')) {
@@ -305,6 +309,7 @@ async function main() {
       cls.sourceType = parseGoogleSheetUrl(cls.sheetUrl).type || 'sheet';
       const parsed = parseGoogleSheetUrl(cls.sheetUrl);
       cls.sheetGid = parsed.gid || cls.sheetGid || '';
+      cls.sheetName = String(cls.sheetName || '').trim();
       const commentHits = cls.lessons.filter((l) => l.childComment).length;
       console.log(
         `Synced ${child.name} / ${cls.name}: ${cls.lessons.length}/${rawCount} lessons (+${merged.addedCount} new, ${merged.updatedCount} upd), ${totalLinksAttached} XLSX hyperlinks attached, ${commentHits} child-specific comments.`
