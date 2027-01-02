@@ -13,7 +13,8 @@ import {
   assessWithAzurePronunciation,
   assessWithLocalWav2Vec2,
   buildFallbackAcousticCoaching,
-  decodeAudioBlobTo16kHz
+  decodeAudioBlobTo16kHz,
+  isLocalWav2Vec2Ready
 } from './pronunciationEngine.js';
 
 export const TUTOR_SUBJECT_OPTIONS = [
@@ -336,7 +337,147 @@ async function discoverTutorGeminiModels(apiKey) {
   }
 }
 
+// Session cache for dead/unbilled keys (401/403) so subsequent taps respond in 1-2s instead of stalling
+const failedAuthKeySet = new Set();
+const tutorGroqModelCache = new Map();
+let tutorOrVisionModelCache = null;
+
+async function discoverGroqTextModels(apiKey) {
+  if (tutorGroqModelCache.has(apiKey)) return tutorGroqModelCache.get(apiKey);
+  const fallback = ['openai/gpt-oss-120b', 'qwen/qwen3.8-27b', 'openai/gpt-oss-20b'];
+  try {
+    const resp = await fetch('https://api.groq.com/openai/v1/models', {
+      headers: { Authorization: `Bearer ${apiKey}` }
+    });
+    if (!resp.ok) return fallback;
+    const data = await resp.json();
+    const exclude = ['whisper', 'orpheus', 'prompt-guard', 'safeguard', 'tts', 'playai', 'embed', 'rerank'];
+    const list = (data.data || [])
+      .map((m) => String(m.id || '').trim())
+      .filter((id) => id && !exclude.some((tok) => id.toLowerCase().includes(tok)));
+    const score = (id) => {
+      const low = id.toLowerCase();
+      if (low === 'openai/gpt-oss-120b') return 120;
+      if (low.startsWith('qwen/')) return 110;
+      if (low.includes('llama-3.3')) return 105;
+      if (low.includes('llama-3.1')) return 95;
+      if (low === 'openai/gpt-oss-20b') return 90;
+      if (low.includes('allam')) return 50;
+      return 60;
+    };
+    const sorted = list.sort((a, b) => score(b) - score(a)).slice(0, 4);
+    const finalList = sorted.length > 0 ? sorted : fallback;
+    tutorGroqModelCache.set(apiKey, finalList);
+    return finalList;
+  } catch {
+    return fallback;
+  }
+}
+
+async function discoverOpenRouterFreeVisionModels() {
+  if (tutorOrVisionModelCache) return tutorOrVisionModelCache;
+  const fallback = [
+    'google/gemma-4-31b-it:free',
+    'google/gemma-4-26b-a4b-it:free',
+    'nvidia/nemotron-3.5-super-vl:free',
+    'openrouter/free'
+  ];
+  try {
+    const resp = await fetch('https://openrouter.ai/api/v1/models');
+    if (!resp.ok) return fallback;
+    const data = await resp.json();
+    const list = (data.data || [])
+      .filter(
+        (m) =>
+          String(m.id || '').endsWith(':free') &&
+          Array.isArray(m.architecture?.input_modalities) &&
+          m.architecture.input_modalities.includes('image')
+      )
+      .map((m) => String(m.id).trim());
+    const score = (id) => {
+      if (id === 'google/gemma-4-31b-it:free') return 120;
+      if (id === 'google/gemma-4-26b-a4b-it:free') return 115;
+      if (id === 'nvidia/nemotron-3.5-super-vl:free') return 110;
+      if (id.includes('gemma')) return 95;
+      if (id.includes('nemotron')) return 85;
+      return 60;
+    };
+    const sorted = list.sort((a, b) => score(b) - score(a)).slice(0, 4);
+    if (!sorted.includes('openrouter/free')) sorted.push('openrouter/free');
+    tutorOrVisionModelCache = sorted.length > 0 ? sorted : fallback;
+    return tutorOrVisionModelCache;
+  } catch {
+    return fallback;
+  }
+}
+
+export async function transcribeAudioWithGroqWhisper(
+  apiKey,
+  audioBlob,
+  { targetText = '', onStatus } = {}
+) {
+  const cleanKey = String(apiKey || '').trim();
+  if (!cleanKey) throw new Error('Thiếu Groq API key.');
+  if (!audioBlob || !audioBlob.size) throw new Error('Không có dữ liệu ghi âm.');
+
+  onStatus?.('Groq Whisper đang nghe & chuyển giọng nói thành chữ...');
+  const rawMime = String(audioBlob.type || 'audio/webm').split(';')[0].trim().toLowerCase();
+  const ext = rawMime.includes('mp4') || rawMime.includes('m4a')
+    ? 'mp4'
+    : rawMime.includes('wav')
+      ? 'wav'
+      : rawMime.includes('ogg')
+        ? 'ogg'
+        : 'webm';
+  const fd = new FormData();
+  fd.append('file', audioBlob, `speaking.${ext}`);
+  fd.append('model', 'whisper-large-v3-turbo');
+  fd.append('language', 'en');
+  fd.append('response_format', 'verbose_json');
+  const hint = String(targetText || '').trim().slice(0, 120);
+  if (hint) fd.append('prompt', hint);
+
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 20_000);
+  try {
+    const resp = await fetch('https://api.groq.com/openai/v1/audio/transcriptions', {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${cleanKey}` },
+      signal: controller.signal,
+      body: fd
+    });
+    clearTimeout(timer);
+    if (resp.status === 401 || resp.status === 403) {
+      failedAuthKeySet.add(cleanKey);
+      throw new Error(`Groq Whisper (${resp.status}): Key không hợp lệ hoặc bị chặn.`);
+    }
+    if (!resp.ok) {
+      const errTxt = await resp.text().catch(() => '');
+      throw new Error(`Groq Whisper (${resp.status}): ${errTxt.slice(0, 120)}`);
+    }
+    const data = await resp.json();
+    const cleanText = String(data?.text || '').trim();
+    const segments = Array.isArray(data?.segments) ? data.segments : [];
+    const avgNoSpeech = segments.length > 0
+      ? segments.reduce((sum, s) => sum + Number(s?.no_speech_prob || 0), 0) / segments.length
+      : 0;
+    const isGenericSilenceHallucination =
+      /^(thank you\.?|thanks for watching\.?|bye\.?|you\.?)$/i.test(cleanText) &&
+      !/thank|watch|bye/i.test(String(targetText || ''));
+    if (!cleanText || (avgNoSpeech > 0.85 && isGenericSilenceHallucination)) {
+      return { text: '', noSpeech: true, providerUsed: 'Groq Whisper v3 Turbo' };
+    }
+    return { text: cleanText, noSpeech: false, providerUsed: 'Groq Whisper v3 Turbo' };
+  } catch (e) {
+    clearTimeout(timer);
+    throw e?.name === 'AbortError' ? new Error('Groq Whisper phản hồi quá chậm (>20s).') : e;
+  }
+}
+
 async function callGeminiTutor(apiKey, prompt, mediaObj, onStatus) {
+  if (failedAuthKeySet.has(apiKey)) {
+    throw new Error('Gemini key chưa bật gói miễn phí (403) — bỏ qua để chuyển Key dự phòng.');
+  }
   const models = await discoverTutorGeminiModels(apiKey);
   const isAudio = mediaObj?.kind === 'audio' || String(mediaObj?.mimeType || '').startsWith('audio/');
   let lastErr = null;
@@ -371,6 +512,10 @@ async function callGeminiTutor(apiKey, prompt, mediaObj, onStatus) {
         })
       });
       clearTimeout(timer);
+      if (resp.status === 401 || resp.status === 403) {
+        failedAuthKeySet.add(apiKey);
+        throw new Error(`Gemini (${resp.status}): Key chưa bật gói miễn phí hoặc không hợp lệ — tự chuyển Key dự phòng.`);
+      }
       if (resp.status === 429) {
         quotaHit = true;
         lastErr = new Error('QUOTA_EXCEEDED: Google Gemini tạm hết lượt miễn phí.');
@@ -386,6 +531,7 @@ async function callGeminiTutor(apiKey, prompt, mediaObj, onStatus) {
       if (text.trim()) return { text, providerUsed: `Gemini (${modelId})` };
     } catch (e) {
       clearTimeout(timer);
+      if (failedAuthKeySet.has(apiKey)) throw e;
       lastErr = e?.name === 'AbortError' ? new Error('Gemini phản hồi quá chậm (>28s).') : e;
     }
   }
@@ -395,7 +541,10 @@ async function callGeminiTutor(apiKey, prompt, mediaObj, onStatus) {
 }
 
 async function callGroqTutor(apiKey, prompt, imgObj, onStatus) {
-  let models = imgObj?.dataUrl ? [] : ['llama-3.3-70b-versatile', 'llama-3.1-8b-instant'];
+  if (failedAuthKeySet.has(apiKey)) {
+    throw new Error('Groq key không hợp lệ (401/403) — bỏ qua.');
+  }
+  let models = [];
   if (imgObj?.dataUrl) {
     try {
       const mResp = await fetch('https://api.groq.com/openai/v1/models', {
@@ -411,6 +560,8 @@ async function callGroqTutor(apiKey, prompt, imgObj, onStatus) {
     if (models.length === 0) {
       throw new Error('Groq hiện không mở model Vision miễn phí — chuyển sang Gemini/OpenRouter.');
     }
+  } else {
+    models = await discoverGroqTextModels(apiKey);
   }
 
   let lastErr = null;
@@ -433,11 +584,15 @@ async function callGroqTutor(apiKey, prompt, imgObj, onStatus) {
         body: JSON.stringify({
           model: modelId,
           temperature: 0.25,
-          max_tokens: 1800,
+          max_tokens: 2400,
           messages: [{ role: 'user', content }]
         })
       });
       clearTimeout(timer);
+      if (resp.status === 401 || resp.status === 403) {
+        failedAuthKeySet.add(apiKey);
+        throw new Error(`Groq (${resp.status}): Key không hợp lệ — tự chuyển Key dự phòng.`);
+      }
       if (resp.status === 429) {
         quotaHit = true;
         lastErr = new Error('QUOTA_EXCEEDED: Groq tạm hết hạn mức miễn phí.');
@@ -453,6 +608,7 @@ async function callGroqTutor(apiKey, prompt, imgObj, onStatus) {
       if (text.trim()) return { text, providerUsed: `Groq (${modelId})` };
     } catch (e) {
       clearTimeout(timer);
+      if (failedAuthKeySet.has(apiKey)) throw e;
       lastErr = e?.name === 'AbortError' ? new Error('Groq phản hồi quá chậm.') : e;
     }
   }
@@ -462,12 +618,17 @@ async function callGroqTutor(apiKey, prompt, imgObj, onStatus) {
 }
 
 async function callOpenRouterTutor(apiKey, prompt, imgObj, onStatus) {
-  const models = ['openrouter/free', 'google/gemma-4-31b-it:free'];
+  if (failedAuthKeySet.has(apiKey)) {
+    throw new Error('OpenRouter key không hợp lệ (401/403) — bỏ qua.');
+  }
+  const models = imgObj?.dataUrl
+    ? await discoverOpenRouterFreeVisionModels()
+    : ['openrouter/free', 'google/gemma-4-31b-it:free', 'google/gemma-4-26b-a4b-it:free'];
   let lastErr = null;
   let quotaHit = false;
   for (const modelId of models) {
     const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), 28_000);
+    const timer = setTimeout(() => controller.abort(), 30_000);
     try {
       onStatus?.(`OpenRouter (${modelId}) đang phân tích...`);
       const content = imgObj?.dataUrl
@@ -485,11 +646,15 @@ async function callOpenRouterTutor(apiKey, prompt, imgObj, onStatus) {
         body: JSON.stringify({
           model: modelId,
           temperature: 0.25,
-          max_tokens: 1800,
+          max_tokens: 2200,
           messages: [{ role: 'user', content }]
         })
       });
       clearTimeout(timer);
+      if (resp.status === 401 || resp.status === 403) {
+        failedAuthKeySet.add(apiKey);
+        throw new Error(`OpenRouter (${resp.status}): Key không hợp lệ — tự chuyển Key dự phòng.`);
+      }
       if (resp.status === 429) {
         quotaHit = true;
         lastErr = new Error('QUOTA_EXCEEDED: OpenRouter tạm hết hạn mức miễn phí.');
@@ -505,6 +670,7 @@ async function callOpenRouterTutor(apiKey, prompt, imgObj, onStatus) {
       if (text.trim()) return { text, providerUsed: `OpenRouter (${modelId})` };
     } catch (e) {
       clearTimeout(timer);
+      if (failedAuthKeySet.has(apiKey)) throw e;
       lastErr = e?.name === 'AbortError' ? new Error('OpenRouter phản hồi chậm.') : e;
     }
   }
@@ -515,17 +681,22 @@ async function callOpenRouterTutor(apiKey, prompt, imgObj, onStatus) {
 
 export async function runTutorAiRequest({ keyPool = [], prompt, imgObj = null, onStatus }) {
   if (!Array.isArray(keyPool) || keyPool.length === 0) {
-    const err = new Error('Chưa có Key AI miễn phí. Vào tab Học tập → TKB & Bảng TV → 🔑 Cài Key AI (khuyên Google Gemini AIza... miễn phí).');
+    const err = new Error('Chưa có Key AI miễn phí. Vào tab Học tập → TKB & Bảng TV → 🔑 Cài Key AI (Groq gsk_... / OpenRouter sk-or-... / Gemini AIza...).');
     err.code = 'NO_KEY';
     throw err;
   }
 
   let anyQuota = false;
   let lastErr = null;
-  // For photo grading prioritize Gemini first if present (best handwriting OCR + JSON)
-  const ordered = imgObj?.base64
-    ? [...keyPool].sort((a, b) => (a.provider === 'gemini' ? -1 : b.provider === 'gemini' ? 1 : 0))
-    : keyPool;
+  const activePool = keyPool.filter((e) => e?.key && !failedAuthKeySet.has(e.key));
+  const poolToTry = activePool.length > 0 ? activePool : keyPool;
+  const rank = (e) => {
+    if (imgObj?.base64) {
+      return e.provider === 'gemini' ? 3 : e.provider === 'openrouter' ? 2 : 1;
+    }
+    return e.provider === 'groq' ? 3 : e.provider === 'openrouter' ? 2 : 1;
+  };
+  const ordered = [...poolToTry].sort((a, b) => rank(b) - rank(a));
 
   for (let i = 0; i < ordered.length; i++) {
     const entry = ordered[i];
@@ -961,6 +1132,7 @@ function normalizeSpeakingPayload(parsed, providerUsed, usedRealAudio, fallbackN
 }
 
 export async function gradeSpeakingAudioWithAI({
+  audioBlob = null,
   audioBase64 = '',
   audioMimeType = 'audio/webm',
   transcriptFallback = '',
@@ -972,14 +1144,15 @@ export async function gradeSpeakingAudioWithAI({
   onStatus
 }) {
   if (!Array.isArray(keyPool) || keyPool.length === 0) {
-    const err = new Error('Chưa có Key AI miễn phí. Vào tab Học tập → TKB & Bảng TV → 🔑 Cài Key AI (khuyên Google AI Studio AIza... để AI nghe âm thanh thật).');
+    const err = new Error('Chưa có Key AI miễn phí. Vào tab Học tập → TKB & Bảng TV → 🔑 Cài Key AI (Groq gsk_... / Gemini AIza... / OpenRouter sk-or-...).');
     err.code = 'NO_KEY';
     throw err;
   }
 
   const cleanTarget = String(targetText || '').trim();
-  const cleanTranscript = String(transcriptFallback || '').trim();
-  const geminiKeys = keyPool.filter((k) => k?.provider === 'gemini' && k?.key);
+  let cleanTranscript = String(transcriptFallback || '').trim();
+  const geminiKeys = keyPool.filter((k) => k?.provider === 'gemini' && k?.key && !failedAuthKeySet.has(k.key));
+  const groqKeys = keyPool.filter((k) => k?.provider === 'groq' && k?.key && !failedAuthKeySet.has(k.key));
 
   const schemaBlock = `{
   "heardText": "Câu bạn nghe được chính xác từ học sinh",
@@ -1009,7 +1182,7 @@ export async function gradeSpeakingAudioWithAI({
   "nextPracticeSentence": "1 câu tiếng Anh ngắn để con đọc lại ngay nhằm khắc phục lỗi yếu nhất"
 }`;
 
-  // Path A: REAL Audio Pronunciation Evaluation via Gemini Native Audio
+  // Path A: REAL Audio Pronunciation Evaluation via Gemini Native Audio (if active Gemini key)
   if (audioBase64 && geminiKeys.length > 0) {
     const audioPrompt = `Bạn là giáo viên phát âm tiếng Anh tiểu học chuyên nghiệp tại Việt Nam đang NGHE TRỰC TIẾP file ghi âm giọng nói của bé ${childName}${grade ? ` (lớp ${grade})` : ''}.
 Câu mẫu cần đọc (có thể để trống nếu bé nói tự do): "${cleanTarget || '(Nói tự do theo bài học)'}"
@@ -1021,7 +1194,6 @@ Hãy nghe kỹ âm thanh thực tế và chấm:
 Trả về DUY NHẤT 1 JSON hợp lệ:
 ${schemaBlock}`;
 
-    let lastAudioErr = null;
     for (const entry of geminiKeys) {
       try {
         const res = await callGeminiTutor(
@@ -1031,32 +1203,54 @@ ${schemaBlock}`;
           onStatus
         );
         return normalizeSpeakingPayload(extractJsonFromAiText(res.text), res.providerUsed, true);
-      } catch (e) {
-        lastAudioErr = e;
+      } catch {
+        // Fall through smoothly to Groq Whisper below
       }
     }
-    if (!cleanTranscript) {
-      throw lastAudioErr || new Error('Gemini chưa chấm được đoạn ghi âm này.');
+  }
+
+  // Path B: Free Groq Whisper v3 Turbo Real Audio Transcription (works great inside Android WebView!)
+  let whisperUsed = false;
+  if (!cleanTranscript && audioBlob && groqKeys.length > 0) {
+    for (const entry of groqKeys) {
+      try {
+        const wRes = await transcribeAudioWithGroqWhisper(entry.key, audioBlob, {
+          targetText: cleanTarget,
+          onStatus
+        });
+        if (wRes.text) {
+          cleanTranscript = wRes.text;
+          whisperUsed = true;
+          break;
+        }
+        if (wRes.noSpeech) {
+          throw new Error('Chưa nghe thấy tiếng nói rõ trong bản ghi — con nói to và gần micro hơn rồi thử lại nhé!');
+        }
+      } catch (e) {
+        if (String(e?.message || '').includes('Chưa nghe thấy tiếng nói')) throw e;
+      }
     }
   }
 
-  // Path B: Transcript Fallback (when only Groq/OpenRouter text keys exist or audio failed)
   if (!cleanTranscript) {
-    throw new Error('Chưa có Key Google Gemini (AIza...) để nghe âm thanh trực tiếp và trình duyệt chưa bắt được chữ. Hãy thử nói rõ hơn hoặc thêm 1 Key Google AI Studio miễn phí nhé!');
+    throw new Error('Chưa nhận dạng được giọng nói từ bản ghi. Con kiểm tra micro và nói to, rõ hơn nhé (hoặc thêm Azure Speech F0 để chấm từng âm vị IPA).');
   }
 
-  const fallbackPrompt = `Bạn là giáo viên tiếng Anh tiểu học tại Việt Nam đang nhận xét phần nói của bé ${childName}${grade ? ` (lớp ${grade})` : ''} qua bản ghi nhận dạng giọng nói (không có file âm thanh gốc).
+  const fallbackPrompt = `Bạn là giáo viên tiếng Anh tiểu học tại Việt Nam đang nhận xét phần nói của bé ${childName}${grade ? ` (lớp ${grade})` : ''} qua bản chuyển giọng nói thực tế (${whisperUsed ? 'Groq Whisper v3 Turbo' : 'nhận dạng giọng nói'}).
 Câu mẫu: "${cleanTarget || '(Nói tự do theo bài học)'}"
-Nội dung máy nhận dạng được: "${cleanTranscript}"
+Nội dung bé nói nghe được: "${cleanTranscript}"
 Ngữ cảnh bài học: ${contextPrompt}
 
-Hãy so sánh từ ngữ/ngữ pháp giữa câu mẫu và bản nhận dạng, đưa phiên âm IPA các từ quan trọng cần chú ý và câu luyện tiếp theo. Không tự đoán lỗi phát âm tinh tế nếu không có audio gốc.
+Hãy so sánh chính xác từng từ, lỗi bỏ sót/thay thế và ngữ pháp giữa câu mẫu và nội dung bé nói; kèm phiên âm IPA cho các từ cần luyện và 1 câu luyện tiếp theo.
 Trả về DUY NHẤT 1 JSON hợp lệ:
 ${schemaBlock}`;
 
   const res = await runTutorAiRequest({ keyPool, prompt: fallbackPrompt, imgObj: null, onStatus });
-  const note = '(Lưu ý: đang chấm qua chữ nhận dạng giọng nói. Thêm 1 Key Google Gemini AIza... miễn phí để AI nghe âm thanh & bắt âm cuối chính xác hơn!)';
-  return normalizeSpeakingPayload(extractJsonFromAiText(res.text), res.providerUsed, false, note);
+  const providerLabel = whisperUsed ? `Groq Whisper + ${res.providerUsed}` : res.providerUsed;
+  const note = whisperUsed
+    ? '(Đang nghe bằng Groq Whisper v3 Turbo miễn phí. Bật thêm Azure Speech F0 miễn phí nếu muốn chấm chi tiết từng âm vị IPA xanh/vàng/đỏ!)'
+    : '(Đang chấm qua chữ nhận dạng giọng nói. Thêm Groq / Gemini / Azure F0 miễn phí để nghe trực tiếp file âm thanh!)';
+  return normalizeSpeakingPayload(extractJsonFromAiText(res.text), providerLabel, whisperUsed, note);
 }
 
 // ==================== HYBRID 3-TIER SPEAKING ORCHESTRATOR ====================
@@ -1170,7 +1364,7 @@ export async function evaluateSpeakingHybrid({
 }) {
   const cleanTarget = String(targetText || '').trim();
   const hasAzure = Boolean(azureConfig?.key && String(azureConfig.key).trim() && cleanTarget && audioBlob);
-  const hasOffline = Boolean(offlineWav2VecEnabled && audioBlob);
+  const hasOffline = Boolean(offlineWav2VecEnabled && isLocalWav2Vec2Ready() && audioBlob);
 
   let decoded16k = null;
   const fallbackNotes = [];
@@ -1235,8 +1429,9 @@ export async function evaluateSpeakingHybrid({
     }
   }
 
-  // Tier 3: Gemini Native Audio (real audio waveform) or Groq/OpenRouter transcript fallback
+  // Tier 3: Gemini Native Audio -> Groq Whisper v3 Turbo -> Transcript fallback
   const res = await gradeSpeakingAudioWithAI({
+    audioBlob,
     audioBase64,
     audioMimeType,
     transcriptFallback,
@@ -1249,7 +1444,7 @@ export async function evaluateSpeakingHybrid({
   });
   return {
     ...res,
-    engineUsed: res.usedRealAudio ? 'gemini_audio' : 'transcript_fallback',
+    engineUsed: res.usedRealAudio ? (res.providerUsed?.includes('Whisper') ? 'groq_whisper' : 'gemini_audio') : 'transcript_fallback',
     acousticReport: null,
     summaryVi: [res.summaryVi, ...fallbackNotes].filter(Boolean).join(' ')
   };

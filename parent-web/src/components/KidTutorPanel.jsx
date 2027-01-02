@@ -466,7 +466,14 @@ export default function KidTutorPanel({
     }
 
     try {
-      const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+      let stream;
+      try {
+        stream = await navigator.mediaDevices.getUserMedia({
+          audio: { echoCancellation: true, noiseSuppression: true }
+        });
+      } catch {
+        stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+      }
       streamRef.current = stream;
 
       const mimeCandidates = ['audio/webm;codecs=opus', 'audio/webm', 'audio/mp4', 'audio/ogg;codecs=opus'];
@@ -496,8 +503,12 @@ export default function KidTutorPanel({
         await evaluateSpeakingBlob(blob, transcriptCaptured);
       };
 
-      // Opportunistic SpeechRecognition for live preview + Groq/OpenRouter fallback
-      const SpeechRec = window.SpeechRecognition || window.webkitSpeechRecognition;
+      // Avoid concurrent SpeechRecognition mic contention inside Android WebView;
+      // Groq Whisper & Gemini Audio transcribe the recorded MediaRecorder blob directly!
+      const isAndroidWebView = /;\s*wv\)/i.test(navigator.userAgent || '');
+      const SpeechRec = !isAndroidWebView
+        ? (window.SpeechRecognition || window.webkitSpeechRecognition)
+        : null;
       if (SpeechRec) {
         try {
           const rec = new SpeechRec();
@@ -823,7 +834,7 @@ export default function KidTutorPanel({
       )}
 
       {errorMsg && (
-        <div className="card compact-card" style={{ borderColor: 'rgba(244,63,94,.6)', background: 'rgba(244,63,94,.1)', color: 'var(--accent-red-text)', fontSize: 12.5 }}>
+        <div className="card compact-card tutor-error-card">
           ⚠️ {errorMsg}
         </div>
       )}
@@ -1110,9 +1121,11 @@ export default function KidTutorPanel({
                 <b>Động cơ chấm:</b>{' '}
                 {azureSpeechConfig?.key
                   ? '🎯 Azure F0 (IPA)'
-                  : offlineWav2VecEnabled
-                    ? `🧩 Wav2Vec2 Offline${workerReady ? ' (✓ sẵn sàng)' : ''}`
-                    : '🎧 Gemini Audio'}
+                  : offlineWav2VecEnabled && workerReady
+                    ? '🧩 Wav2Vec2 Offline (✓ sẵn sàng)'
+                    : effectiveKeyPool.some((k) => k?.provider === 'groq')
+                      ? '⚡ Groq Whisper + AI'
+                      : '🎧 Gemini Audio'}
               </span>
               <div className="row" style={{ gap: 4 }}>
                 <span className={`chip ${azureSpeechConfig?.key ? 'active' : ''}`} style={{ fontSize: 10.5, padding: '2px 7px', cursor: onOpenAiKeySettings ? 'pointer' : 'default' }} onClick={() => !isKidView && onOpenAiKeySettings?.()}>

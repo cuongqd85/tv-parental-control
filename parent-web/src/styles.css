@@ -967,6 +967,18 @@ body.theme-light .study-hero-card{
 body.theme-light .ext-showcase-card{
   background:linear-gradient(135deg,#f0f9ff,#eef2ff 60%,#fff);
 }
+.tutor-error-card{
+  border-color:rgba(244,63,94,.6);
+  background:rgba(244,63,94,.12);
+  color:#fecdd3;
+  font-size:12.5px;
+  font-weight:600;
+}
+body.theme-light .tutor-error-card{
+  background:#fff1f2;
+  border-color:#fb7185;
+  color:#9f1239;
+}
 
 /* ===== v12.0 Unified Responsive Desktop/Mobile Polish & A11y ===== */
 .control-desktop-grid{

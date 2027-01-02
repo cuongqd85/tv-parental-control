@@ -849,3 +849,23 @@ test('v11.3.1 optional Study Extension opt-in & dual Tablet/Parent responsive UI
   assert.match(extraPanel, /study-hero-card/);
   assert.match(extraPanel, /study-kpi-row/);
 });
+
+test('v11.3.1 live AI fix: MODIFY_AUDIO_SETTINGS, Groq dynamic models, Whisper audio, fail-fast 403 & WebView mic safety', () => {
+  const androidManifest = readRepoFile('tv-agent/app/src/main/AndroidManifest.xml');
+  assert.match(androidManifest, /android\.permission\.RECORD_AUDIO/);
+  assert.match(androidManifest, /android\.permission\.MODIFY_AUDIO_SETTINGS/);
+
+  const tutorHelper = readRepoFile('parent-web/src/utils/studyTutorHelper.js');
+  assert.match(tutorHelper, /export async function transcribeAudioWithGroqWhisper/);
+  assert.match(tutorHelper, /whisper-large-v3-turbo/);
+  assert.match(tutorHelper, /discoverGroqTextModels/);
+  assert.match(tutorHelper, /discoverOpenRouterFreeVisionModels/);
+  assert.match(tutorHelper, /failedAuthKeySet/);
+  assert.match(tutorHelper, /resp\.status === 401 \|\| resp\.status === 403/);
+  assert.match(tutorHelper, /offlineWav2VecEnabled && isLocalWav2Vec2Ready\(\)/);
+
+  const tutorPanel = readRepoFile('parent-web/src/components/KidTutorPanel.jsx');
+  assert.match(tutorPanel, /tutor-error-card/);
+  assert.match(tutorPanel, /isAndroidWebView/);
+  assert.match(tutorPanel, /Groq Whisper \+ AI/);
+});
