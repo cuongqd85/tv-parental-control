@@ -470,7 +470,9 @@ const geminiModelCache = new Map();
 async function discoverGeminiVisionModels(apiKey) {
   if (geminiModelCache.has(apiKey)) return geminiModelCache.get(apiKey);
   try {
-    const resp = await fetch(`https://generativelanguage.googleapis.com/v1beta/models?key=${encodeURIComponent(apiKey)}`);
+    const resp = await fetch('https://generativelanguage.googleapis.com/v1beta/models', {
+      headers: { 'x-goog-api-key': apiKey }
+    });
     if (!resp.ok) return ['gemini-3.1-flash-lite', 'gemini-2.5-flash-lite', 'gemini-2.5-flash'];
     const data = await resp.json();
     const list = (data.models || [])
@@ -521,13 +523,16 @@ async function callGeminiVision(apiKey, prompt, base64, mimeType, onProgress) {
     const timer = setTimeout(() => controller.abort(), 22_000);
     try {
       onProgress?.(`Google Gemini (${modelId}) đang đọc ảnh...`);
-      const url = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(modelId)}:generateContent?key=${encodeURIComponent(apiKey)}`;
+      const url = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(modelId)}:generateContent`;
       const parts = [{ text: prompt }];
       if (base64) parts.push({ inline_data: { mime_type: mimeType, data: base64 } });
 
       const resp = await fetch(url, {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: {
+          'Content-Type': 'application/json',
+          'x-goog-api-key': apiKey
+        },
         signal: controller.signal,
         body: JSON.stringify({
           contents: [{ parts }],
@@ -536,6 +541,10 @@ async function callGeminiVision(apiKey, prompt, base64, mimeType, onProgress) {
       });
       clearTimeout(timer);
 
+      if (resp.status === 401 || resp.status === 403) {
+        const errTxt = await resp.text().catch(() => '');
+        throw new Error(`Gemini (${resp.status}): Project chưa bật gói miễn phí hoặc Key không hợp lệ. ${errTxt.slice(0, 90)}`);
+      }
       if (resp.status === 429) {
         quotaHit = true;
         lastErr = new Error('QUOTA_EXCEEDED: Google Gemini đã hết lượt miễn phí trong phút/ngày.');
@@ -551,6 +560,7 @@ async function callGeminiVision(apiKey, prompt, base64, mimeType, onProgress) {
       if (txt.trim()) return { text: txt, providerUsed: `Gemini (${modelId})` };
     } catch (e) {
       clearTimeout(timer);
+      if (String(e?.message || '').includes('Gemini (401)') || String(e?.message || '').includes('Gemini (403)')) throw e;
       lastErr = e?.name === 'AbortError' ? new Error('Gemini phản hồi quá chậm (>22s).') : e;
     }
   }
@@ -626,53 +636,95 @@ async function callGroqVision(apiKey, prompt, dataUrl, onProgress) {
   throw err;
 }
 
+let studyOrVisionCache = null;
+
+async function discoverOpenRouterVisionModelsLive() {
+  if (studyOrVisionCache) return studyOrVisionCache;
+  const fallback = [
+    'particle-ai/particle-1:free',
+    'nvidia/nemotron-3-nano-omni-30b-a3b-reasoning:free',
+    'google/gemma-4-31b-it:free',
+    'google/gemma-4-26b-a4b-it:free',
+    'nvidia/nemotron-3.5-super-vl:free',
+    'openrouter/free'
+  ];
+  try {
+    const resp = await fetch('https://openrouter.ai/api/v1/models');
+    if (!resp.ok) return fallback;
+    const data = await resp.json();
+    const list = (data.data || [])
+      .filter(
+        (m) =>
+          String(m.id || '').endsWith(':free') &&
+          Array.isArray(m.architecture?.input_modalities) &&
+          m.architecture.input_modalities.includes('image')
+      )
+      .map((m) => String(m.id).trim());
+    if (list.length > 0 && !list.includes('openrouter/free')) list.push('openrouter/free');
+    studyOrVisionCache = list.length > 0 ? list : fallback;
+    return studyOrVisionCache;
+  } catch {
+    return fallback;
+  }
+}
+
 async function callOpenRouterVision(apiKey, prompt, dataUrl, onProgress) {
-  const models = ['openrouter/free', 'google/gemma-4-31b-it:free', 'nvidia/nemotron-3.5-super-vl:free'];
+  const models = await discoverOpenRouterVisionModelsLive();
   let lastErr = null;
   let quotaHit = false;
+  let transientHit = false;
 
-  for (const modelId of models) {
-    const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), 22_000);
-    try {
-      onProgress?.(`OpenRouter (${modelId}) đang đọc ảnh...`);
-      const content = [{ type: 'text', text: prompt }];
-      if (dataUrl) content.push({ type: 'image_url', image_url: { url: dataUrl } });
+  for (let pass = 0; pass < 2; pass += 1) {
+    if (pass === 1) {
+      if (!transientHit) break;
+      onProgress?.('OpenRouter đang bận nhẹ, tự thử lại lần 2...');
+      await new Promise((r) => setTimeout(r, 900));
+    }
+    transientHit = false;
+    for (const modelId of models) {
+      const controller = new AbortController();
+      const timer = setTimeout(() => controller.abort(), 22_000);
+      try {
+        onProgress?.(`OpenRouter (${modelId}) đang đọc ảnh...`);
+        const content = [{ type: 'text', text: prompt }];
+        if (dataUrl) content.push({ type: 'image_url', image_url: { url: dataUrl } });
 
-      const resp = await fetch('https://openrouter.ai/api/v1/chat/completions', {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          Authorization: `Bearer ${apiKey}`,
-          'HTTP-Referer': window.location.origin,
-          'X-Title': 'TV Guard Study Board'
-        },
-        signal: controller.signal,
-        body: JSON.stringify({
-          model: modelId,
-          temperature: 0.1,
-          max_tokens: 1400,
-          messages: [{ role: 'user', content }]
-        })
-      });
-      clearTimeout(timer);
+        const resp = await fetch('https://openrouter.ai/api/v1/chat/completions', {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            Authorization: `Bearer ${apiKey}`,
+            'HTTP-Referer': typeof window !== 'undefined' ? window.location.origin : 'https://tv-control-e1d8e.web.app',
+            'X-Title': 'TV Guard Study Board'
+          },
+          signal: controller.signal,
+          body: JSON.stringify({
+            model: modelId,
+            temperature: 0.1,
+            max_tokens: 1800,
+            messages: [{ role: 'user', content }]
+          })
+        });
+        clearTimeout(timer);
 
-      if (resp.status === 429) {
-        quotaHit = true;
-        lastErr = new Error('QUOTA_EXCEEDED: OpenRouter đã hết hạn mức miễn phí hôm nay.');
-        continue;
+        if (resp.status === 429 || resp.status === 503) {
+          if (resp.status === 429) quotaHit = true;
+          transientHit = true;
+          lastErr = new Error(`OpenRouter (${resp.status}) đang bận tạm thời trên ${modelId}.`);
+          continue;
+        }
+        if (!resp.ok) {
+          const errTxt = await resp.text().catch(() => '');
+          lastErr = new Error(`OpenRouter (${resp.status}): ${errTxt.slice(0, 120)}`);
+          continue;
+        }
+        const data = await resp.json();
+        const txt = data?.choices?.[0]?.message?.content || '';
+        if (txt.trim()) return { text: txt, providerUsed: `OpenRouter (${modelId})` };
+      } catch (e) {
+        clearTimeout(timer);
+        lastErr = e?.name === 'AbortError' ? new Error('OpenRouter phản hồi chậm (>22s).') : e;
       }
-      if (!resp.ok) {
-        const errTxt = await resp.text().catch(() => '');
-        lastErr = new Error(`OpenRouter (${resp.status}): ${errTxt.slice(0, 120)}`);
-        continue;
-      }
-      const data = await resp.json();
-      const txt = data?.choices?.[0]?.message?.content || '';
-      if (txt.trim()) return { text: txt, providerUsed: `OpenRouter (${modelId})` };
-    } catch (e) {
-      clearTimeout(timer);
-      lastErr = e?.name === 'AbortError' ? new Error('OpenRouter phản hồi chậm (>22s).') : e;
     }
   }
   const err = lastErr || new Error('OpenRouter không trả về dữ liệu.');
@@ -723,24 +775,69 @@ export async function testAiKeyLive(apiKey) {
   if (!k) throw new Error('Hãy dán Key AI trước khi kiểm tra.');
   const provider = detectAiProvider(k);
   if (provider === 'gemini') {
-    const resp = await fetch(`https://generativelanguage.googleapis.com/v1beta/models?key=${encodeURIComponent(k)}`);
-    if (!resp.ok) throw new Error(`Key Gemini không hợp lệ hoặc bị khóa (${resp.status}).`);
+    const modelsResp = await fetch('https://generativelanguage.googleapis.com/v1beta/models', {
+      headers: { 'x-goog-api-key': k }
+    });
+    if (!modelsResp.ok) throw new Error(`Key Gemini không hợp lệ hoặc bị khóa (${modelsResp.status}).`);
     const models = await discoverGeminiVisionModels(k);
-    return `✅ Key Google Gemini hợp lệ! Sẵn sàng dùng model: ${models[0]}`;
+    const chosen = models[0] || 'gemini-2.5-flash';
+    // Verify REAL content generation so 403 disabled free-tier projects are caught immediately!
+    const genResp = await fetch(
+      `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(chosen)}:generateContent`,
+      {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'x-goog-api-key': k
+        },
+        body: JSON.stringify({
+          contents: [{ parts: [{ text: 'Reply OK' }] }]
+        })
+      }
+    );
+    if (genResp.status === 403) {
+      throw new Error('⚠️ Key Gemini (AQ.) đúng định dạng nhưng Google Cloud project này đang tắt gói miễn phí (403). Hãy tạo key AQ. ở project khác có bật free tier!');
+    }
+    if (genResp.status === 429) {
+      throw new Error('⏳ Key Gemini hợp lệ nhưng đang tạm hết lượt (429). Thử lại sau ít phút.');
+    }
+    if (!genResp.ok) {
+      const errTxt = await genResp.text().catch(() => '');
+      throw new Error(`Key Gemini lỗi sinh nội dung (${genResp.status}): ${errTxt.slice(0, 100)}`);
+    }
+    return `✅ Key Google Gemini (AQ.) hoạt động thật! Model: ${chosen}`;
   }
   if (provider === 'groq') {
     const resp = await fetch('https://api.groq.com/openai/v1/models', {
       headers: { Authorization: `Bearer ${k}` }
     });
     if (!resp.ok) throw new Error(`Key Groq không hợp lệ (${resp.status}).`);
-    return '✅ Key Groq hợp lệ! Sẵn sàng đọc ảnh siêu tốc (1–2 giây).';
+    const d = await resp.json().catch(() => ({}));
+    const ids = (d.data || []).map((m) => String(m.id || ''));
+    const hasWhisper = ids.some((id) => id.includes('whisper'));
+    const chatModel =
+      ids.find((id) => id === 'qwen/qwen3.8-27b') ||
+      ids.find((id) => id === 'openai/gpt-oss-120b') ||
+      ids.find((id) => id === 'openai/gpt-oss-20b') ||
+      ids.find((id) => !id.includes('whisper') && !id.includes('guard') && !id.includes('orpheus'));
+    if (chatModel) {
+      const ping = await fetch('https://api.groq.com/openai/v1/chat/completions', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${k}` },
+        body: JSON.stringify({ model: chatModel, max_tokens: 16, messages: [{ role: 'user', content: 'Say OK' }] })
+      });
+      if (!ping.ok) throw new Error(`Key Groq kết nối được nhưng model ${chatModel} lỗi (${ping.status}).`);
+    }
+    return `✅ Key Groq hoạt động tốt! Chat: ${chatModel || 'OK'}${hasWhisper ? ' • Có Whisper nghe giọng nói' : ''}.`;
   }
   if (provider === 'openrouter') {
     const resp = await fetch('https://openrouter.ai/api/v1/auth/key', {
       headers: { Authorization: `Bearer ${k}` }
     });
     if (!resp.ok) throw new Error(`Key OpenRouter không hợp lệ (${resp.status}).`);
-    return '✅ Key OpenRouter hợp lệ! Sẵn sàng dùng Vision miễn phí.';
+    const visionModels = await discoverOpenRouterVisionModelsLive();
+    const freeCount = visionModels.filter((m) => m.endsWith(':free')).length;
+    return `✅ Key OpenRouter hợp lệ! Đang có ${freeCount} model đọc ảnh :free khả dụng.`;
   }
   throw new Error('Không nhận diện được định dạng Key AI.');
 }

@@ -73,26 +73,269 @@ export function resolveDetectedChild(detectedName, childCandidates = [], fallbac
   return { childId: fallback.id, childName: fallback.name, matched: false };
 }
 
-export function speakEnglishText(text, { rate = 0.95, lang = 'en-US' } = {}) {
-  if (typeof window === 'undefined' || !('speechSynthesis' in window)) return false;
-  const clean = String(text || '').trim();
-  if (!clean) return false;
+// ==================== UNIVERSAL 4-LAYER ENGLISH TTS PLAYER ====================
+// Layer 1: Azure Neural TTS (if Azure F0 key configured)
+// Layer 2: Groq Orpheus English TTS (if enabled on Groq org)
+// Layer 3: Zero-key MP3 via hidden no-referrer srcdoc iframe (works even on Lenovo PRC tablets with NO Android TTS!)
+// Layer 4: Browser Web Speech API (only when an English voice actually exists)
+
+const ttsAudioCache = new Map();
+const groqTtsUnavailableSet = new Set();
+let activeHtmlAudio = null;
+let ttsIframeEl = null;
+let ttsReqSeq = 1;
+const ttsWaiters = new Map();
+let ttsListenerAttached = false;
+
+export function chunkTextForTts(text, maxLen = 160) {
+  const clean = String(text || '').replace(/\s+/g, ' ').trim();
+  if (!clean) return [];
+  if (clean.length <= maxLen) return [clean];
+  const sentences = clean.split(/(?<=[.!?,;:])\s+/);
+  const chunks = [];
+  let cur = '';
+  for (const part of sentences) {
+    if (!part) continue;
+    if ((cur ? `${cur} ${part}` : part).length <= maxLen) {
+      cur = cur ? `${cur} ${part}` : part;
+      continue;
+    }
+    if (cur) {
+      chunks.push(cur);
+      cur = '';
+    }
+    if (part.length <= maxLen) {
+      cur = part;
+    } else {
+      const words = part.split(' ');
+      let wBuf = '';
+      for (const w of words) {
+        if ((wBuf ? `${wBuf} ${w}` : w).length <= maxLen) {
+          wBuf = wBuf ? `${wBuf} ${w}` : w;
+        } else {
+          if (wBuf) chunks.push(wBuf);
+          wBuf = w.slice(0, maxLen);
+        }
+      }
+      if (wBuf) cur = wBuf;
+    }
+  }
+  if (cur) chunks.push(cur);
+  return chunks;
+}
+
+function ensureNoReferrerTtsIframe() {
+  if (typeof document === 'undefined') return null;
+  if (!ttsListenerAttached && typeof window !== 'undefined') {
+    ttsListenerAttached = true;
+    window.addEventListener('message', (event) => {
+      const d = event.data || {};
+      if (d.type === 'tvg_tts_result' && d.id != null) {
+        const resolve = ttsWaiters.get(d.id);
+        if (resolve) {
+          ttsWaiters.delete(d.id);
+          resolve(Boolean(d.ok));
+        }
+      }
+    });
+  }
+  if (ttsIframeEl && ttsIframeEl.isConnected) return ttsIframeEl;
+  const iframe = document.createElement('iframe');
+  iframe.setAttribute('aria-hidden', 'true');
+  iframe.setAttribute('sandbox', 'allow-scripts');
+  iframe.style.cssText = 'position:fixed;width:0;height:0;border:0;opacity:0;pointer-events:none;';
+  iframe.srcdoc = `<!doctype html><html><head><meta name="referrer" content="no-referrer"></head><body><script>
+let cur=null;
+window.addEventListener('message', async (e) => {
+  const d = e.data || {};
+  if (d.type === 'stop') { if (cur) { try { cur.pause(); } catch {} cur = null; } return; }
+  if (d.type === 'play' && Array.isArray(d.urls)) {
+    if (cur) { try { cur.pause(); } catch {} cur = null; }
+    for (const u of d.urls) {
+      const ok = await new Promise((res) => {
+        const a = new Audio(u);
+        cur = a;
+        a.playbackRate = Math.max(0.5, Math.min(1.5, Number(d.rate) || 1));
+        a.onended = () => res(true);
+        a.onerror = () => res(false);
+        a.play().catch(() => res(false));
+      });
+      if (!ok) { parent.postMessage({ type: 'tvg_tts_result', id: d.id, ok: false }, '*'); return; }
+    }
+    parent.postMessage({ type: 'tvg_tts_result', id: d.id, ok: true }, '*');
+  }
+});
+</script></body></html>`;
+  document.body.appendChild(iframe);
+  ttsIframeEl = iframe;
+  return iframe;
+}
+
+export function stopEnglishSpeech() {
+  if (activeHtmlAudio) {
+    try { activeHtmlAudio.pause(); activeHtmlAudio.currentTime = 0; } catch {}
+    activeHtmlAudio = null;
+  }
+  if (ttsIframeEl?.contentWindow) {
+    try { ttsIframeEl.contentWindow.postMessage({ type: 'stop' }, '*'); } catch {}
+  }
+  if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
+    try { window.speechSynthesis.cancel(); } catch {}
+  }
+}
+
+async function playBlobUrlWithRate(blobUrl, rate = 1.0) {
+  return new Promise((resolve) => {
+    try {
+      const audio = new Audio(blobUrl);
+      activeHtmlAudio = audio;
+      audio.playbackRate = Math.max(0.5, Math.min(1.5, Number(rate) || 1.0));
+      audio.onended = () => { if (activeHtmlAudio === audio) activeHtmlAudio = null; resolve(true); };
+      audio.onerror = () => { if (activeHtmlAudio === audio) activeHtmlAudio = null; resolve(false); };
+      audio.play().catch(() => { if (activeHtmlAudio === audio) activeHtmlAudio = null; resolve(false); });
+    } catch {
+      resolve(false);
+    }
+  });
+}
+
+async function tryAzureNeuralTts(text, rate, azureConfig) {
+  if (!azureConfig?.key) return false;
+  const cacheKey = `az:${azureConfig.region || 'southeastasia'}:${text}`;
+  if (ttsAudioCache.has(cacheKey)) {
+    return playBlobUrlWithRate(ttsAudioCache.get(cacheKey), rate);
+  }
   try {
-    window.speechSynthesis.cancel();
-    const utter = new SpeechSynthesisUtterance(clean);
-    utter.lang = lang;
-    utter.rate = Math.max(0.5, Math.min(1.5, Number(rate) || 0.95));
+    const SpeechSDK = await import('microsoft-cognitiveservices-speech-sdk');
+    const cfg = SpeechSDK.SpeechConfig.fromSubscription(azureConfig.key, azureConfig.region || 'southeastasia');
+    cfg.speechSynthesisVoiceName = 'en-US-JennyNeural';
+    cfg.speechSynthesisOutputFormat = SpeechSDK.SpeechSynthesisOutputFormat.Audio16Khz32KBitRateMonoMp3;
+    const synth = new SpeechSDK.SpeechSynthesizer(cfg, null);
+    const blobUrl = await new Promise((resolve) => {
+      const t = setTimeout(() => { try { synth.close(); } catch {} resolve(''); }, 10_000);
+      synth.speakTextAsync(
+        text,
+        (res) => {
+          clearTimeout(t);
+          try { synth.close(); } catch {}
+          if (res?.audioData && res.audioData.byteLength > 200) {
+            const url = URL.createObjectURL(new Blob([res.audioData], { type: 'audio/mpeg' }));
+            resolve(url);
+          } else resolve('');
+        },
+        () => {
+          clearTimeout(t);
+          try { synth.close(); } catch {}
+          resolve('');
+        }
+      );
+    });
+    if (!blobUrl) return false;
+    ttsAudioCache.set(cacheKey, blobUrl);
+    return playBlobUrlWithRate(blobUrl, rate);
+  } catch {
+    return false;
+  }
+}
+
+async function tryGroqOrpheusTts(text, rate, keyPool) {
+  const groqKey = (keyPool || []).find((k) => k?.provider === 'groq' && k?.key && !groqTtsUnavailableSet.has(k.key))?.key;
+  if (!groqKey) return false;
+  const cacheKey = `gq:${text}`;
+  if (ttsAudioCache.has(cacheKey)) {
+    return playBlobUrlWithRate(ttsAudioCache.get(cacheKey), rate);
+  }
+  try {
+    const ctrl = new AbortController();
+    const timer = setTimeout(() => ctrl.abort(), 8000);
+    const resp = await fetch('https://api.groq.com/openai/v1/audio/speech', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${groqKey}` },
+      signal: ctrl.signal,
+      body: JSON.stringify({ model: 'canopylabs/orpheus-v1-english', voice: 'autumn', input: text, response_format: 'wav' })
+    });
+    clearTimeout(timer);
+    if (resp.status === 400 || resp.status === 401 || resp.status === 403 || resp.status === 404) {
+      groqTtsUnavailableSet.add(groqKey);
+      return false;
+    }
+    if (!resp.ok) return false;
+    const blob = await resp.blob();
+    if (blob.size < 400) return false;
+    const url = URL.createObjectURL(blob);
+    ttsAudioCache.set(cacheKey, url);
+    return playBlobUrlWithRate(url, rate);
+  } catch {
+    return false;
+  }
+}
+
+async function tryZeroKeyNoReferrerTts(text, rate, lang = 'en-US') {
+  const iframe = ensureNoReferrerTtsIframe();
+  if (!iframe) return false;
+  if (!iframe.dataset.loaded) {
+    await new Promise((res) => {
+      const t = setTimeout(res, 1500);
+      iframe.addEventListener('load', () => { clearTimeout(t); iframe.dataset.loaded = '1'; res(); }, { once: true });
+    });
+  }
+  const chunks = chunkTextForTts(text, 160);
+  if (chunks.length === 0) return false;
+  const urls = chunks.map(
+    (ch) => `https://translate.googleapis.com/translate_tts?ie=UTF-8&client=gtx&tl=${encodeURIComponent(lang)}&q=${encodeURIComponent(ch)}`
+  );
+  const reqId = ttsReqSeq++;
+  return new Promise((resolve) => {
+    const t = setTimeout(() => { ttsWaiters.delete(reqId); resolve(false); }, 12_000);
+    ttsWaiters.set(reqId, (ok) => { clearTimeout(t); resolve(ok); });
+    try {
+      iframe.contentWindow.postMessage({ type: 'play', id: reqId, urls, rate }, '*');
+    } catch {
+      clearTimeout(t);
+      ttsWaiters.delete(reqId);
+      resolve(false);
+    }
+  });
+}
+
+function tryBrowserSpeechSynthesis(text, rate, lang) {
+  if (typeof window === 'undefined' || !('speechSynthesis' in window)) return false;
+  try {
     const voices = window.speechSynthesis.getVoices ? window.speechSynthesis.getVoices() : [];
     const targetPrefix = String(lang || 'en').slice(0, 2).toLowerCase();
     const matchedVoice =
       voices.find((v) => String(v.lang || '').toLowerCase() === String(lang).toLowerCase()) ||
       voices.find((v) => String(v.lang || '').toLowerCase().startsWith(targetPrefix));
+    if (voices.length > 0 && !matchedVoice) {
+      return false;
+    }
+    window.speechSynthesis.cancel();
+    const utter = new SpeechSynthesisUtterance(text);
+    utter.lang = lang;
+    utter.rate = Math.max(0.5, Math.min(1.5, Number(rate) || 0.95));
     if (matchedVoice) utter.voice = matchedVoice;
     window.speechSynthesis.speak(utter);
     return true;
   } catch {
     return false;
   }
+}
+
+export async function speakEnglishText(
+  text,
+  { rate = 0.95, lang = 'en-US', keyPool = [], azureConfig = null, onError } = {}
+) {
+  const clean = String(text || '').trim();
+  if (!clean) return false;
+  stopEnglishSpeech();
+
+  if (await tryAzureNeuralTts(clean, rate, azureConfig)) return true;
+  if (await tryGroqOrpheusTts(clean, rate, keyPool)) return true;
+  if (await tryZeroKeyNoReferrerTts(clean, rate, lang)) return true;
+  if (tryBrowserSpeechSynthesis(clean, rate, lang)) return true;
+
+  onError?.('Chưa phát được âm thanh mẫu — kiểm tra kết nối mạng hoặc tăng âm lượng loa nhé!');
+  return false;
 }
 
 export function blobToBase64(blob) {
@@ -119,7 +362,7 @@ export function blobToBase64(blob) {
 }
 
 export function extractJsonFromAiText(rawText) {
-  const s = String(rawText || '').trim();
+  const s = String(rawText || '').replace(/<think>[\s\S]*?<\/think>/gi, '').trim();
   if (!s) throw new Error('AI không trả về nội dung.');
 
   // Strip ```json ... ``` markdown fence if present
@@ -345,7 +588,7 @@ let tutorOrVisionModelCache = null;
 
 async function discoverGroqTextModels(apiKey) {
   if (tutorGroqModelCache.has(apiKey)) return tutorGroqModelCache.get(apiKey);
-  const fallback = ['openai/gpt-oss-120b', 'qwen/qwen3.8-27b', 'openai/gpt-oss-20b'];
+  const fallback = ['qwen/qwen3.8-27b', 'openai/gpt-oss-120b', 'openai/gpt-oss-20b'];
   try {
     const resp = await fetch('https://api.groq.com/openai/v1/models', {
       headers: { Authorization: `Bearer ${apiKey}` }
@@ -358,11 +601,12 @@ async function discoverGroqTextModels(apiKey) {
       .filter((id) => id && !exclude.some((tok) => id.toLowerCase().includes(tok)));
     const score = (id) => {
       const low = id.toLowerCase();
+      if (low === 'qwen/qwen3.8-27b') return 130;
       if (low === 'openai/gpt-oss-120b') return 120;
-      if (low.startsWith('qwen/')) return 110;
-      if (low.includes('llama-3.3')) return 105;
-      if (low.includes('llama-3.1')) return 95;
-      if (low === 'openai/gpt-oss-20b') return 90;
+      if (low === 'openai/gpt-oss-20b') return 110;
+      if (low.startsWith('qwen/')) return 105;
+      if (low.includes('llama-3.3')) return 100;
+      if (low.includes('llama-3.1')) return 90;
       if (low.includes('allam')) return 50;
       return 60;
     };
@@ -378,6 +622,8 @@ async function discoverGroqTextModels(apiKey) {
 async function discoverOpenRouterFreeVisionModels() {
   if (tutorOrVisionModelCache) return tutorOrVisionModelCache;
   const fallback = [
+    'particle-ai/particle-1:free',
+    'nvidia/nemotron-3-nano-omni-30b-a3b-reasoning:free',
     'google/gemma-4-31b-it:free',
     'google/gemma-4-26b-a4b-it:free',
     'nvidia/nemotron-3.5-super-vl:free',
@@ -398,12 +644,14 @@ async function discoverOpenRouterFreeVisionModels() {
     const score = (id) => {
       if (id === 'google/gemma-4-31b-it:free') return 120;
       if (id === 'google/gemma-4-26b-a4b-it:free') return 115;
-      if (id === 'nvidia/nemotron-3.5-super-vl:free') return 110;
+      if (id === 'particle-ai/particle-1:free') return 112;
+      if (id === 'nvidia/nemotron-3-nano-omni-30b-a3b-reasoning:free') return 110;
+      if (id === 'nvidia/nemotron-3.5-super-vl:free') return 108;
       if (id.includes('gemma')) return 95;
       if (id.includes('nemotron')) return 85;
       return 60;
     };
-    const sorted = list.sort((a, b) => score(b) - score(a)).slice(0, 4);
+    const sorted = list.sort((a, b) => score(b) - score(a)).slice(0, 8);
     if (!sorted.includes('openrouter/free')) sorted.push('openrouter/free');
     tutorOrVisionModelCache = sorted.length > 0 ? sorted : fallback;
     return tutorOrVisionModelCache;
@@ -475,17 +723,23 @@ export async function transcribeAudioWithGroqWhisper(
   }
 }
 
-async function callGeminiTutor(apiKey, prompt, mediaObj, onStatus) {
+function normalizeMediaArray(mediaInput) {
+  if (Array.isArray(mediaInput)) return mediaInput.filter(Boolean);
+  return mediaInput ? [mediaInput] : [];
+}
+
+async function callGeminiTutor(apiKey, prompt, mediaInput, onStatus) {
   if (failedAuthKeySet.has(apiKey)) {
     throw new Error('Gemini key chưa bật gói miễn phí (403) — bỏ qua để chuyển Key dự phòng.');
   }
   const models = await discoverTutorGeminiModels(apiKey);
-  const isAudio = mediaObj?.kind === 'audio' || String(mediaObj?.mimeType || '').startsWith('audio/');
+  const mediaList = normalizeMediaArray(mediaInput);
+  const isAudio = mediaList.some((m) => m?.kind === 'audio' || String(m?.mimeType || '').startsWith('audio/'));
   let lastErr = null;
   let quotaHit = false;
   for (const modelId of models) {
     const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), isAudio ? 35_000 : 28_000);
+    const timer = setTimeout(() => controller.abort(), isAudio ? 35_000 : 32_000);
     try {
       onStatus?.(
         isAudio
@@ -493,11 +747,11 @@ async function callGeminiTutor(apiKey, prompt, mediaObj, onStatus) {
           : `Google Gemini (${modelId}) đang chấm & phân tích...`
       );
       const parts = [{ text: prompt }];
-      if (mediaObj?.base64) {
-        const cleanMime = String(mediaObj.mimeType || (isAudio ? 'audio/webm' : 'image/jpeg'))
-          .split(';')[0]
-          .trim();
-        parts.push({ inline_data: { mime_type: cleanMime, data: mediaObj.base64 } });
+      for (const m of mediaList) {
+        if (m?.base64) {
+          const cleanMime = String(m.mimeType || (isAudio ? 'audio/webm' : 'image/jpeg')).split(';')[0].trim();
+          parts.push({ inline_data: { mime_type: cleanMime, data: m.base64 } });
+        }
       }
       const url = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(modelId)}:generateContent`;
       const resp = await fetch(url, {
@@ -536,7 +790,7 @@ async function callGeminiTutor(apiKey, prompt, mediaObj, onStatus) {
     } catch (e) {
       clearTimeout(timer);
       if (failedAuthKeySet.has(apiKey)) throw e;
-      lastErr = e?.name === 'AbortError' ? new Error('Gemini phản hồi quá chậm (>28s).') : e;
+      lastErr = e?.name === 'AbortError' ? new Error('Gemini phản hồi quá chậm (>32s).') : e;
     }
   }
   const err = lastErr || new Error('Gemini không trả về dữ liệu.');
@@ -544,12 +798,13 @@ async function callGeminiTutor(apiKey, prompt, mediaObj, onStatus) {
   throw err;
 }
 
-async function callGroqTutor(apiKey, prompt, imgObj, onStatus) {
+async function callGroqTutor(apiKey, prompt, imgInput, onStatus) {
   if (failedAuthKeySet.has(apiKey)) {
     throw new Error('Groq key không hợp lệ (401/403) — bỏ qua.');
   }
+  const imgs = normalizeMediaArray(imgInput).filter((m) => m?.dataUrl);
   let models = [];
-  if (imgObj?.dataUrl) {
+  if (imgs.length > 0) {
     try {
       const mResp = await fetch('https://api.groq.com/openai/v1/models', {
         headers: { Authorization: `Bearer ${apiKey}` }
@@ -572,26 +827,45 @@ async function callGroqTutor(apiKey, prompt, imgObj, onStatus) {
   let quotaHit = false;
   for (const modelId of models) {
     const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), 24_000);
+    const timer = setTimeout(() => controller.abort(), 26_000);
     try {
       onStatus?.(`Groq (${modelId}) đang xử lý siêu tốc...`);
-      const content = imgObj?.dataUrl
-        ? [{ type: 'text', text: prompt }, { type: 'image_url', image_url: { url: imgObj.dataUrl } }]
+      const content = imgs.length > 0
+        ? [{ type: 'text', text: prompt }, ...imgs.map((m) => ({ type: 'image_url', image_url: { url: m.dataUrl } }))]
         : prompt;
-      const resp = await fetch('https://api.groq.com/openai/v1/chat/completions', {
+      const bodyPayload = {
+        model: modelId,
+        temperature: 0.25,
+        max_tokens: 3200,
+        response_format: { type: 'json_object' },
+        messages: [{ role: 'user', content }]
+      };
+      if (modelId.toLowerCase().includes('gpt-oss')) {
+        bodyPayload.reasoning_effort = 'low';
+      }
+      let resp = await fetch('https://api.groq.com/openai/v1/chat/completions', {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
           Authorization: `Bearer ${apiKey}`
         },
         signal: controller.signal,
-        body: JSON.stringify({
-          model: modelId,
-          temperature: 0.25,
-          max_tokens: 2400,
-          messages: [{ role: 'user', content }]
-        })
+        body: JSON.stringify(bodyPayload)
       });
+      // Retry cleanly without optional fields if a specific model rejects them
+      if (resp.status === 400) {
+        delete bodyPayload.response_format;
+        delete bodyPayload.reasoning_effort;
+        resp = await fetch('https://api.groq.com/openai/v1/chat/completions', {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            Authorization: `Bearer ${apiKey}`
+          },
+          signal: controller.signal,
+          body: JSON.stringify(bodyPayload)
+        });
+      }
       clearTimeout(timer);
       if (resp.status === 401 || resp.status === 403) {
         failedAuthKeySet.add(apiKey);
@@ -621,61 +895,73 @@ async function callGroqTutor(apiKey, prompt, imgObj, onStatus) {
   throw err;
 }
 
-async function callOpenRouterTutor(apiKey, prompt, imgObj, onStatus) {
+async function callOpenRouterTutor(apiKey, prompt, imgInput, onStatus) {
   if (failedAuthKeySet.has(apiKey)) {
     throw new Error('OpenRouter key không hợp lệ (401/403) — bỏ qua.');
   }
-  const models = imgObj?.dataUrl
+  const imgs = normalizeMediaArray(imgInput).filter((m) => m?.dataUrl);
+  const models = imgs.length > 0
     ? await discoverOpenRouterFreeVisionModels()
     : ['openrouter/free', 'google/gemma-4-31b-it:free', 'google/gemma-4-26b-a4b-it:free'];
   let lastErr = null;
   let quotaHit = false;
-  for (const modelId of models) {
-    const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), 30_000);
-    try {
-      onStatus?.(`OpenRouter (${modelId}) đang phân tích...`);
-      const content = imgObj?.dataUrl
-        ? [{ type: 'text', text: prompt }, { type: 'image_url', image_url: { url: imgObj.dataUrl } }]
-        : prompt;
-      const resp = await fetch('https://openrouter.ai/api/v1/chat/completions', {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          Authorization: `Bearer ${apiKey}`,
-          'HTTP-Referer': typeof window !== 'undefined' ? window.location.origin : 'https://tv-control-e1d8e.web.app',
-          'X-Title': 'TV Guard Study Tutor'
-        },
-        signal: controller.signal,
-        body: JSON.stringify({
-          model: modelId,
-          temperature: 0.25,
-          max_tokens: 2200,
-          messages: [{ role: 'user', content }]
-        })
-      });
-      clearTimeout(timer);
-      if (resp.status === 401 || resp.status === 403) {
-        failedAuthKeySet.add(apiKey);
-        throw new Error(`OpenRouter (${resp.status}): Key không hợp lệ — tự chuyển Key dự phòng.`);
+  let transientHit = false;
+
+  for (let pass = 0; pass < 2; pass += 1) {
+    if (pass === 1) {
+      if (!transientHit) break;
+      onStatus?.('OpenRouter đang quá tải nhẹ, tự thử lại lần 2...');
+      await new Promise((r) => setTimeout(r, 900));
+    }
+    transientHit = false;
+    for (const modelId of models) {
+      const controller = new AbortController();
+      const timer = setTimeout(() => controller.abort(), 32_000);
+      try {
+        onStatus?.(`OpenRouter (${modelId}) đang phân tích...`);
+        const content = imgs.length > 0
+          ? [{ type: 'text', text: prompt }, ...imgs.map((m) => ({ type: 'image_url', image_url: { url: m.dataUrl } }))]
+          : prompt;
+        const resp = await fetch('https://openrouter.ai/api/v1/chat/completions', {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            Authorization: `Bearer ${apiKey}`,
+            'HTTP-Referer': typeof window !== 'undefined' ? window.location.origin : 'https://tv-control-e1d8e.web.app',
+            'X-Title': 'TV Guard Study Tutor'
+          },
+          signal: controller.signal,
+          body: JSON.stringify({
+            model: modelId,
+            temperature: 0.25,
+            max_tokens: 2600,
+            messages: [{ role: 'user', content }]
+          })
+        });
+        clearTimeout(timer);
+        if (resp.status === 401 || resp.status === 403) {
+          failedAuthKeySet.add(apiKey);
+          throw new Error(`OpenRouter (${resp.status}): Key không hợp lệ — tự chuyển Key dự phòng.`);
+        }
+        if (resp.status === 429 || resp.status === 503) {
+          if (resp.status === 429) quotaHit = true;
+          transientHit = true;
+          lastErr = new Error(`OpenRouter (${resp.status}) đang bận tạm thời.`);
+          continue;
+        }
+        if (!resp.ok) {
+          const errTxt = await resp.text().catch(() => '');
+          lastErr = new Error(`OpenRouter (${resp.status}): ${errTxt.slice(0, 120)}`);
+          continue;
+        }
+        const data = await resp.json();
+        const text = data?.choices?.[0]?.message?.content || '';
+        if (text.trim()) return { text, providerUsed: `OpenRouter (${modelId})` };
+      } catch (e) {
+        clearTimeout(timer);
+        if (failedAuthKeySet.has(apiKey)) throw e;
+        lastErr = e?.name === 'AbortError' ? new Error('OpenRouter phản hồi chậm.') : e;
       }
-      if (resp.status === 429) {
-        quotaHit = true;
-        lastErr = new Error('QUOTA_EXCEEDED: OpenRouter tạm hết hạn mức miễn phí.');
-        continue;
-      }
-      if (!resp.ok) {
-        const errTxt = await resp.text().catch(() => '');
-        lastErr = new Error(`OpenRouter (${resp.status}): ${errTxt.slice(0, 120)}`);
-        continue;
-      }
-      const data = await resp.json();
-      const text = data?.choices?.[0]?.message?.content || '';
-      if (text.trim()) return { text, providerUsed: `OpenRouter (${modelId})` };
-    } catch (e) {
-      clearTimeout(timer);
-      if (failedAuthKeySet.has(apiKey)) throw e;
-      lastErr = e?.name === 'AbortError' ? new Error('OpenRouter phản hồi chậm.') : e;
     }
   }
   const err = lastErr || new Error('OpenRouter không trả về dữ liệu.');
@@ -683,19 +969,21 @@ async function callOpenRouterTutor(apiKey, prompt, imgObj, onStatus) {
   throw err;
 }
 
-export async function runTutorAiRequest({ keyPool = [], prompt, imgObj = null, onStatus }) {
+export async function runTutorAiRequest({ keyPool = [], prompt, imgObj = null, imgObjs = null, onStatus }) {
   if (!Array.isArray(keyPool) || keyPool.length === 0) {
     const err = new Error('Chưa có Key AI miễn phí. Vào tab Học tập → TKB & Bảng TV → 🔑 Cài Key AI (Groq gsk_... / OpenRouter sk-or-... / Gemini AQ....).');
     err.code = 'NO_KEY';
     throw err;
   }
 
+  const mediaList = normalizeMediaArray(imgObjs || imgObj);
+  const hasImage = mediaList.some((m) => m?.base64 || m?.dataUrl);
   let anyQuota = false;
-  let lastErr = null;
+  const errors = [];
   const activePool = keyPool.filter((e) => e?.key && !failedAuthKeySet.has(e.key));
   const poolToTry = activePool.length > 0 ? activePool : keyPool;
   const rank = (e) => {
-    if (imgObj?.base64) {
+    if (hasImage) {
       return e.provider === 'gemini' ? 3 : e.provider === 'openrouter' ? 2 : 1;
     }
     return e.provider === 'groq' ? 3 : e.provider === 'openrouter' ? 2 : 1;
@@ -705,11 +993,11 @@ export async function runTutorAiRequest({ keyPool = [], prompt, imgObj = null, o
   for (let i = 0; i < ordered.length; i++) {
     const entry = ordered[i];
     try {
-      if (entry.provider === 'groq') return await callGroqTutor(entry.key, prompt, imgObj, onStatus);
-      if (entry.provider === 'openrouter') return await callOpenRouterTutor(entry.key, prompt, imgObj, onStatus);
-      return await callGeminiTutor(entry.key, prompt, imgObj, onStatus);
+      if (entry.provider === 'groq') return await callGroqTutor(entry.key, prompt, mediaList, onStatus);
+      if (entry.provider === 'openrouter') return await callOpenRouterTutor(entry.key, prompt, mediaList, onStatus);
+      return await callGeminiTutor(entry.key, prompt, mediaList, onStatus);
     } catch (e) {
-      lastErr = e;
+      errors.push(`${getProviderLabel(entry.provider)}: ${String(e?.message || 'lỗi').slice(0, 90)}`);
       if (e?.code === 'QUOTA_EXCEEDED' || String(e?.message || '').includes('QUOTA_EXCEEDED') || String(e?.message || '').includes('429')) {
         anyQuota = true;
       }
@@ -718,7 +1006,11 @@ export async function runTutorAiRequest({ keyPool = [], prompt, imgObj = null, o
       }
     }
   }
-  const finalErr = lastErr || new Error('Không kết nối được AI.');
+  const finalErr = new Error(
+    errors.length > 0
+      ? `Chưa kết nối được AI (${errors.join(' | ')}).`
+      : 'Không kết nối được AI.'
+  );
   if (anyQuota) finalErr.code = 'QUOTA_EXCEEDED';
   throw finalErr;
 }
@@ -953,7 +1245,8 @@ Trả về DUY NHẤT 1 JSON hợp lệ:
 }
 
 export async function gradeHomeworkPhotoWithAI({
-  file,
+  file = null,
+  files = [],
   childName = 'con',
   childId = '',
   grade = '',
@@ -965,9 +1258,22 @@ export async function gradeHomeworkPhotoWithAI({
   keyPool = [],
   onStatus
 }) {
-  if (!file) throw new Error('Hãy chụp hoặc chọn ảnh bài làm trước nhé!');
-  onStatus?.('Đang tối ưu độ nét ảnh vở bài làm...');
-  const imgObj = await compressImageToBase64(file, 1280);
+  const rawFiles = (Array.isArray(files) && files.length > 0 ? files : file ? [file] : [])
+    .filter(Boolean)
+    .slice(0, 6);
+  if (rawFiles.length === 0) throw new Error('Hãy chụp hoặc chọn ít nhất 1 trang ảnh bài làm trước nhé!');
+
+  const maxDim = rawFiles.length === 1 ? 1280 : rawFiles.length <= 3 ? 1024 : 896;
+  const imgObjs = [];
+  for (let i = 0; i < rawFiles.length; i += 1) {
+    onStatus?.(
+      rawFiles.length === 1
+        ? 'Đang tối ưu độ nét ảnh vở bài làm...'
+        : `Đang tối ưu ảnh trang ${i + 1}/${rawFiles.length}...`
+    );
+    const compressed = await compressImageToBase64(rawFiles[i], maxDim);
+    imgObjs.push(compressed);
+  }
 
   const subjectRule =
     selectedSubject && selectedSubject !== 'auto'
@@ -977,10 +1283,13 @@ export async function gradeHomeworkPhotoWithAI({
   const targetLabel = selectedChildMode === 'auto' && childCandidates.length > 1
     ? 'học sinh (tự phân tích tên ở đầu trang, lớp học, dạng bài để nhận diện đúng bé)'
     : `bé ${childName}${grade ? ` (lớp ${grade})` : ''}`;
+  const multiPageNote = rawFiles.length > 1
+    ? `Lưu ý: Có tất cả ${rawFiles.length} trang ảnh bài làm theo thứ tự Trang 1 → Trang ${rawFiles.length}. Hãy đọc & chấm GỘP TẤT CẢ ${rawFiles.length} trang thành 1 bảng điểm tổng hợp; trong "transcribedText" ghi nhãn "[Trang 1]", "[Trang 2]", ... và trong "mistakes" ghi rõ "(Trang X)" trước từng lỗi.`
+    : '';
 
   const prompt = `Bạn là giáo viên tiểu học tận tâm tại Việt Nam, chấm bài làm chụp từ vở/phiếu bài tập của ${targetLabel}.
 ${subjectRule}
-${childBlock ? `\n${childBlock}\n` : ''}
+${multiPageNote ? `${multiPageNote}\n` : ''}${childBlock ? `\n${childBlock}\n` : ''}
 Ngữ cảnh bài học hiện tại:
 ${contextPrompt}
 ${extraNote ? `Ghi chú phụ huynh/học sinh: ${extraNote}` : ''}
@@ -1014,7 +1323,7 @@ Trả về DUY NHẤT 1 JSON hợp lệ:
   ]
 }`;
 
-  const res = await runTutorAiRequest({ keyPool, prompt, imgObj, onStatus });
+  const res = await runTutorAiRequest({ keyPool, prompt, imgObjs, onStatus });
   return {
     ...normalizeGradingPayload(extractJsonFromAiText(res.text), res.providerUsed, {
       childCandidates,
@@ -1023,7 +1332,8 @@ Trả về DUY NHẤT 1 JSON hợp lệ:
       selectedChildMode,
       requestedSubject: selectedSubject
     }),
-    previewDataUrl: imgObj.dataUrl
+    pageCount: rawFiles.length,
+    previewDataUrl: imgObjs[0]?.dataUrl || ''
   };
 }
 

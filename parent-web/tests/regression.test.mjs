@@ -9,6 +9,7 @@ import {
   appendTutorAttempt,
   blobToBase64,
   buildLessonContextForTutor,
+  chunkTextForTts,
   coachFromAcousticReportWithAI,
   evaluateSpeakingHybrid,
   extractJsonFromAiText,
@@ -18,6 +19,7 @@ import {
   gradeSpeakingAudioWithAI,
   resolveDetectedChild,
   speakEnglishText,
+  stopEnglishSpeech,
   TUTOR_SUBJECT_OPTIONS
 } from '../src/utils/studyTutorHelper.js';
 import {
@@ -868,4 +870,55 @@ test('v11.3.1 live AI fix: MODIFY_AUDIO_SETTINGS, Groq dynamic models, Whisper a
   assert.match(tutorPanel, /tutor-error-card/);
   assert.match(tutorPanel, /isAndroidWebView/);
   assert.match(tutorPanel, /Groq Whisper \+ AI/);
+});
+
+test('v11.3.2 AI stability, 4-layer universal TTS & multi-page photo grading contracts', () => {
+  // 1. extractJsonFromAiText strips <think>...</think> reasoning blocks before parsing
+  const thinkRaw = '<think>Let me analyze the question carefully.\n{bad: 1}</think>\n```json\n{"ok":true,"score":9}\n```';
+  const parsed = extractJsonFromAiText(thinkRaw);
+  assert.deepEqual(parsed, { ok: true, score: 9 });
+
+  // 2. chunkTextForTts splits long sentences cleanly at <= 160 chars
+  const longText = 'I really enjoy learning English with my family every morning. We practice reading stories, speaking clearly, and listening to fun songs together after school!';
+  const chunks = chunkTextForTts(longText, 80);
+  assert.ok(chunks.length >= 2);
+  for (const ch of chunks) {
+    assert.ok(ch.length > 0 && ch.length <= 80, `chunk exceeded 80 chars: ${ch.length}`);
+  }
+  assert.equal(typeof stopEnglishSpeech, 'function');
+
+  // 3. studyTutorHelper.js contracts: 4-layer TTS, Groq qwen priority + json_object, multi-page imgObjs
+  const tutorHelper = readRepoFile('parent-web/src/utils/studyTutorHelper.js');
+  assert.match(tutorHelper, /export function stopEnglishSpeech/);
+  assert.match(tutorHelper, /qwen\/qwen3\.8-27b/);
+  assert.match(tutorHelper, /response_format:\s*\{\s*type:\s*'json_object'\s*\}/);
+  assert.match(tutorHelper, /imgObjs/);
+  assert.match(tutorHelper, /normalizeMediaArray/);
+  assert.match(tutorHelper, /no-referrer/);
+  assert.match(tutorHelper, /srcdoc/);
+  assert.match(tutorHelper, /orpheus-v1-english/);
+  assert.match(tutorHelper, /en-US-JennyNeural/);
+  assert.match(tutorHelper, /translate_tts/);
+  assert.match(tutorHelper, /\[Trang /);
+  assert.match(tutorHelper, /pageCount/);
+
+  // 4. studyHelper.js contracts: real generateContent ping via x-goog-api-key + fail-fast 401/403
+  const studyHelper = readRepoFile('parent-web/src/utils/studyHelper.js');
+  assert.match(studyHelper, /x-goog-api-key/);
+  assert.match(studyHelper, /generateContent/);
+  assert.match(studyHelper, /401\s*\|\|\s*res\.status\s*===\s*403|401\s*\|\|\s*resp\.status\s*===\s*403/);
+  assert.match(studyHelper, /discoverOpenRouterVisionModelsLive/);
+
+  // 5. KidTutorPanel.jsx multi-page photo UI & universal TTS handler
+  const tutorPanel = readRepoFile('parent-web/src/components/KidTutorPanel.jsx');
+  assert.match(tutorPanel, /photoItems/);
+  assert.match(tutorPanel, /multiple/);
+  assert.match(tutorPanel, /Chụp thêm trang/);
+  assert.match(tutorPanel, /Chấm gộp/);
+  assert.match(tutorPanel, /handlePlaySample/);
+  assert.match(tutorPanel, /azureConfig:\s*azureSpeechConfig/);
+
+  // 6. StudyMediaPlayerActivity.kt enables multi-select gallery picker
+  const mediaActivity = readRepoFile('tv-agent/app/src/main/java/com/tvguard/parental/ui/StudyMediaPlayerActivity.kt');
+  assert.match(mediaActivity, /EXTRA_ALLOW_MULTIPLE/);
 });

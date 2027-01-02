@@ -105,15 +105,16 @@ export default function KidTutorPanel({
   const [writeAnswer, setWriteAnswer] = useState('');
   const [writeResult, setWriteResult] = useState(null);
 
-  // Mode 3: Photo state (Camera + Gallery + Share Target + Paste + Auto-classify)
+  // Mode 3: Photo state (Multi-page up to 6 pages + Camera + Gallery + Share Target + Paste + Auto-classify)
+  const MAX_PHOTO_PAGES = 6;
   const cameraInputRef = useRef(null);
   const galleryInputRef = useRef(null);
-  const [photoFile, setPhotoFile] = useState(null);
-  const [photoPreview, setPhotoPreview] = useState('');
+  const [photoItems, setPhotoItems] = useState([]); // [{ id, file, previewUrl }]
   const [photoNote, setPhotoNote] = useState('');
   const [photoChildMode, setPhotoChildMode] = useState(() => (childCandidates.length > 1 ? 'auto' : childId));
   const [photoSubject, setPhotoSubject] = useState('auto');
   const [photoResult, setPhotoResult] = useState(null);
+  const [speakingBusyText, setSpeakingBusyText] = useState(false);
 
   // Mode 4: Speaking & Real Audio Pronunciation state
   const [speakingSet, setSpeakingSet] = useState(null);
@@ -163,13 +164,18 @@ export default function KidTutorPanel({
     };
   }, []);
 
+  const photoItemsRef = useRef([]);
+  useEffect(() => { photoItemsRef.current = photoItems; }, [photoItems]);
+
   useEffect(() => {
     return () => {
-      if (photoPreview && photoPreview.startsWith('blob:')) {
-        try { URL.revokeObjectURL(photoPreview); } catch {}
+      for (const item of photoItemsRef.current) {
+        if (item?.previewUrl && item.previewUrl.startsWith('blob:')) {
+          try { URL.revokeObjectURL(item.previewUrl); } catch {}
+        }
       }
     };
-  }, [photoPreview]);
+  }, []);
 
   useEffect(() => {
     return () => {
@@ -179,22 +185,42 @@ export default function KidTutorPanel({
     };
   }, [audioUrl]);
 
+  const appendPhotoFiles = (fileList) => {
+    const incoming = Array.from(fileList || []).filter((f) => f && (!f.type || f.type.startsWith('image/')));
+    if (incoming.length === 0) return;
+    setPhotoResult(null);
+    setErrorMsg('');
+    setPhotoItems((prev) => {
+      const remaining = Math.max(0, MAX_PHOTO_PAGES - prev.length);
+      if (remaining === 0) {
+        notify?.(`Đã đủ tối đa ${MAX_PHOTO_PAGES} trang — xóa bớt 1 ảnh để thêm nhé!`);
+        return prev;
+      }
+      const added = incoming.slice(0, remaining).map((f) => {
+        let previewUrl = '';
+        try { previewUrl = URL.createObjectURL(f); } catch {}
+        return {
+          id: `pg_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`,
+          file: f,
+          previewUrl
+        };
+      });
+      if (incoming.length > remaining) {
+        notify?.(`Chỉ nhận thêm ${remaining} trang (tối đa ${MAX_PHOTO_PAGES} trang/lượt chấm).`);
+      }
+      return [...prev, ...added];
+    });
+  };
+
   // Receive photo shared from Zalo / Gallery / Google Photos via Web Share Target
   useEffect(() => {
     if (!incomingSharedPhoto?.file) return;
     const f = incomingSharedPhoto.file;
     setTutorMode('photo');
-    setPhotoFile(f);
-    setPhotoResult(null);
-    setErrorMsg('');
+    appendPhotoFiles([f]);
     if (incomingSharedPhoto.note) setPhotoNote(incomingSharedPhoto.note);
     setPhotoChildMode(childCandidates.length > 1 ? 'auto' : childId);
     setPhotoSubject('auto');
-    try {
-      setPhotoPreview(URL.createObjectURL(f));
-    } catch {
-      setPhotoPreview('');
-    }
     onClearIncomingSharedPhoto?.();
   }, [incomingSharedPhoto, childCandidates.length, childId, onClearIncomingSharedPhoto]);
 
@@ -310,42 +336,52 @@ export default function KidTutorPanel({
     }
   };
 
-  // ==================== MODE 3: PHOTO ====================
-  const applyPhotoFile = (f) => {
-    if (!f) return;
-    setPhotoFile(f);
+  // ==================== MODE 3: PHOTO (MULTI-PAGE UP TO 6) ====================
+  const handleRemovePhotoPage = (id) => {
+    setPhotoItems((prev) => {
+      const target = prev.find((x) => x.id === id);
+      if (target?.previewUrl && target.previewUrl.startsWith('blob:')) {
+        try { URL.revokeObjectURL(target.previewUrl); } catch {}
+      }
+      return prev.filter((x) => x.id !== id);
+    });
     setPhotoResult(null);
-    setErrorMsg('');
-    try {
-      setPhotoPreview(URL.createObjectURL(f));
-    } catch {
-      setPhotoPreview('');
+  };
+
+  const handleClearAllPhotos = () => {
+    for (const item of photoItems) {
+      if (item?.previewUrl && item.previewUrl.startsWith('blob:')) {
+        try { URL.revokeObjectURL(item.previewUrl); } catch {}
+      }
     }
+    setPhotoItems([]);
+    setPhotoResult(null);
   };
 
   const handlePhotoSelected = (e) => {
-    const f = e.target.files?.[0];
+    const list = e.target.files;
+    if (list && list.length > 0) appendPhotoFiles(list);
     e.target.value = '';
-    if (f) applyPhotoFile(f);
   };
 
   const handlePhotoPaste = (e) => {
     const items = e.clipboardData?.items || [];
+    const imgs = [];
     for (const it of items) {
       if (it.type && it.type.startsWith('image/')) {
         const f = it.getAsFile();
-        if (f) {
-          e.preventDefault();
-          applyPhotoFile(f);
-          notify?.('📋 Đã dán ảnh bài làm từ khay nhớ tạm!');
-          return;
-        }
+        if (f) imgs.push(f);
       }
+    }
+    if (imgs.length > 0) {
+      e.preventDefault();
+      appendPhotoFiles(imgs);
+      notify?.(`📋 Đã thêm ${imgs.length} ảnh bài làm từ khay nhớ tạm!`);
     }
   };
 
   const handleGradePhoto = async () => {
-    if (!photoFile) {
+    if (photoItems.length === 0) {
       setErrorMsg('Hãy chụp ảnh mới hoặc chọn ảnh bài làm có sẵn trước nhé!');
       return;
     }
@@ -354,13 +390,17 @@ export default function KidTutorPanel({
     setPhotoResult(null);
     setDrillAnswers({});
     setDrillChecked({});
-    setStatusText('AI đang đọc chữ viết tay & phân loại bài làm...');
+    setStatusText(
+      photoItems.length > 1
+        ? `AI đang đọc & chấm gộp ${photoItems.length} trang bài làm...`
+        : 'AI đang đọc chữ viết tay & phân loại bài làm...'
+    );
     try {
       const selectedTarget = photoChildMode === 'auto'
         ? null
         : childCandidates.find((c) => c.id === photoChildMode);
       const res = await gradeHomeworkPhotoWithAI({
-        file: photoFile,
+        files: photoItems.map((x) => x.file),
         childName: selectedTarget?.name || childName,
         childId: selectedTarget?.id || childId,
         grade: selectedTarget?.grade || grade,
@@ -379,7 +419,9 @@ export default function KidTutorPanel({
         {
           mode: 'photo',
           subject: res.detectedSubject || 'Khác',
-          title: photoNote.trim() || `${res.detectedSubject || 'Bài vở'} • ${saveChildName}`,
+          title:
+            photoNote.trim() ||
+            `${res.detectedSubject || 'Bài vở'} • ${saveChildName}${photoItems.length > 1 ? ` (${photoItems.length} trang)` : ''}`,
           score10: res.score10,
           stars: res.stars,
           weakPoints: res.weakPoints,
@@ -388,12 +430,26 @@ export default function KidTutorPanel({
         },
         saveChildId
       );
-      notify?.(`📷 Đã lưu cho ${saveChildName} (${res.detectedSubject}): ${res.score10}/10`);
+      notify?.(`📷 Đã chấm ${photoItems.length} trang cho ${saveChildName} (${res.detectedSubject}): ${res.score10}/10`);
     } catch (err) {
       setErrorMsg(err?.message || 'Không chấm được ảnh bài làm.');
     } finally {
       setBusy(false);
       setStatusText('');
+    }
+  };
+
+  const handlePlaySample = async (txt, rate = 1.0) => {
+    setSpeakingBusyText(true);
+    try {
+      await speakEnglishText(txt, {
+        rate,
+        keyPool: effectiveKeyPool,
+        azureConfig: azureSpeechConfig,
+        onError: (msg) => notify?.(msg)
+      });
+    } finally {
+      setSpeakingBusyText(false);
     }
   };
 
@@ -1002,25 +1058,27 @@ export default function KidTutorPanel({
         </div>
       )}
 
-      {/* MODE 3: PHOTO HOMEWORK GRADING (Camera + Gallery + Share Target + Auto-classify) */}
+      {/* MODE 3: PHOTO HOMEWORK GRADING (Multi-page up to 6 + Camera + Gallery + Share Target + Auto-classify) */}
       {tutorMode === 'photo' && (
         <div className="card compact-card" onPaste={handlePhotoPaste}>
           <input ref={cameraInputRef} type="file" accept="image/*" capture="environment" onChange={handlePhotoSelected} style={{ display: 'none' }} />
-          <input ref={galleryInputRef} type="file" accept="image/*" onChange={handlePhotoSelected} style={{ display: 'none' }} />
+          <input ref={galleryInputRef} type="file" accept="image/*" multiple onChange={handlePhotoSelected} style={{ display: 'none' }} />
 
           <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 8, marginBottom: 8 }}>
             <button
               type="button"
               className="primary"
               style={{ padding: '11px 10px', fontSize: 13.5, fontWeight: 700 }}
+              disabled={photoItems.length >= MAX_PHOTO_PAGES}
               onClick={() => cameraInputRef.current?.click()}
             >
-              📷 Chụp ảnh mới
+              {photoItems.length > 0 ? `📷 Chụp thêm trang (${photoItems.length}/${MAX_PHOTO_PAGES})` : '📷 Chụp ảnh mới'}
             </button>
             <button
               type="button"
               className="cyan"
               style={{ padding: '11px 10px', fontSize: 13.5, fontWeight: 700 }}
+              disabled={photoItems.length >= MAX_PHOTO_PAGES}
               onClick={() => galleryInputRef.current?.click()}
             >
               🖼️ Chọn ảnh có sẵn
@@ -1028,7 +1086,7 @@ export default function KidTutorPanel({
           </div>
 
           <div style={{ fontSize: 11, color: 'var(--muted)', marginBottom: 8, lineHeight: 1.4 }}>
-            💡 Mẹo: Có thể bấm <b>Chia sẻ ảnh</b> từ Zalo / Thư viện → chọn <b>TV Guard</b> (hoặc dán <code>Ctrl+V</code>) để mở thẳng vào đây.
+            💡 Hỗ trợ chấm gộp tối đa <b>{MAX_PHOTO_PAGES} trang</b> một lượt. Có thể bấm <b>Chia sẻ ảnh</b> từ Zalo / Thư viện → chọn <b>TV Guard</b> hoặc dán <code>Ctrl+V</code>.
           </div>
 
           {/* Child selector (Dynamic from family profile — zero hardcoded names) */}
@@ -1074,26 +1132,43 @@ export default function KidTutorPanel({
             </div>
           </div>
 
-          {photoPreview && (
-            <div style={{ position: 'relative', marginBottom: 8 }}>
-              <img
-                src={photoPreview}
-                alt="Bài làm chụp"
-                style={{ width: '100%', maxHeight: 280, objectFit: 'contain', borderRadius: 12, background: '#000' }}
-              />
-              <button
-                type="button"
-                className="sm danger"
-                style={{ position: 'absolute', top: 6, right: 6, padding: '3px 8px', fontSize: 11 }}
-                onClick={() => { setPhotoFile(null); setPhotoPreview(''); setPhotoResult(null); }}
-              >
-                ✕ Gỡ ảnh
-              </button>
+          {photoItems.length > 0 && (
+            <div style={{ marginBottom: 10 }}>
+              <div className="row" style={{ justifyContent: 'space-between', alignItems: 'center', marginBottom: 6 }}>
+                <b style={{ fontSize: 12.5 }}>📄 Đã chọn {photoItems.length}/{MAX_PHOTO_PAGES} trang bài làm</b>
+                {photoItems.length >= 2 && (
+                  <button type="button" className="sm danger" style={{ padding: '3px 8px', fontSize: 11 }} onClick={handleClearAllPhotos}>
+                    🗑️ Xóa hết
+                  </button>
+                )}
+              </div>
+              <div style={{ display: 'grid', gridTemplateColumns: photoItems.length === 1 ? '1fr' : 'repeat(auto-fill, minmax(110px, 1fr))', gap: 8 }}>
+                {photoItems.map((it, idx) => (
+                  <div key={it.id} style={{ position: 'relative', borderRadius: 10, overflow: 'hidden', border: '1px solid var(--border)', background: '#0b1120' }}>
+                    <img
+                      src={it.previewUrl}
+                      alt={`Trang ${idx + 1}`}
+                      style={{ width: '100%', height: photoItems.length === 1 ? 240 : 120, objectFit: photoItems.length === 1 ? 'contain' : 'cover', display: 'block' }}
+                    />
+                    <span className="badge live" style={{ position: 'absolute', bottom: 5, left: 5, fontSize: 10 }}>
+                      Trang {idx + 1}
+                    </span>
+                    <button
+                      type="button"
+                      className="sm danger-solid"
+                      style={{ position: 'absolute', top: 4, right: 4, padding: '2px 6px', fontSize: 10.5, minWidth: 0 }}
+                      onClick={() => handleRemovePhotoPage(it.id)}
+                    >
+                      ✕
+                    </button>
+                  </div>
+                ))}
+              </div>
             </div>
           )}
 
           <input
-            placeholder="Ghi chú thêm (tùy chọn, vd: Chấm bài tập trang 12)"
+            placeholder="Ghi chú thêm (tùy chọn, vd: Chấm bài tập trang 12–13)"
             value={photoNote}
             onChange={(e) => setPhotoNote(e.target.value)}
             style={{ width: '100%', marginBottom: 8, fontSize: 13 }}
@@ -1102,10 +1177,12 @@ export default function KidTutorPanel({
             type="button"
             className="ok"
             style={{ width: '100%', padding: '11px 14px', fontSize: 14, fontWeight: 700 }}
-            disabled={busy || !photoFile}
+            disabled={busy || photoItems.length === 0}
             onClick={handleGradePhoto}
           >
-            🤖 Chấm bài &amp; Phân loại ngay
+            {photoItems.length > 1
+              ? `🤖 Chấm gộp ${photoItems.length} trang & Phân loại ngay`
+              : '🤖 Chấm bài & Phân loại ngay'}
           </button>
           {renderGradingCard(photoResult, 'photo')}
         </div>
@@ -1222,15 +1299,17 @@ export default function KidTutorPanel({
                   type="button"
                   className="sm cyan"
                   style={{ flex: 1, minHeight: 42 }}
-                  onClick={() => speakEnglishText(activeSpeakPrompt.englishText, { rate: 1.0 })}
+                  disabled={speakingBusyText}
+                  onClick={() => handlePlaySample(activeSpeakPrompt.englishText, 1.0)}
                 >
-                  🔊 Nghe mẫu (1x)
+                  {speakingBusyText ? '🔊 Đang phát...' : '🔊 Nghe mẫu (1x)'}
                 </button>
                 <button
                   type="button"
                   className="sm ghost"
                   style={{ flex: 1, minHeight: 42 }}
-                  onClick={() => speakEnglishText(activeSpeakPrompt.englishText, { rate: 0.75 })}
+                  disabled={speakingBusyText}
+                  onClick={() => handlePlaySample(activeSpeakPrompt.englishText, 0.75)}
                 >
                   🐢 Nghe chậm (0.75x)
                 </button>
@@ -1338,7 +1417,7 @@ export default function KidTutorPanel({
                               style={{
                                 textDecoration: w.errorType === 'Omission' ? 'line-through' : 'none'
                               }}
-                              onClick={() => speakEnglishText(w.word, { rate: 0.75 })}
+                              onClick={() => handlePlaySample(w.word, 0.75)}
                             >
                               <div style={{ fontWeight: 800, fontSize: 13.5 }}>{w.word} <span style={{ fontSize: 10.5, opacity: 0.85 }}>{w.accuracyScore}</span></div>
                               {(w.phonemes || []).length > 0 && (
@@ -1371,7 +1450,7 @@ export default function KidTutorPanel({
                               setCustomSpeakText(pw.word);
                               setSpeakingResult(null);
                               setAudioUrl('');
-                              speakEnglishText(pw.word, { rate: 0.75 });
+                              handlePlaySample(pw.word, 0.75);
                             }}
                           >
                             🔁 {pw.word} ({pw.accuracyScore}%)
@@ -1433,7 +1512,7 @@ export default function KidTutorPanel({
                               type="button"
                               className="sm ghost"
                               style={{ padding: '2px 7px', fontSize: 11 }}
-                              onClick={() => speakEnglishText(sf.word, { rate: 0.75 })}
+                              onClick={() => handlePlaySample(sf.word, 0.75)}
                             >
                               🔊 Nghe
                             </button>

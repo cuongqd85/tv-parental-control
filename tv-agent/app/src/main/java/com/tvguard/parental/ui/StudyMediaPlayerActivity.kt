@@ -340,6 +340,9 @@ class StudyMediaPlayerActivity : AppCompatActivity() {
                     val galleryIntent = Intent(Intent.ACTION_GET_CONTENT).apply {
                         addCategory(Intent.CATEGORY_OPENABLE)
                         type = "image/*"
+                        if (fileChooserParams?.mode == FileChooserParams.MODE_OPEN_MULTIPLE) {
+                            putExtra(Intent.EXTRA_ALLOW_MULTIPLE, true)
+                        }
                     }
 
                     val launchIntent = if (fileChooserParams?.isCaptureEnabled == true && cameraIntent != null) {
