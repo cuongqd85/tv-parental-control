@@ -9,6 +9,12 @@
 //   6. Per-child progress & weak-point accumulation tracker
 
 import { compressImageToBase64, getProviderLabel } from './studyHelper.js';
+import {
+  assessWithAzurePronunciation,
+  assessWithLocalWav2Vec2,
+  buildFallbackAcousticCoaching,
+  decodeAudioBlobTo16kHz
+} from './pronunciationEngine.js';
 
 export const TUTOR_SUBJECT_OPTIONS = [
   { id: 'auto', label: '🤖 AI tự phân loại' },
@@ -1051,6 +1057,202 @@ ${schemaBlock}`;
   const res = await runTutorAiRequest({ keyPool, prompt: fallbackPrompt, imgObj: null, onStatus });
   const note = '(Lưu ý: đang chấm qua chữ nhận dạng giọng nói. Thêm 1 Key Google Gemini AIza... miễn phí để AI nghe âm thanh & bắt âm cuối chính xác hơn!)';
   return normalizeSpeakingPayload(extractJsonFromAiText(res.text), res.providerUsed, false, note);
+}
+
+// ==================== HYBRID 3-TIER SPEAKING ORCHESTRATOR ====================
+
+export async function coachFromAcousticReportWithAI({
+  acousticReport,
+  targetText = '',
+  targetIpa = '',
+  childName = 'con',
+  grade = '',
+  contextPrompt = '',
+  keyPool = [],
+  onStatus
+}) {
+  if (!acousticReport) throw new Error('Thiếu dữ liệu đo âm học.');
+  const fallback = buildFallbackAcousticCoaching(acousticReport, targetText, targetIpa);
+  if (!Array.isArray(keyPool) || keyPool.length === 0) {
+    return fallback;
+  }
+
+  const isAzure = acousticReport.engine === 'azure_f0';
+  const measurementSummary = isAzure
+    ? [
+        `Điểm tổng Azure F0: ${acousticReport.pronunciationScore}/100 (Chính xác: ${acousticReport.accuracyScore}, Trôi chảy: ${acousticReport.fluencyScore}, Đủ từ: ${acousticReport.completenessScore}, Ngữ điệu: ${acousticReport.prosodyScore})`,
+        `Từ cần chú ý: ${(acousticReport.problemWords || []).map((w) => {
+          const ph = (w.phonemes || [])
+            .filter((p) => p.accuracyScore < 80)
+            .map((p) => `/${p.phoneme}/:${p.accuracyScore}`)
+            .join(', ');
+          return `${w.word} (${w.accuracyScore}đ, lỗi: ${w.errorType}${ph ? `, âm yếu: ${ph}` : ''})`;
+        }).join(' | ') || 'Không có từ yếu'}`
+      ].join('\n')
+    : `Mô hình Wav2Vec2 ONNX (Offline) nghe được chuỗi âm vị IPA: "${acousticReport.rawIpaHeard || '(trống)'}" so với IPA chuẩn: "${targetIpa || '(chưa có)'}" (độ tương đồng: ${acousticReport.accuracyScore}%).`;
+
+  const prompt = `Bạn là giáo viên phát âm tiếng Anh tiểu học tận tâm tại Việt Nam, giải thích kết quả ĐO ÂM HỌC THẬT cho bé ${childName}${grade ? ` (lớp ${grade})` : ''}.
+Câu mẫu: "${targetText}"
+${targetIpa ? `IPA chuẩn: ${targetIpa}` : ''}
+Ngữ cảnh bài học: ${contextPrompt}
+
+KẾT QUẢ ĐO ÂM HỌC THỰC TẾ (TUYỆT ĐỐI KHÔNG BỊA ĐIỂM HAY MÂU THUẪN VỚI SỐ LIỆU NÀY):
+${measurementSummary}
+
+Hãy chuyển số liệu trên thành lời nhận xét ngắn gọn, ấm áp, dễ hiểu cho học sinh tiểu học, mẹo đặt lưỡi/môi cụ thể cho đúng các âm bị điểm thấp, và 1 câu/từ luyện lại ngay.
+Trả về DUY NHẤT 1 JSON hợp lệ:
+{
+  "praiseVi": "1 câu khen cụ thể",
+  "summaryVi": "Nhận xét tổng quan 1-2 câu dễ hiểu",
+  "soundFeedback": [
+    {
+      "word": "từ yếu cần sửa",
+      "ipa": "/IPA chuẩn/",
+      "status": "fix",
+      "issueVi": "Lỗi âm vị dựa đúng số liệu đo",
+      "howToSayVi": "Mẹo đặt lưỡi/môi thật dễ hiểu"
+    }
+  ],
+  "grammarMistakes": [],
+  "weakPoints": ["tối đa 3 nhãn ngắn gọn"],
+  "nextPracticeSentence": "1 từ hoặc câu ngắn luyện lại đúng âm yếu"
+}`;
+
+  try {
+    const res = await runTutorAiRequest({ keyPool, prompt, imgObj: null, onStatus });
+    const parsed = extractJsonFromAiText(res.text);
+    const normalized = normalizeSpeakingPayload(parsed, `${acousticReport.engineLabel} + ${res.providerUsed}`, true);
+    // Always preserve deterministic acoustic score & measurements!
+    const pron10 = Math.round((Number(acousticReport.pronunciationScore || 0) / 10) * 10) / 10;
+    const comp10 = Math.round((Number(acousticReport.completenessScore ?? acousticReport.pronunciationScore ?? 0) / 10) * 10) / 10;
+    const finalScore10 = isAzure ? Math.round((pron10 * 0.8 + comp10 * 0.2) * 10) / 10 : fallback.score10;
+    const finalStars = finalScore10 >= 9 ? 5 : finalScore10 >= 7.5 ? 4 : finalScore10 >= 5.5 ? 3 : finalScore10 >= 3.5 ? 2 : 1;
+
+    return {
+      ...fallback,
+      ...normalized,
+      heardText: acousticReport.heardText || normalized.heardText || fallback.heardText,
+      pronunciationScore: pron10,
+      grammarScore: isAzure ? comp10 : normalized.grammarScore,
+      score10: finalScore10,
+      stars: finalStars,
+      soundFeedback: (normalized.soundFeedback && normalized.soundFeedback.length > 0)
+        ? normalized.soundFeedback
+        : fallback.soundFeedback,
+      weakPoints: (normalized.weakPoints && normalized.weakPoints.length > 0)
+        ? normalized.weakPoints
+        : fallback.weakPoints,
+      usedRealAudio: true,
+      engineUsed: acousticReport.engine,
+      acousticReport
+    };
+  } catch {
+    // If LLM coaching fails/quota hits, still return full deterministic acoustic score!
+    return fallback;
+  }
+}
+
+export async function evaluateSpeakingHybrid({
+  audioBlob = null,
+  audioBase64 = '',
+  audioMimeType = 'audio/webm',
+  transcriptFallback = '',
+  targetText = '',
+  targetIpa = '',
+  azureConfig = null,
+  offlineWav2VecEnabled = false,
+  childName = 'con',
+  grade = '',
+  contextPrompt = '',
+  keyPool = [],
+  onStatus,
+  onWorkerProgress
+}) {
+  const cleanTarget = String(targetText || '').trim();
+  const hasAzure = Boolean(azureConfig?.key && String(azureConfig.key).trim() && cleanTarget && audioBlob);
+  const hasOffline = Boolean(offlineWav2VecEnabled && audioBlob);
+
+  let decoded16k = null;
+  const fallbackNotes = [];
+
+  const getDecoded = async () => {
+    if (!decoded16k && audioBlob) {
+      onStatus?.('Đang chuẩn hóa âm thanh 16kHz...');
+      decoded16k = await decodeAudioBlobTo16kHz(audioBlob);
+    }
+    return decoded16k;
+  };
+
+  // Tier 1: Microsoft Azure Speech F0 (WebSocket Pronunciation Assessment — phoneme-level)
+  if (hasAzure) {
+    try {
+      const dec = await getDecoded();
+      const report = await assessWithAzurePronunciation({
+        pcm16Buffer: dec.pcm16Buffer,
+        referenceText: cleanTarget,
+        key: azureConfig.key,
+        region: azureConfig.region || 'southeastasia',
+        onStatus
+      });
+      return await coachFromAcousticReportWithAI({
+        acousticReport: report,
+        targetText: cleanTarget,
+        targetIpa,
+        childName,
+        grade,
+        contextPrompt,
+        keyPool,
+        onStatus
+      });
+    } catch (err) {
+      fallbackNotes.push(`Azure F0 tạm bỏ qua (${err?.message || 'lỗi kết nối'})`);
+    }
+  }
+
+  // Tier 2: Open-Source Wav2Vec2 ONNX Web Worker (local browser IPA phoneme recognition)
+  if (hasOffline) {
+    try {
+      const dec = await getDecoded();
+      const report = await assessWithLocalWav2Vec2({
+        float32: dec.float32,
+        targetText: cleanTarget,
+        targetIpa,
+        onStatus,
+        onProgress: onWorkerProgress
+      });
+      return await coachFromAcousticReportWithAI({
+        acousticReport: report,
+        targetText: cleanTarget,
+        targetIpa,
+        childName,
+        grade,
+        contextPrompt,
+        keyPool,
+        onStatus
+      });
+    } catch (err) {
+      fallbackNotes.push(`Wav2Vec2 Offline tạm bỏ qua (${err?.message || 'lỗi worker'})`);
+    }
+  }
+
+  // Tier 3: Gemini Native Audio (real audio waveform) or Groq/OpenRouter transcript fallback
+  const res = await gradeSpeakingAudioWithAI({
+    audioBase64,
+    audioMimeType,
+    transcriptFallback,
+    targetText: cleanTarget,
+    childName,
+    grade,
+    contextPrompt,
+    keyPool,
+    onStatus
+  });
+  return {
+    ...res,
+    engineUsed: res.usedRealAudio ? 'gemini_audio' : 'transcript_fallback',
+    acousticReport: null,
+    summaryVi: [res.summaryVi, ...fallbackNotes].filter(Boolean).join(' ')
+  };
 }
 
 // ==================== PROGRESS & WEAK POINTS TRACKER ====================

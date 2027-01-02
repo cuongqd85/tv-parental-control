@@ -2,17 +2,23 @@ import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   blobToBase64,
   buildLessonContextForTutor,
+  evaluateSpeakingHybrid,
   generatePracticeQuizWithAI,
   generateSpeakingPromptsWithAI,
   getChildRecentAttempts,
   getChildWeakPointsSummary,
   gradeHomeworkPhotoWithAI,
   gradeLocalQuizDeterministic,
-  gradeSpeakingAudioWithAI,
   gradeWrittenAnswersWithAI,
   speakEnglishText,
   TUTOR_SUBJECT_OPTIONS
 } from '../utils/studyTutorHelper';
+import {
+  getOfflinePhonemeEnabled,
+  isLocalWav2Vec2Ready,
+  preloadLocalWav2Vec2,
+  saveOfflinePhonemeEnabledLocal
+} from '../utils/pronunciationEngine';
 import { findLinkedStudyChild } from '../utils/extraStudyHelper';
 import { formatYmd } from '../utils/studyHelper';
 
@@ -38,6 +44,7 @@ export default function KidTutorPanel({
   tutorProgress = null,
   onRecordAttempt,
   effectiveKeyPool = [],
+  azureSpeechConfig = { key: '', region: 'southeastasia' },
   isKidView = false,
   onOpenAiKeySettings,
   notify
@@ -118,6 +125,10 @@ export default function KidTutorPanel({
   const [audioUrl, setAudioUrl] = useState('');
   const [liveTranscript, setLiveTranscript] = useState('');
   const [speakingResult, setSpeakingResult] = useState(null);
+  const [offlineWav2VecEnabled, setOfflineWav2VecEnabled] = useState(() => getOfflinePhonemeEnabled());
+  const [workerProgress, setWorkerProgress] = useState(null);
+  const [workerReady, setWorkerReady] = useState(() => isLocalWav2Vec2Ready());
+  const [workerBusy, setWorkerBusy] = useState(false);
   const mediaRecorderRef = useRef(null);
   const audioChunksRef = useRef([]);
   const streamRef = useRef(null);
@@ -542,22 +553,78 @@ export default function KidTutorPanel({
     }
   };
 
+  const handleWorkerProgress = (msg) => {
+    if (!msg) return;
+    if (msg.type === 'ready' || msg.status === 'ready') {
+      setWorkerReady(true);
+      setWorkerProgress({ status: 'ready', pct: 100, file: '' });
+      return;
+    }
+    if (msg.type === 'error') {
+      setWorkerProgress(null);
+      return;
+    }
+    if (typeof msg.progress === 'number') {
+      setWorkerProgress({
+        status: msg.status || 'loading',
+        pct: Math.max(0, Math.min(100, Math.round(msg.progress))),
+        file: String(msg.file || '').split('/').pop() || ''
+      });
+    }
+  };
+
+  const handleToggleOfflineWav2Vec = () => {
+    const next = !offlineWav2VecEnabled;
+    saveOfflinePhonemeEnabledLocal(next);
+    setOfflineWav2VecEnabled(next);
+    if (next && !workerReady) {
+      notify?.('🧩 Đã bật chế độ Wav2Vec2 Offline — bấm nút "Tải model" khi đang dùng Wi-Fi nhé!');
+    }
+  };
+
+  const handlePreloadWav2Vec = async () => {
+    setWorkerBusy(true);
+    setErrorMsg('');
+    setWorkerProgress({ status: 'loading', pct: 5, file: 'ONNX q8' });
+    try {
+      await preloadLocalWav2Vec2(handleWorkerProgress);
+      setWorkerReady(true);
+      notify?.('✅ Đã tải & lưu sẵn mô hình Wav2Vec2 ONNX trên máy (dùng offline 0đ)!');
+    } catch (err) {
+      setErrorMsg(err?.message || 'Chưa tải được mô hình Wav2Vec2 ONNX.');
+      setWorkerProgress(null);
+    } finally {
+      setWorkerBusy(false);
+    }
+  };
+
   const evaluateSpeakingBlob = async (blob, fallbackText) => {
     setBusy(true);
     setErrorMsg('');
-    setStatusText('AI đang nghe & phân tích phát âm...');
+    setStatusText('Đang phân tích phát âm bằng động cơ lai...');
     try {
-      const { base64, mimeType } = await blobToBase64(blob);
-      const res = await gradeSpeakingAudioWithAI({
+      let base64 = '';
+      let mimeType = 'audio/webm';
+      try {
+        const enc = await blobToBase64(blob);
+        base64 = enc.base64;
+        mimeType = enc.mimeType;
+      } catch {}
+      const res = await evaluateSpeakingHybrid({
+        audioBlob: blob,
         audioBase64: base64,
         audioMimeType: mimeType,
         transcriptFallback: fallbackText || liveTranscript,
         targetText: activeSpeakPrompt?.englishText || '',
+        targetIpa: activeSpeakPrompt?.ipa || '',
+        azureConfig: azureSpeechConfig,
+        offlineWav2VecEnabled,
         childName,
         grade,
         contextPrompt: lessonCtx.contextPrompt,
         keyPool: effectiveKeyPool,
-        onStatus: setStatusText
+        onStatus: setStatusText,
+        onWorkerProgress: handleWorkerProgress
       });
       setSpeakingResult(res);
       await emitAttempt({
@@ -1042,9 +1109,56 @@ export default function KidTutorPanel({
         </div>
       )}
 
-      {/* MODE 4: SPEAKING & REAL AUDIO PRONUNCIATION */}
+      {/* MODE 4: SPEAKING & HYBRID 3-TIER PRONUNCIATION (Azure F0 + Wav2Vec2 ONNX + Gemini Audio) */}
       {tutorMode === 'speaking' && (
         <div className="card compact-card">
+          {/* Active Acoustic Engine Priority Bar */}
+          <div style={{ padding: '8px 10px', borderRadius: 10, background: 'rgba(15,23,42,.45)', border: '1px solid var(--border)', marginBottom: 8 }}>
+            <div className="row" style={{ justifyContent: 'space-between', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
+              <span style={{ fontSize: 11, color: 'var(--muted)' }}>
+                <b>Động cơ chấm:</b>{' '}
+                {azureSpeechConfig?.key
+                  ? '🎯 Azure F0 (IPA)'
+                  : offlineWav2VecEnabled
+                    ? `🧩 Wav2Vec2 Offline${workerReady ? ' (✓ sẵn sàng)' : ''}`
+                    : '🎧 Gemini Audio'}
+              </span>
+              <div className="row" style={{ gap: 4 }}>
+                <span className={`chip ${azureSpeechConfig?.key ? 'active' : ''}`} style={{ fontSize: 10.5, padding: '2px 7px', cursor: onOpenAiKeySettings ? 'pointer' : 'default' }} onClick={() => !isKidView && onOpenAiKeySettings?.()}>
+                  {azureSpeechConfig?.key ? '✓ Azure F0' : '＋ Azure F0'}
+                </span>
+                <span
+                  className={`chip ${offlineWav2VecEnabled ? 'active' : ''}`}
+                  style={{ fontSize: 10.5, padding: '2px 7px' }}
+                  onClick={handleToggleOfflineWav2Vec}
+                >
+                  {offlineWav2VecEnabled ? '✓ Wav2Vec2 Offline' : '🧩 Wav2Vec2 Offline'}
+                </span>
+              </div>
+            </div>
+
+            {offlineWav2VecEnabled && !workerReady && (
+              <div style={{ marginTop: 6 }}>
+                <button
+                  type="button"
+                  className="sm cyan"
+                  style={{ width: '100%', fontSize: 11.5 }}
+                  disabled={workerBusy}
+                  onClick={handlePreloadWav2Vec}
+                >
+                  {workerBusy
+                    ? `⏳ Đang tải Wav2Vec2 ONNX... ${workerProgress?.pct ?? 0}%`
+                    : '⬇️ Tải model Wav2Vec2 Offline (~300MB, chỉ tải 1 lần bằng Wi-Fi)'}
+                </button>
+                {workerProgress && workerProgress.pct > 0 && workerProgress.pct < 100 && (
+                  <div style={{ height: 5, borderRadius: 99, background: 'rgba(148,163,184,.25)', marginTop: 4, overflow: 'hidden' }}>
+                    <div style={{ width: `${workerProgress.pct}%`, height: '100%', background: 'var(--cyan)', transition: 'width .25s' }} />
+                  </div>
+                )}
+              </div>
+            )}
+          </div>
+
           <button
             type="button"
             className="primary"
@@ -1178,9 +1292,108 @@ export default function KidTutorPanel({
                   🗣️ Phát âm: {speakingResult.pronunciationScore}/10
                 </span>
                 <span className="badge amber" style={{ flex: 1, justifyContent: 'center', padding: '5px 8px' }}>
-                  📘 Ngữ pháp: {speakingResult.grammarScore}/10
+                  📘 {speakingResult.acousticReport?.engine === 'azure_f0' ? 'Đủ từ' : 'Ngữ pháp'}: {speakingResult.grammarScore}/10
                 </span>
               </div>
+
+              {/* Azure Speech F0 — 4 Metrics + ELSA-style Word & Phoneme Color Map */}
+              {speakingResult.acousticReport?.engine === 'azure_f0' && (
+                <div style={{ marginBottom: 8 }}>
+                  <div style={{ display: 'grid', gridTemplateColumns: 'repeat(4, minmax(0, 1fr))', gap: 4, marginBottom: 8 }}>
+                    {[
+                      ['🎯 Chính xác', speakingResult.acousticReport.accuracyScore],
+                      ['🌊 Trôi chảy', speakingResult.acousticReport.fluencyScore],
+                      ['📋 Đủ từ', speakingResult.acousticReport.completenessScore],
+                      ['🎵 Ngữ điệu', speakingResult.acousticReport.prosodyScore]
+                    ].map(([lbl, val]) => (
+                      <div key={lbl} style={{ textAlign: 'center', padding: '6px 4px', borderRadius: 9, background: 'var(--card)', border: '1px solid var(--border)', fontSize: 10.5 }}>
+                        <div style={{ color: 'var(--muted)' }}>{lbl}</div>
+                        <b style={{ fontSize: 14, color: val >= 80 ? '#4ade80' : val >= 60 ? '#fbbf24' : '#f87171' }}>{val}%</b>
+                      </div>
+                    ))}
+                  </div>
+
+                  {(speakingResult.acousticReport.words || []).length > 0 && (
+                    <div style={{ marginBottom: 8 }}>
+                      <div style={{ fontSize: 12, fontWeight: 700, marginBottom: 5 }}>
+                        🎨 Bản đồ phát âm từng từ &amp; âm vị IPA (bấm từ để nghe chậm):
+                      </div>
+                      <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6 }}>
+                        {speakingResult.acousticReport.words.map((w, wi) => {
+                          const bg = w.tier === 'good' ? 'rgba(34,197,94,.16)' : w.tier === 'warn' ? 'rgba(245,158,11,.18)' : 'rgba(244,63,94,.18)';
+                          const bd = w.tier === 'good' ? 'rgba(34,197,94,.55)' : w.tier === 'warn' ? 'rgba(245,158,11,.6)' : 'rgba(244,63,94,.65)';
+                          const col = w.tier === 'good' ? '#86efac' : w.tier === 'warn' ? '#fcd34d' : '#fda4af';
+                          return (
+                            <button
+                              key={`${w.word}_${wi}`}
+                              type="button"
+                              onClick={() => speakEnglishText(w.word, { rate: 0.75 })}
+                              style={{
+                                background: bg,
+                                border: `1px solid ${bd}`,
+                                borderRadius: 10,
+                                padding: '5px 8px',
+                                textAlign: 'center',
+                                color: col,
+                                cursor: 'pointer',
+                                textDecoration: w.errorType === 'Omission' ? 'line-through' : 'none'
+                              }}
+                            >
+                              <div style={{ fontWeight: 800, fontSize: 13.5 }}>{w.word} <span style={{ fontSize: 10.5, opacity: 0.85 }}>{w.accuracyScore}</span></div>
+                              {(w.phonemes || []).length > 0 && (
+                                <div style={{ fontSize: 10, display: 'flex', gap: 3, justifyContent: 'center', flexWrap: 'wrap', marginTop: 2 }}>
+                                  {w.phonemes.map((ph, pi) => (
+                                    <span key={pi} style={{ color: ph.tier === 'good' ? '#86efac' : ph.tier === 'warn' ? '#fcd34d' : '#fda4af' }}>
+                                      {ph.phoneme}:{ph.accuracyScore}
+                                    </span>
+                                  ))}
+                                </div>
+                              )}
+                            </button>
+                          );
+                        })}
+                      </div>
+                    </div>
+                  )}
+
+                  {(speakingResult.acousticReport.problemWords || []).length > 0 && (
+                    <div style={{ padding: '7px 9px', borderRadius: 9, background: 'rgba(244,63,94,.1)', border: '1px solid rgba(244,63,94,.35)' }}>
+                      <div style={{ fontSize: 11.5, fontWeight: 700, marginBottom: 4 }}>🔥 Luyện riêng các từ cần sửa (Word Drill):</div>
+                      <div className="row" style={{ gap: 5, flexWrap: 'wrap' }}>
+                        {speakingResult.acousticReport.problemWords.slice(0, 6).map((pw, idx) => (
+                          <button
+                            key={idx}
+                            type="button"
+                            className="sm amber"
+                            style={{ fontSize: 11.5, padding: '4px 8px' }}
+                            onClick={() => {
+                              setCustomSpeakText(pw.word);
+                              setSpeakingResult(null);
+                              setAudioUrl('');
+                              speakEnglishText(pw.word, { rate: 0.75 });
+                            }}
+                          >
+                            🔁 {pw.word} ({pw.accuracyScore}%)
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+                  )}
+                </div>
+              )}
+
+              {/* Wav2Vec2 ONNX Offline — Side-by-side IPA Comparison */}
+              {speakingResult.acousticReport?.engine === 'wav2vec2_onnx' && (
+                <div style={{ padding: '8px 10px', borderRadius: 9, background: 'rgba(56,189,248,.1)', border: '1px solid rgba(56,189,248,.4)', fontSize: 12, marginBottom: 8 }}>
+                  <div><b>🧩 Wav2Vec2 ONNX Offline (độ tương đồng IPA: {speakingResult.acousticReport.accuracyScore}%)</b></div>
+                  {speakingResult.acousticReport.targetIpa && (
+                    <div style={{ marginTop: 3 }}>🎯 IPA chuẩn: <span style={{ color: '#86efac' }}>{speakingResult.acousticReport.targetIpa}</span></div>
+                  )}
+                  <div style={{ marginTop: 2 }}>
+                    👂 Thực tế nghe được: <span style={{ color: '#fcd34d' }}>/{speakingResult.acousticReport.rawIpaHeard || '—'}/</span>
+                  </div>
+                </div>
+              )}
 
               {speakingResult.heardText && (
                 <div style={{ padding: '7px 9px', borderRadius: 9, background: 'rgba(148,163,184,.09)', fontSize: 12.5, marginBottom: 8 }}>

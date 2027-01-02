@@ -48,6 +48,10 @@ import {
   normalizeTutorProgress
 } from './utils/studyTutorHelper';
 import {
+  getSavedAzureSpeechConfig,
+  saveAzureSpeechConfigLocal
+} from './utils/pronunciationEngine';
+import {
   buildKidHubPayload,
   createDefaultExtraStudy,
   generateKidHubToken,
@@ -155,6 +159,7 @@ export default function App() {
   const [allDeviceWatchHistories, setAllDeviceWatchHistories] = useState({});
   const [personalAiKeys, setPersonalAiKeys] = useState([]);
   const [sharedAiKeys, setSharedAiKeys] = useState([]);
+  const [azureSpeechConfig, setAzureSpeechConfig] = useState(() => getSavedAzureSpeechConfig());
   const [appsSubTab, setAppsSubTab] = useState('list');
   const [warningSubTab, setWarningSubTab] = useState('ai');
   const [toast, setToast] = useState('');
@@ -485,9 +490,19 @@ export default function App() {
     const clean = (keysArr || []).map((k) => String(k || '').trim()).filter(Boolean);
     setPersonalAiKeys(clean);
     if (!services || !user) return;
-    await set(ref(services.db, `users/${user.uid}/aiConfig`), {
+    await update(ref(services.db, `users/${user.uid}/aiConfig`), {
       keys: clean,
       geminiKey: clean[0] || '',
+      updatedAt: serverTimestamp()
+    });
+  };
+
+  const saveAzureSpeechConfig = async (cfg) => {
+    const clean = saveAzureSpeechConfigLocal(cfg);
+    setAzureSpeechConfig(clean);
+    if (!services || !user) return;
+    await update(ref(services.db, `users/${user.uid}/aiConfig`), {
+      azureSpeech: clean.key ? clean : null,
       updatedAt: serverTimestamp()
     });
   };
@@ -559,11 +574,21 @@ export default function App() {
     });
     const unsubAiKey = onValue(ref(services.db, `users/${user.uid}/aiConfig`), (snap) => {
       const val = snap.val();
-      if (!val) return setPersonalAiKeys([]);
+      if (!val) {
+        setPersonalAiKeys([]);
+        return;
+      }
       if (Array.isArray(val.keys)) setPersonalAiKeys(val.keys.filter(Boolean));
       else if (val.keys && typeof val.keys === 'object') setPersonalAiKeys(Object.values(val.keys).filter(Boolean));
       else if (typeof val.geminiKey === 'string' && val.geminiKey.trim()) setPersonalAiKeys([val.geminiKey.trim()]);
       else setPersonalAiKeys([]);
+      if (val.azureSpeech && typeof val.azureSpeech === 'object' && val.azureSpeech.key) {
+        const syncedAz = saveAzureSpeechConfigLocal({
+          key: val.azureSpeech.key,
+          region: val.azureSpeech.region || 'southeastasia'
+        });
+        setAzureSpeechConfig(syncedAz);
+      }
     });
     const unsubSharedAi = onValue(ref(services.db, 'app_release/sharedAiConfig'), (snap) => {
       const val = snap.val();
@@ -1489,6 +1514,7 @@ export default function App() {
         tutorProgress={tutorProgress}
         onRecordTutorAttempt={handleRecordTutorAttempt}
         effectiveKeyPool={collectEffectiveAiKeys({ personalKeys: personalAiKeys, sharedKeys: sharedAiKeys })}
+        azureSpeechConfig={azureSpeechConfig}
         isSharedTokenMode={true}
         onToggleSchoolDone={async (_childId, itemId, nextDone) => {
           await set(ref(services.db, `kid_study_hubs/${sharedKidToken}/kidDone/school_${itemId}`), Boolean(nextDone));
@@ -1568,6 +1594,7 @@ export default function App() {
         tutorProgress={tutorProgress}
         onRecordTutorAttempt={handleRecordTutorAttempt}
         effectiveKeyPool={collectEffectiveAiKeys({ personalKeys: personalAiKeys, sharedKeys: sharedAiKeys })}
+        azureSpeechConfig={azureSpeechConfig}
         isSharedTokenMode={false}
         kidExitPin={extraStudy?.kidExitPin || ''}
         onExitKidMode={() => setKidModeOpen(false)}
@@ -1817,6 +1844,8 @@ export default function App() {
               }}
               personalAiKeys={personalAiKeys}
               sharedAiKeys={sharedAiKeys}
+              azureSpeechConfig={azureSpeechConfig}
+              onSaveAzureSpeechConfig={saveAzureSpeechConfig}
               isAdminOwner={user?.uid === 'HtpCdbDlNbPHQEqdlDe8nQmxBGP2'}
               onSavePersonalAiKeys={savePersonalAiKeys}
               onSaveSharedAiKeys={saveSharedAiKeys}

@@ -9,6 +9,8 @@ import {
   appendTutorAttempt,
   blobToBase64,
   buildLessonContextForTutor,
+  coachFromAcousticReportWithAI,
+  evaluateSpeakingHybrid,
   extractJsonFromAiText,
   generateSpeakingPromptsWithAI,
   getChildWeakPointsSummary,
@@ -18,6 +20,12 @@ import {
   speakEnglishText,
   TUTOR_SUBJECT_OPTIONS
 } from '../src/utils/studyTutorHelper.js';
+import {
+  buildFallbackAcousticCoaching,
+  classifyPhonemeScore,
+  computeIpaSimilarityScore,
+  normalizeAzurePronunciationJson
+} from '../src/utils/pronunciationEngine.js';
 import {
   DEFAULT_AUTO_CONTEXT,
   normalizeAutoContext,
@@ -696,7 +704,7 @@ test('v11.3.0 Web Share Target, auto-classify child/subject, speaking tutor, dec
   assert.match(panel, /Chọn ảnh có sẵn/);
   assert.match(panel, /TUTOR_SUBJECT_OPTIONS/);
   assert.match(panel, /MediaRecorder/);
-  assert.match(panel, /gradeSpeakingAudioWithAI/);
+  assert.match(panel, /evaluateSpeakingHybrid|gradeSpeakingAudioWithAI/);
 
   // 5. Decluttered 4-button ExtraStudyPanel toolbar
   const extraPanel = readRepoFile('parent-web/src/components/ExtraStudyPanel.jsx');
@@ -717,4 +725,98 @@ test('v11.3.0 Web Share Target, auto-classify child/subject, speaking tutor, dec
   assert.match(mediaActivity, /pickerGraceUntilMs/);
   assert.match(mediaActivity, /RESOURCE_AUDIO_CAPTURE/);
   assert.match(mediaActivity, /ACTION_IMAGE_CAPTURE/);
+});
+
+test('Hybrid 3-tier pronunciation engine: Azure F0, Wav2Vec2 ONNX Worker, lazy loading & security', () => {
+  // 1. Deterministic scoring tiers & IPA similarity
+  assert.equal(classifyPhonemeScore(92), 'good');
+  assert.equal(classifyPhonemeScore(70), 'warn');
+  assert.equal(classifyPhonemeScore(42), 'bad');
+  assert.equal(computeIpaSimilarityScore('/kæts/', 'kæts'), 100);
+  assert.ok(computeIpaSimilarityScore('kæt', 'kæts') >= 70 && computeIpaSimilarityScore('kæt', 'kæts') < 100);
+  assert.equal(computeIpaSimilarityScore('', 'kæts'), 0);
+
+  // 2. Azure PronunciationAssessment JSON normalization
+  const sampleAzure = {
+    NBest: [
+      {
+        Display: 'I like cats',
+        PronunciationAssessment: {
+          AccuracyScore: 78,
+          FluencyScore: 84,
+          CompletenessScore: 100,
+          ProsodyScore: 80,
+          PronScore: 82
+        },
+        Words: [
+          {
+            Word: 'cats',
+            PronunciationAssessment: { AccuracyScore: 62, ErrorType: 'Mispronunciation' },
+            Phonemes: [
+              { Phoneme: 'k', PronunciationAssessment: { AccuracyScore: 95 } },
+              { Phoneme: 'æ', PronunciationAssessment: { AccuracyScore: 88 } },
+              { Phoneme: 't', PronunciationAssessment: { AccuracyScore: 82 } },
+              { Phoneme: 's', PronunciationAssessment: { AccuracyScore: 28 } }
+            ]
+          },
+          {
+            Word: 'like',
+            PronunciationAssessment: { AccuracyScore: 94, ErrorType: 'None' },
+            Phonemes: []
+          }
+        ]
+      }
+    ]
+  };
+  const norm = normalizeAzurePronunciationJson(sampleAzure, 'I like cats');
+  assert.equal(norm.engine, 'azure_f0');
+  assert.equal(norm.accuracyScore, 78);
+  assert.equal(norm.fluencyScore, 84);
+  assert.equal(norm.prosodyScore, 80);
+  assert.equal(norm.pronunciationScore, 82);
+  assert.equal(norm.problemWords.length, 1);
+  assert.equal(norm.problemWords[0].word, 'cats');
+  assert.equal(norm.problemWords[0].phonemes[3].tier, 'bad');
+
+  // 3. Offline fallback coaching works with zero LLM keys
+  const fb = buildFallbackAcousticCoaching(norm, 'I like cats', '/aɪ laɪk kæts/');
+  assert.equal(fb.usedRealAudio, true);
+  assert.equal(fb.engineUsed, 'azure_f0');
+  assert.ok(fb.score10 >= 8);
+  assert.equal(fb.nextPracticeSentence, 'cats');
+  assert.ok(fb.weakPoints.some((w) => w.includes('s')));
+
+  // 4. Hybrid orchestrator exports
+  assert.equal(typeof coachFromAcousticReportWithAI, 'function');
+  assert.equal(typeof evaluateSpeakingHybrid, 'function');
+
+  // 5. Lazy loading contract (NO static heavy SDK imports in main UI or App)
+  const engineSrc = readRepoFile('parent-web/src/utils/pronunciationEngine.js');
+  assert.match(engineSrc, /await import\('microsoft-cognitiveservices-speech-sdk'\)/);
+  assert.match(engineSrc, /new URL\('\.\.\/workers\/phonemeWorker\.js', import\.meta\.url\)/);
+
+  const workerSrc = readRepoFile('parent-web/src/workers/phonemeWorker.js');
+  assert.match(workerSrc, /await import\('@huggingface\/transformers'\)/);
+  assert.match(workerSrc, /wav2vec2-lv-60-espeak-cv-ft-ONNX/);
+
+  const appSrc = readRepoFile('parent-web/src/App.jsx');
+  assert.doesNotMatch(appSrc, /from 'microsoft-cognitiveservices-speech-sdk'/);
+  assert.doesNotMatch(appSrc, /from '@huggingface\/transformers'/);
+  assert.match(appSrc, /azureSpeech:/);
+
+  // 6. Security contract: Azure key never enters anonymous kid_study_hubs payload
+  const extraHelperSrc = readRepoFile('parent-web/src/utils/extraStudyHelper.js');
+  assert.doesNotMatch(extraHelperSrc, /azureSpeech/);
+
+  // 7. ELSA-style UI & Azure F0 settings exist
+  const tutorPanel = readRepoFile('parent-web/src/components/KidTutorPanel.jsx');
+  assert.match(tutorPanel, /Chính xác/);
+  assert.match(tutorPanel, /Trôi chảy/);
+  assert.match(tutorPanel, /Ngữ điệu/);
+  assert.match(tutorPanel, /Wav2Vec2 Offline/);
+  assert.match(tutorPanel, /Word Drill/);
+
+  const studyTab = readRepoFile('parent-web/src/components/StudyTab.jsx');
+  assert.match(studyTab, /Azure Speech F0/);
+  assert.match(studyTab, /testAzureSpeechConnection/);
 });

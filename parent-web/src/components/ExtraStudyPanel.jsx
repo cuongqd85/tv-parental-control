@@ -69,6 +69,7 @@ export default function ExtraStudyPanel({
   incomingSharedPhoto = null,
   onClearIncomingSharedPhoto,
   effectiveKeyPool = [],
+  azureSpeechConfig = { key: '', region: 'southeastasia' },
   onOpenAiKeySettings,
   onOpenKidMode,
   onEnsureKidShareLink,
@@ -927,6 +928,7 @@ export default function ExtraStudyPanel({
             tutorProgress={tutorProgress}
             onRecordAttempt={onRecordTutorAttempt}
             effectiveKeyPool={effectiveKeyPool}
+            azureSpeechConfig={azureSpeechConfig}
             isKidView={false}
             onOpenAiKeySettings={onOpenAiKeySettings}
             notify={notify}

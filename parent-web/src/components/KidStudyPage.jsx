@@ -19,6 +19,7 @@ export default function KidStudyPage({
   tutorProgress = null,
   onRecordTutorAttempt,
   effectiveKeyPool = [],
+  azureSpeechConfig = { key: '', region: 'southeastasia' },
   onToggleSchoolDone,
   onToggleExtraDone,
   isSharedTokenMode = false,
@@ -206,6 +207,7 @@ export default function KidStudyPage({
           tutorProgress={tutorProgress}
           onRecordAttempt={onRecordTutorAttempt}
           effectiveKeyPool={effectiveKeyPool}
+          azureSpeechConfig={azureSpeechConfig}
           isKidView={true}
         />
       )}

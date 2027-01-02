@@ -20,6 +20,9 @@ function formatVnBuildTime(date = new Date()) {
 
 export default defineConfig({
   plugins: [react()],
+  worker: {
+    format: 'es'
+  },
   define: {
     __APP_VERSION__: JSON.stringify(pkg.version || '9.7.0'),
     __BUILD_TIME__: JSON.stringify(formatVnBuildTime())

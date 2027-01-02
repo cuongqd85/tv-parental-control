@@ -1,6 +1,11 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import ExtraStudyPanel from './ExtraStudyPanel';
 import {
+  AZURE_F0_GUIDE,
+  AZURE_SPEECH_REGIONS,
+  testAzureSpeechConnection
+} from '../utils/pronunciationEngine';
+import {
   addDaysYmd,
   AI_PROVIDER_GUIDES,
   buildScheduledItemsFromList,
@@ -56,6 +61,8 @@ export default function StudyTab({
   onCastMediaToTv,
   personalAiKeys = [],
   sharedAiKeys = [],
+  azureSpeechConfig = { key: '', region: 'southeastasia' },
+  onSaveAzureSpeechConfig,
   isAdminOwner = false,
   onSavePersonalAiKeys,
   onSaveSharedAiKeys,
@@ -103,6 +110,15 @@ export default function StudyTab({
   const [showGuideProvider, setShowGuideProvider] = useState('groq');
   const [quotaBannerMsg, setQuotaBannerMsg] = useState('');
   const [testingKey, setTestingKey] = useState(false);
+  const [azureKeyDraft, setAzureKeyDraft] = useState(() => azureSpeechConfig?.key || '');
+  const [azureRegionDraft, setAzureRegionDraft] = useState(() => azureSpeechConfig?.region || 'southeastasia');
+  const [testingAzure, setTestingAzure] = useState(false);
+  const [showAzureGuide, setShowAzureGuide] = useState(false);
+
+  useEffect(() => {
+    setAzureKeyDraft(azureSpeechConfig?.key || '');
+    setAzureRegionDraft(azureSpeechConfig?.region || 'southeastasia');
+  }, [azureSpeechConfig?.key, azureSpeechConfig?.region]);
 
   // TKB Scan state
   const [scanningTkb, setScanningTkb] = useState(false);
@@ -556,13 +572,95 @@ export default function StudyTab({
           🧪 Thử
         </button>
       </div>
-      <div className="row" style={{ justifyContent: 'space-between', marginBottom: isAdminOwner ? 12 : 0 }}>
+      <div className="row" style={{ justifyContent: 'space-between', marginBottom: 12 }}>
         <span style={{ fontSize: 11, color: 'var(--muted)' }}>
           {effectiveKeyPool.length > 0
             ? `✓ Sẵn sàng ${effectiveKeyPool.length} Key (${effectiveKeyPool.map((e) => getProviderLabel(e.provider)).join(' → ')})`
             : 'Chưa có Key nào'}
         </span>
         <button className="sm primary" onClick={handleSavePersonalKeys}>💾 Lưu Key gia đình</button>
+      </div>
+
+      {/* Azure Speech F0 Pronunciation Assessment (Optional — 5 free audio hours/month) */}
+      <div style={{ paddingTop: 10, borderTop: '1px dashed var(--border)', marginBottom: isAdminOwner ? 12 : 0 }}>
+        <div className="row" style={{ justifyContent: 'space-between', alignItems: 'center', marginBottom: 5 }}>
+          <b style={{ fontSize: 12.5, color: 'var(--cyan)' }}>🎯 Chấm phát âm chuẩn IPA (Azure Speech F0 — 0đ)</b>
+          <button type="button" className="link-btn" style={{ fontSize: 11, padding: 0 }} onClick={() => setShowAzureGuide((v) => !v)}>
+            {showAzureGuide ? 'Ẩn hướng dẫn' : 'Cách lấy Key F0 ↗'}
+          </button>
+        </div>
+        {showAzureGuide && (
+          <div style={{ padding: '8px 10px', borderRadius: 9, background: 'var(--card)', border: '1px solid var(--border)', marginBottom: 8, fontSize: 11.5, lineHeight: 1.5 }}>
+            <div className="row" style={{ justifyContent: 'space-between', marginBottom: 3 }}>
+              <b>{AZURE_F0_GUIDE.name}</b>
+              <a href={AZURE_F0_GUIDE.url} target="_blank" rel="noopener noreferrer" style={{ color: 'var(--cyan)', fontWeight: 700, textDecoration: 'none' }}>
+                Mở Azure ↗
+              </a>
+            </div>
+            <div style={{ color: 'var(--green)', fontWeight: 600, marginBottom: 3 }}>{AZURE_F0_GUIDE.freeQuota}</div>
+            {AZURE_F0_GUIDE.steps.map((st, idx) => (
+              <div key={idx} style={{ color: 'var(--muted)' }}>{idx + 1}. {st}</div>
+            ))}
+          </div>
+        )}
+        <div className="row" style={{ gap: 5, marginBottom: 6 }}>
+          <input
+            type="password"
+            placeholder="Azure Speech Key 1 (tùy chọn — bỏ trống sẽ dùng Gemini Audio)"
+            value={azureKeyDraft}
+            onChange={(e) => setAzureKeyDraft(e.target.value)}
+            style={{ flex: 1, fontFamily: 'monospace', fontSize: 12 }}
+          />
+          <button
+            type="button"
+            className="sm cyan"
+            disabled={testingAzure || !azureKeyDraft.trim()}
+            onClick={async () => {
+              setTestingAzure(true);
+              try {
+                await testAzureSpeechConnection({ key: azureKeyDraft, region: azureRegionDraft });
+                notify?.(`✅ Kết nối Azure Speech F0 (${azureRegionDraft}) thành công!`);
+              } catch (err) {
+                notify?.(`⚠️ ${err?.message || 'Chưa kết nối được Azure Speech'}`);
+              } finally {
+                setTestingAzure(false);
+              }
+            }}
+          >
+            {testingAzure ? '...' : '🧪 Thử'}
+          </button>
+        </div>
+        <div className="row" style={{ gap: 6, justifyContent: 'space-between' }}>
+          <select
+            value={azureRegionDraft}
+            onChange={(e) => setAzureRegionDraft(e.target.value)}
+            style={{ flex: 1, fontSize: 11.5 }}
+          >
+            {AZURE_SPEECH_REGIONS.map((r) => (
+              <option key={r.id} value={r.id}>{r.label} ({r.id})</option>
+            ))}
+          </select>
+          <button
+            type="button"
+            className="sm ok"
+            onClick={async () => {
+              if (!onSaveAzureSpeechConfig) return;
+              await onSaveAzureSpeechConfig({ key: azureKeyDraft.trim(), region: azureRegionDraft });
+              notify?.(
+                azureKeyDraft.trim()
+                  ? `✅ Đã lưu Azure Speech F0 (${azureRegionDraft}) cho gia đình!`
+                  : 'Đã gỡ Azure Speech Key — quay về Gemini Audio / Offline.'
+              );
+            }}
+          >
+            💾 Lưu Azure F0
+          </button>
+        </div>
+        <div style={{ fontSize: 11, color: 'var(--muted)', marginTop: 4 }}>
+          {azureSpeechConfig?.key
+            ? `✓ Đang bật Azure F0 (${azureSpeechConfig.region}) — chấm tới từng âm vị IPA`
+            : 'Chưa cài Azure F0 — hệ thống tự dùng Wav2Vec2 Offline (nếu bật) hoặc Gemini Audio.'}
+        </div>
       </div>
 
       {/* Admin/Owner Shared Community Key Pool */}
@@ -649,6 +747,7 @@ export default function StudyTab({
           incomingSharedPhoto={incomingSharedPhoto}
           onClearIncomingSharedPhoto={onClearIncomingSharedPhoto}
           effectiveKeyPool={effectiveKeyPool}
+          azureSpeechConfig={azureSpeechConfig}
           onOpenAiKeySettings={() => {
             changeSubTab('tkb');
             setOpenSection('tkb');
