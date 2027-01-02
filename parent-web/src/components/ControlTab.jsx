@@ -150,21 +150,21 @@ export default function ControlTab({
     ? {
         bg: 'rgba(34,197,94,.13)',
         border: 'rgba(34,197,94,.5)',
-        color: '#86efac',
+        color: 'var(--accent-green-text)',
         title: `🔓 ĐANG MỞ KHÓA SẠCH (${devicesSnapshot.length}/${devicesSnapshot.length} máy)`
       }
     : fullLockedCount > 0
       ? {
           bg: 'rgba(244,63,94,.13)',
           border: 'rgba(244,63,94,.55)',
-          color: '#fda4af',
+          color: 'var(--accent-red-text)',
           title: `⛔ ĐANG KHÓA TOÀN PHẦN (${fullLockedCount}/${devicesSnapshot.length} máy)`
         }
       : partialLockedCount > 0
         ? {
             bg: 'rgba(245,158,11,.13)',
             border: 'rgba(245,158,11,.5)',
-            color: '#fcd34d',
+            color: 'var(--accent-amber-text)',
             title: `🔒 ĐANG KHÓA 1 PHẦN (${totalLockedItemsAll} mục đang khóa)`
           }
         : {
@@ -188,6 +188,13 @@ export default function ControlTab({
     setPendingAction({ label: actionLabel, at: Date.now() });
     await onSendCommandToDevices(devIds, { type: 'CLEAN_UNLOCK', minutes });
     notify(`🔓 ${actionLabel} — Đã tắt toàn bộ cảnh báo & nhắc học!`);
+  };
+
+  const handleExtendDevice = async (devIds, minutes, targetLabel) => {
+    const actionLabel = `Gia hạn +${minutes}p (${targetLabel})`;
+    setPendingAction({ label: actionLabel, at: Date.now() });
+    await onSendCommandToDevices(devIds, { type: 'DEVICE_BONUS', minutes });
+    notify(`⏱️ ${actionLabel}!`);
   };
 
   const handleCancelCleanUnlock = async (targetIds) => {
@@ -240,7 +247,7 @@ export default function ControlTab({
 
       {isWarningVisible && (
         <div className="card compact-card" style={{ borderColor: 'rgba(244,63,94,.75)', background: 'rgba(244,63,94,.12)' }}>
-          <b style={{ fontSize: 14, color: '#fda4af', display: 'block', marginBottom: 8 }}>
+          <b style={{ fontSize: 14, color: 'var(--accent-red-text)', display: 'block', marginBottom: 8 }}>
             💌 Đang hiện lời nhắc Bố/Mẹ trên {selectedTypeLabel}
           </b>
           <div className="row" style={{ gap: 6 }}>
@@ -271,7 +278,7 @@ export default function ControlTab({
         <div className="card compact-card" style={{ borderColor: 'rgba(245,158,11,.45)', background: 'rgba(245,158,11,.08)' }}>
           <div className="row" style={{ justifyContent: 'space-between', alignItems: 'center', gap: 8 }}>
             <div style={{ flex: 1, minWidth: 160 }}>
-              <b style={{ fontSize: 13.5, color: '#fcd34d' }}>🔔 Nhận thông báo khi con mở TV / có bài học mới</b>
+              <b style={{ fontSize: 13.5, color: 'var(--accent-amber-text)' }}>🔔 Nhận thông báo khi con mở TV / có bài học mới</b>
               <div style={{ fontSize: 11.5, color: 'var(--muted)' }}>Bật 1 chạm trên điện thoại này.</div>
             </div>
             <button className="sm primary" onClick={onEnablePhoneNotifs}>🔔 Bật ngay</button>
@@ -279,6 +286,8 @@ export default function ControlTab({
         </div>
       )}
 
+      <div className="control-desktop-grid">
+      <div className="control-desktop-col">
       {/* ==================== 1. AI TỰ ĐỘNG THEO HOÀN CẢNH ==================== */}
       <div className="card compact-card" style={{ borderColor: autoContext?.enabled ? 'rgba(56,189,248,.55)' : 'var(--border)' }}>
         <div className="row" style={{ justifyContent: 'space-between', marginBottom: autoContext?.enabled ? 8 : 0 }}>
@@ -369,9 +378,10 @@ export default function ControlTab({
           </div>
         </div>
 
-        {/* 2 Clear Primary Buttons */}
+        {/* 2 Clear Primary Buttons: Lock & Clean Unlock */}
         <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 8 }}>
           <button
+            type="button"
             className="qtile danger"
             style={{
               width: '100%',
@@ -380,37 +390,58 @@ export default function ControlTab({
             }}
             onClick={handleLockAll}
           >
-            <span className="qtile-ic">⛔</span>
+            <span className="qtile-ic" aria-hidden="true">⛔</span>
             <b>{fullLockedCount > 0 ? 'Đang khóa toàn phần' : (allDevIds.length > 1 ? 'Khóa toàn phần' : 'Khóa toàn màn hình')}</b>
             <small>{fullLockedCount > 0 ? 'Bấm để khóa lại ngay' : 'Khóa toàn bộ màn hình'}</small>
           </button>
 
           {anyCleanUnlock ? (
             <button
-              className="qtile"
+              type="button"
+              className="qtile cyan"
               style={{
                 width: '100%',
-                padding: '12px 8px',
-                borderColor: 'rgba(56,189,248,.65)',
-                background: 'rgba(56,189,248,.16)'
+                padding: '12px 8px'
               }}
               onClick={() => handleCancelCleanUnlock()}
             >
-              <span className="qtile-ic">🛡️</span>
+              <span className="qtile-ic" aria-hidden="true">🛡️</span>
               <b>Bật lại khóa</b>
               <small>Thoát chế độ mở sạch</small>
             </button>
           ) : (
             <button
+              type="button"
               className="qtile ok"
               style={{ width: '100%', padding: '12px 8px' }}
               onClick={() => handleCleanUnlock(allDevIds, 0, 'Tự do')}
             >
-              <span className="qtile-ic">🔓</span>
+              <span className="qtile-ic" aria-hidden="true">🔓</span>
               <b>{t('Mở khóa sạch', 'Clean Unlock')}</b>
               <small>Mở tự do &amp; tắt cảnh báo</small>
             </button>
           )}
+        </div>
+
+        {/* Clear Quick Extend Strip (+15m / +30m / +60m) */}
+        <div className="extend-strip">
+          <span className="extend-strip-label">⏱️ {t('Gia hạn nhanh:', 'Quick Extend:')}</span>
+          <div className="extend-strip-btns">
+            {[15, 30, 60].map((min) => (
+              <button
+                key={min}
+                type="button"
+                className="sm cyan"
+                onClick={() => handleExtendDevice(
+                  selectedDevId ? [selectedDevId] : allDevIds,
+                  min,
+                  selectedDevId ? selectedTypeLabel : 'Tất cả máy'
+                )}
+              >
+                +{min}p
+              </button>
+            ))}
+          </div>
         </div>
 
         {/* Instant Pending Action Feedback */}
@@ -578,6 +609,15 @@ export default function ControlTab({
                 </div>
                 <div className="row" style={{ gap: 4, flexShrink: 0 }}>
                   <button
+                    type="button"
+                    className="sm cyan"
+                    style={{ padding: '4px 8px', fontSize: 11.5 }}
+                    onClick={() => handleExtendDevice([d.deviceId], 15, d.name)}
+                  >
+                    +15p
+                  </button>
+                  <button
+                    type="button"
                     className="sm danger"
                     style={{ padding: '4px 8px', fontSize: 11.5 }}
                     onClick={() => {
@@ -590,6 +630,7 @@ export default function ControlTab({
                   </button>
                   {d.cleanUnlockActive ? (
                     <button
+                      type="button"
                       className="sm cyan"
                       style={{ padding: '4px 8px', fontSize: 11.5 }}
                       onClick={() => handleCancelCleanUnlock([d.deviceId])}
@@ -598,6 +639,7 @@ export default function ControlTab({
                     </button>
                   ) : (
                     <button
+                      type="button"
                       className="sm ok"
                       style={{ padding: '4px 8px', fontSize: 11.5 }}
                       onClick={() => handleCleanUnlock([d.deviceId], 0, d.name)}
@@ -652,6 +694,8 @@ export default function ControlTab({
         </div>
       )}
 
+      </div>
+      <div className="control-desktop-col">
       {/* ==================== 4. TỔNG THỜI GIAN SỬ DỤNG (DRILL-DOWN 3 TẦNG) ==================== */}
       <div className="card compact-card">
         <div className="row" style={{ justifyContent: 'space-between', marginBottom: 10 }}>
@@ -848,7 +892,7 @@ export default function ControlTab({
                 🎬 ĐANG PHÁT ({liveNowPlayingDev.icon} {liveNowPlayingDev.name})
               </div>
               <div style={{ fontWeight: 700, fontSize: 13, marginTop: 2 }}>{liveNowPlayingDev.nowPlaying.title || '(Video)'}</div>
-              {liveNowPlayingDev.nowPlaying.channel && <div style={{ fontSize: 11.5, color: '#fcd34d' }}>📺 {liveNowPlayingDev.nowPlaying.channel}</div>}
+              {liveNowPlayingDev.nowPlaying.channel && <div style={{ fontSize: 11.5, color: 'var(--accent-amber-text)' }}>📺 {liveNowPlayingDev.nowPlaying.channel}</div>}
             </div>
             {liveNowPlayingDev.nowPlaying.channel && (
               <button className="sm danger" onClick={() => onQuickBlockChannel(liveNowPlayingDev.nowPlaying.channel)}>🚫 Chặn</button>
@@ -875,6 +919,8 @@ export default function ControlTab({
           </div>
         </div>
       )}
+      </div>
+      </div>
     </>
   );
 }

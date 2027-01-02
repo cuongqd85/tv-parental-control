@@ -697,7 +697,7 @@ export default function KidTutorPanel({
             </div>
           </div>
         ) : (
-          <div style={{ fontSize: 13, color: '#86efac', fontWeight: 700, marginBottom: 8 }}>
+          <div style={{ fontSize: 13, color: 'var(--accent-green-text)', fontWeight: 700, marginBottom: 8 }}>
             🎉 Tuyệt vời! Không phát hiện lỗi đáng kể.
           </div>
         )}
@@ -775,7 +775,7 @@ export default function KidTutorPanel({
           <div style={{ fontSize: 11.5, color: 'var(--muted)', lineHeight: 1.45 }}>
             {lessonCtx.selectedLesson.viHomework && <div>📌 <b>BTVN:</b> {lessonCtx.selectedLesson.viHomework}</div>}
             {lessonCtx.selectedLesson.childComment && (
-              <div style={{ color: '#fcd34d' }}>🌟 <b>Cô nhắc:</b> {lessonCtx.selectedLesson.childComment}</div>
+              <div style={{ color: 'var(--accent-amber-text)' }}>🌟 <b>Cô nhắc:</b> {lessonCtx.selectedLesson.childComment}</div>
             )}
           </div>
         )}
@@ -823,7 +823,7 @@ export default function KidTutorPanel({
       )}
 
       {errorMsg && (
-        <div className="card compact-card" style={{ borderColor: 'rgba(244,63,94,.6)', background: 'rgba(244,63,94,.1)', color: '#fda4af', fontSize: 12.5 }}>
+        <div className="card compact-card" style={{ borderColor: 'rgba(244,63,94,.6)', background: 'rgba(244,63,94,.1)', color: 'var(--accent-red-text)', fontSize: 12.5 }}>
           ⚠️ {errorMsg}
         </div>
       )}
@@ -893,7 +893,7 @@ export default function KidTutorPanel({
                     </div>
                     <div style={{ fontSize: isKidView ? 15.5 : 14, fontWeight: 700, marginBottom: 3 }}>{q.prompt}</div>
                     {q.promptVi && <div style={{ fontSize: 12, color: 'var(--muted)', marginBottom: 6 }}>{q.promptVi}</div>}
-                    {hintOpen && <div style={{ fontSize: 12, color: '#fcd34d', marginBottom: 6 }}>💡 {q.hint}</div>}
+                    {hintOpen && <div style={{ fontSize: 12, color: 'var(--accent-amber-text)', marginBottom: 6 }}>💡 {q.hint}</div>}
 
                     {q.type === 'mcq' && q.options.length > 0 ? (
                       <div style={{ display: 'flex', flexDirection: 'column', gap: 5 }}>
@@ -924,7 +924,7 @@ export default function KidTutorPanel({
                     )}
 
                     {resItem && (
-                      <div style={{ marginTop: 7, fontSize: 12.5, lineHeight: 1.45, color: resItem.isCorrect ? '#86efac' : '#fda4af' }}>
+                      <div style={{ marginTop: 7, fontSize: 12.5, lineHeight: 1.45, color: resItem.isCorrect ? 'var(--accent-green-text)' : 'var(--accent-red-text)' }}>
                         <b>{resItem.isCorrect ? '✅ Đúng rồi!' : `❌ Chưa đúng — Đáp án: ${resItem.correctAnswer}`}</b>
                         {resItem.explanationVi && <div style={{ color: 'var(--text)', marginTop: 2 }}>💡 {resItem.explanationVi}</div>}
                       </div>
@@ -1247,7 +1247,7 @@ export default function KidTutorPanel({
           )}
 
           {isRecording && (
-            <div style={{ marginTop: 8, fontSize: 12.5, color: '#fcd34d', textAlign: 'center' }}>
+            <div style={{ marginTop: 8, fontSize: 12.5, color: 'var(--accent-amber-text)', textAlign: 'center' }}>
               🔴 Đang lắng nghe giọng nói... {liveTranscript ? <i>“{liveTranscript}”</i> : '(nói to và rõ nhé!)'}
             </div>
           )}
@@ -1375,10 +1375,10 @@ export default function KidTutorPanel({
                 <div style={{ padding: '8px 10px', borderRadius: 9, background: 'rgba(56,189,248,.1)', border: '1px solid rgba(56,189,248,.4)', fontSize: 12, marginBottom: 8 }}>
                   <div><b>🧩 Wav2Vec2 ONNX Offline (độ tương đồng IPA: {speakingResult.acousticReport.accuracyScore}%)</b></div>
                   {speakingResult.acousticReport.targetIpa && (
-                    <div style={{ marginTop: 3 }}>🎯 IPA chuẩn: <span style={{ color: '#86efac' }}>{speakingResult.acousticReport.targetIpa}</span></div>
+                    <div style={{ marginTop: 3 }}>🎯 IPA chuẩn: <span style={{ color: 'var(--accent-green-text)' }}>{speakingResult.acousticReport.targetIpa}</span></div>
                   )}
                   <div style={{ marginTop: 2 }}>
-                    👂 Thực tế nghe được: <span style={{ color: '#fcd34d' }}>/{speakingResult.acousticReport.rawIpaHeard || '—'}/</span>
+                    👂 Thực tế nghe được: <span style={{ color: 'var(--accent-amber-text)' }}>/{speakingResult.acousticReport.rawIpaHeard || '—'}/</span>
                   </div>
                 </div>
               )}
@@ -1425,7 +1425,7 @@ export default function KidTutorPanel({
                               🔊 Nghe
                             </button>
                           </div>
-                          {!isGood && sf.issueVi && <div style={{ color: '#fcd34d', marginTop: 2 }}>⚠️ {sf.issueVi}</div>}
+                          {!isGood && sf.issueVi && <div style={{ color: 'var(--accent-amber-text)', marginTop: 2 }}>⚠️ {sf.issueVi}</div>}
                           {!isGood && sf.howToSayVi && <div style={{ color: 'var(--text)', marginTop: 2 }}>💡 {sf.howToSayVi}</div>}
                         </div>
                       );

@@ -104,7 +104,7 @@ export default function WeeklyStatsPanel({ tvState, deviceIcon, deviceTypeLabel 
             {[0, 0.5, 1].map((ratio) => {
               const y = padTop + chartH * (1 - ratio);
               return (
-                <line key={ratio} x1={10} x2={svgW - 10} y1={y} y2={y} stroke="#1e293b" strokeDasharray={ratio === 0 ? undefined : '4 4'} strokeWidth={1} />
+                <line key={ratio} x1={10} x2={svgW - 10} y1={y} y2={y} stroke="var(--border)" strokeDasharray={ratio === 0 ? undefined : '4 4'} strokeWidth={1} />
               );
             })}
 
@@ -123,14 +123,14 @@ export default function WeeklyStatsPanel({ tvState, deviceIcon, deviceTypeLabel 
                   {isSelected && (
                     <rect x={x - 5} y={padTop - 4} width={barW + 10} height={chartH + 8} rx={10} fill="rgba(56,189,248,0.09)" stroke="rgba(56,189,248,0.45)" strokeWidth={1.2} />
                   )}
-                  <text x={cx} y={Math.max(14, y - 7)} textAnchor="middle" fontSize="11" fontWeight="700" fill={isSelected ? '#f8fafc' : '#94a3b8'}>
+                  <text x={cx} y={Math.max(14, y - 7)} textAnchor="middle" fontSize="11" fontWeight="700" fill={isSelected ? 'var(--text)' : 'var(--muted)'}>
                     {fmtShortDuration(day.totalSeconds)}
                   </text>
                   <rect x={x} y={y} width={barW} height={h} rx={7} fill={fill} />
-                  <text x={cx} y={padTop + chartH + 18} textAnchor="middle" fontSize="12" fontWeight={isSelected || isToday ? '800' : '600'} fill={info.isWeekend ? '#fcd34d' : isSelected ? '#38bdf8' : '#e2e8f0'}>
+                  <text x={cx} y={padTop + chartH + 18} textAnchor="middle" fontSize="12" fontWeight={isSelected || isToday ? '800' : '600'} fill={info.isWeekend ? 'var(--accent-amber-text)' : isSelected ? 'var(--accent-cyan-text)' : 'var(--text)'}>
                     {isToday ? 'Hôm nay' : info.dow}
                   </text>
-                  <text x={cx} y={padTop + chartH + 34} textAnchor="middle" fontSize="10.5" fill="#94a3b8">
+                  <text x={cx} y={padTop + chartH + 34} textAnchor="middle" fontSize="10.5" fill="var(--muted)">
                     {info.shortDate}
                   </text>
                 </g>
@@ -177,7 +177,7 @@ export default function WeeklyStatsPanel({ tvState, deviceIcon, deviceTypeLabel 
             return (
               <div key={app.packageName || idx} className="top-app-row">
                 <div className="top-app-head">
-                  <b style={{ color: idx === 0 ? '#fcd34d' : 'var(--text)' }}>#{idx + 1} {app.appName}</b>
+                  <b style={{ color: idx === 0 ? 'var(--accent-amber-text)' : 'var(--text)' }}>#{idx + 1} {app.appName}</b>
                   <b style={{ color: 'var(--cyan)' }}>{fmtDuration(app.usedSeconds)}</b>
                 </div>
                 <div className="bar-bg" style={{ marginBottom: 0 }}>

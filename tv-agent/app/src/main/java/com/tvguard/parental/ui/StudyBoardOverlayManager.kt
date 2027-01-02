@@ -224,11 +224,11 @@ object StudyBoardOverlayManager {
         }
     }
 
-    private fun focusableBtnBg(ctx: Context, normalFill: Int, focusFill: Int, borderNormal: Int, radiusDp: Int = 10): StateListDrawable {
+    private fun focusableBtnBg(ctx: Context, normalFill: Int, focusFill: Int, borderNormal: Int, radiusDp: Int = 12): StateListDrawable {
         val focused = GradientDrawable().apply {
             setColor(focusFill)
             cornerRadius = dp(ctx, radiusDp).toFloat()
-            setStroke(dp(ctx, 2), Color.WHITE)
+            setStroke(dp(ctx, 4), Color.parseColor("#7DD3FC"))
         }
         val normal = GradientDrawable().apply {
             setColor(normalFill)
@@ -358,9 +358,15 @@ object StudyBoardOverlayManager {
         wrapper.isFocusable = true
         wrapper.isFocusableInTouchMode = true
 
+        val isTablet = com.tvguard.parental.util.DeviceProfile.isTablet(ctx)
         val root = LinearLayout(ctx).apply {
             orientation = LinearLayout.VERTICAL
-            setPadding(dp(ctx, 20), dp(ctx, 12), dp(ctx, 20), dp(ctx, 10))
+            if (isTablet) {
+                setPadding(dp(ctx, 20), dp(ctx, 14), dp(ctx, 20), dp(ctx, 14))
+            } else {
+                // 5% overscan safe margin for living-room 10-foot TVs
+                setPadding(dp(ctx, 48), dp(ctx, 28), dp(ctx, 48), dp(ctx, 28))
+            }
         }
         wrapper.addView(root, FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT))
 
@@ -372,7 +378,7 @@ object StudyBoardOverlayManager {
         val clockTv = TextView(ctx).apply {
             text = "⏰ $clockStr  •  ${dateStr.replaceFirstChar { it.uppercase() }}"
             setTextColor(Color.WHITE)
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 20f)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, if (isTablet) 19f else 22f)
             setTypeface(null, Typeface.BOLD)
         }
         topBar.addView(clockTv, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
@@ -385,10 +391,10 @@ object StudyBoardOverlayManager {
         topBar.addView(TextView(ctx).apply {
             text = if (isLate) TvStrings.t("🚨 ĐÃ MUỘN — ĐI NGỦ SỚM", "🚨 LATE — BEDTIME") else scopeBadgeText
             setTextColor(if (isLate) Color.parseColor("#FEF08A") else Color.parseColor("#E0F2FE"))
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, if (isTablet) 13f else 16f)
             setTypeface(null, Typeface.BOLD)
             background = roundedBg(if (isLate) Color.parseColor("#991B1B") else Color.parseColor("#1D4ED8"), Color.parseColor("#60A5FA"), 20, 1, ctx)
-            setPadding(dp(ctx, 12), dp(ctx, 5), dp(ctx, 12), dp(ctx, 5))
+            setPadding(dp(ctx, 14), dp(ctx, 6), dp(ctx, 14), dp(ctx, 6))
         })
 
         if (totalPages > 1) {
@@ -415,7 +421,7 @@ object StudyBoardOverlayManager {
             text = if (requirePinToDismiss) TvStrings.t("🔒 Đóng (PIN)", "🔒 Close (PIN)") else TvStrings.t("▶ Đóng", "▶ Close")
             isAllCaps = false
             setTextColor(Color.WHITE)
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, if (isTablet) 14f else 18f)
             setTypeface(null, Typeface.BOLD)
             background = focusableBtnBg(
                 ctx,
@@ -423,11 +429,11 @@ object StudyBoardOverlayManager {
                 Color.parseColor("#22C55E"),
                 if (requirePinToDismiss) Color.parseColor("#FACC15") else Color.parseColor("#4ADE80")
             )
-            setPadding(dp(ctx, 12), dp(ctx, 4), dp(ctx, 12), dp(ctx, 4))
+            setPadding(dp(ctx, 16), dp(ctx, 6), dp(ctx, 16), dp(ctx, 6))
             isFocusable = true
             setOnClickListener { requestDismiss() }
         }
-        topBar.addView(btnCloseRef, LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, dp(ctx, 36)).apply {
+        topBar.addView(btnCloseRef, LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, dp(ctx, if (isTablet) 40 else 48)).apply {
             leftMargin = dp(ctx, 8)
         })
         root.addView(topBar, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply {
@@ -459,10 +465,10 @@ object StudyBoardOverlayManager {
         root.addView(TextView(ctx).apply {
             text = "💬 $bannerMsg   •   🎮 $navHint"
             setTextColor(Color.parseColor("#FEF08A"))
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, if (isTablet) 13.5f else 18f)
             setTypeface(null, Typeface.BOLD)
             background = roundedBg(Color.parseColor("#CC0F172A"), Color.parseColor("#66FACC15"), 10, 1, ctx)
-            setPadding(dp(ctx, 12), dp(ctx, 6), dp(ctx, 12), dp(ctx, 6))
+            setPadding(dp(ctx, 14), dp(ctx, 8), dp(ctx, 14), dp(ctx, 8))
             maxLines = 1
             ellipsize = TextUtils.TruncateAt.END
         }, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply {

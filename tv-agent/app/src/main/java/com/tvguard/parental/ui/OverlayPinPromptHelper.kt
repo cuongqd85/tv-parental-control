@@ -90,7 +90,7 @@ class OverlayPinPromptHelper(
                 "🔒 Enter Parent PIN to dismiss notice"
             )
             setTextColor(Color.WHITE)
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 18f)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, if (isTablet) 18f else 21f)
             setTypeface(null, Typeface.BOLD)
             gravity = Gravity.CENTER
         }
@@ -111,8 +111,8 @@ class OverlayPinPromptHelper(
                     "↑ ↓ change row  •  ← Left | OK Center | → Right (stealth)  •  BACK erase"
                 )
             }
-            setTextColor(Color.parseColor("#94A3B8"))
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f)
+            setTextColor(Color.parseColor("#CBD5E1"))
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, if (isTablet) 13f else 16f)
             gravity = Gravity.CENTER
         }
         card.addView(tvHint, LinearLayout.LayoutParams(
@@ -123,7 +123,7 @@ class OverlayPinPromptHelper(
         val dots = TextView(context).apply {
             text = if (isLegacyDpadOnly) "_ _ _ _" else "○ ○ ○ ○"
             setTextColor(Color.parseColor("#38BDF8"))
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 28f)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, if (isTablet) 28f else 32f)
             setTypeface(null, Typeface.BOLD)
             gravity = Gravity.CENTER
             background = GradientDrawable().apply {
@@ -223,14 +223,14 @@ class OverlayPinPromptHelper(
                 gravity = Gravity.CENTER
                 typeface = Typeface.MONOSPACE
                 setTypeface(Typeface.MONOSPACE, Typeface.BOLD)
-                setTextSize(TypedValue.COMPLEX_UNIT_SP, 19f)
+                setTextSize(TypedValue.COMPLEX_UNIT_SP, 22f)
                 isFocusable = false
             }
             rowsColumn.addView(tv, LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT,
-                dp(46)
+                dp(52)
             ).apply {
-                if (i < 3) bottomMargin = dp(7)
+                if (i < 3) bottomMargin = dp(8)
             })
             createdRows.add(tv)
         }
@@ -255,7 +255,7 @@ class OverlayPinPromptHelper(
         val tvLegend = TextView(context).apply {
             text = TvStrings.t("↑ ↓ đổi hàng\n← ● → chọn số", "↑ ↓ row\n← ● → pick")
             setTextColor(Color.parseColor("#38BDF8"))
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 16f)
             setTypeface(null, Typeface.BOLD)
             gravity = Gravity.CENTER
         }
@@ -289,9 +289,9 @@ class OverlayPinPromptHelper(
             "          0          "
         )
         val activeBg = GradientDrawable().apply {
-            setColor(Color.parseColor("#1D3B63"))
+            setColor(Color.parseColor("#1E3A6E"))
             cornerRadius = dp(12).toFloat()
-            setStroke(dp(2), Color.parseColor("#38BDF8"))
+            setStroke(dp(3), Color.parseColor("#7DD3FC"))
         }
         val inactiveBg = GradientDrawable().apply {
             setColor(Color.parseColor("#162138"))
@@ -588,12 +588,12 @@ class OverlayPinPromptHelper(
     private fun buildKeyDrawable(normalFill: Int, focusFill: Int, borderNormal: Int, borderFocus: Int): StateListDrawable {
         val focused = GradientDrawable().apply {
             setColor(focusFill)
-            cornerRadius = dp(10).toFloat()
-            setStroke(dp(2), borderFocus)
+            cornerRadius = dp(12).toFloat()
+            setStroke(dp(4), Color.parseColor("#7DD3FC").takeIf { borderFocus == Color.WHITE } ?: borderFocus)
         }
         val normal = GradientDrawable().apply {
             setColor(normalFill)
-            cornerRadius = dp(10).toFloat()
+            cornerRadius = dp(12).toFloat()
             setStroke(dp(1), borderNormal)
         }
         return StateListDrawable().apply {

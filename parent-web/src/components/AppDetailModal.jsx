@@ -19,6 +19,15 @@ export default function AppDetailModal({ app, onClose, onSave, onSendCommand, no
     setCustomPin('');
   }, [app]);
 
+  useEffect(() => {
+    if (!app) return undefined;
+    const onKeyDown = (e) => {
+      if (e.key === 'Escape') onClose();
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [app, onClose]);
+
   if (!app) return null;
 
   const handleSave = async () => {
@@ -41,13 +50,13 @@ export default function AppDetailModal({ app, onClose, onSave, onSendCommand, no
 
   return (
     <div className="modal-backdrop" onClick={(e) => { if (e.target === e.currentTarget) onClose(); }}>
-      <div className="modal">
+      <div className="modal" role="dialog" aria-modal="true" aria-labelledby="app-modal-title">
         <div className="row" style={{ justifyContent: 'space-between', marginBottom: 14 }}>
           <div>
-            <h3 style={{ margin: 0 }}>{app.appName}</h3>
+            <h3 id="app-modal-title" style={{ margin: 0 }}>{app.appName}</h3>
             <div style={{ fontSize: 11.5, color: 'var(--muted)' }}>{app.packageName}</div>
           </div>
-          <button className="sm ghost" onClick={onClose}>✕ Đóng</button>
+          <button className="sm ghost" onClick={onClose} aria-label="Đóng hộp thoại">✕ Đóng</button>
         </div>
 
         <div className="field">
@@ -84,7 +93,7 @@ export default function AppDetailModal({ app, onClose, onSave, onSendCommand, no
         {weekendOn && (
           <div className="schedule-box weekend">
             <div className="field" style={{ marginBottom: 0 }}>
-              <label style={{ color: '#fcd34d' }}>Giới hạn T7–CN (phút/ngày, 0 = tự do)</label>
+              <label style={{ color: 'var(--accent-amber-text)' }}>Giới hạn T7–CN (phút/ngày, 0 = tự do)</label>
               <div className="row">
                 <input type="number" min={0} max={1440} value={weekendLimit} onChange={(e) => setWeekendLimit(e.target.value)} style={{ width: 96, fontWeight: 700 }} />
                 {[0, 30, 60, 90, 120].map((m) => (
@@ -97,7 +106,7 @@ export default function AppDetailModal({ app, onClose, onSave, onSendCommand, no
 
         <div className="row" style={{ justifyContent: 'space-between', marginBottom: 12, padding: '10px 12px', background: 'rgba(34,197,94,.08)', border: '1px solid rgba(34,197,94,.3)', borderRadius: 11 }}>
           <div>
-            <b style={{ fontSize: 13.5, color: '#86efac' }}>📚 Ứng dụng học tập (Miễn trừ)</b>
+            <b style={{ fontSize: 13.5, color: 'var(--accent-green-text)' }}>📚 Ứng dụng học tập (Miễn trừ)</b>
             <div style={{ fontSize: 12, color: 'var(--muted)' }}>Luôn mở trong Giờ học & không tính vào giờ xem chung</div>
           </div>
           <label className="switch">

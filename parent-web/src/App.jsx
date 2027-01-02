@@ -290,7 +290,10 @@ export default function App() {
   }, [webPushEnabled, webPushSound]);
 
   useEffect(() => {
-    document.body.classList.toggle('theme-light', uiTheme === 'light');
+    const isLight = uiTheme === 'light';
+    document.body.classList.toggle('theme-light', isLight);
+    const metaTheme = document.querySelector('meta[name="theme-color"]');
+    if (metaTheme) metaTheme.setAttribute('content', isLight ? '#f2f2f7' : '#090e1a');
     try { localStorage.setItem('tvguard_ui_theme', uiTheme); } catch {}
   }, [uiTheme]);
 
@@ -1702,7 +1705,7 @@ export default function App() {
             </button>
             <button
               className="sm"
-              style={{ padding: '5px 9px', fontSize: 13, background: 'rgba(245,158,11,.18)', borderColor: 'rgba(251,191,36,.45)', color: '#fde68a' }}
+              style={{ padding: '5px 9px', fontSize: 13, background: 'rgba(245,158,11,.18)', borderColor: 'rgba(251,191,36,.45)', color: 'var(--accent-gold-text)' }}
               title={t('Ủng hộ tác giả (Support Hub)', 'Support the author')}
               onClick={openDonatePopup}
             >
@@ -1800,7 +1803,7 @@ export default function App() {
           {tvState?.pendingRequest?.packageName && (
             <div className="card" style={{ borderColor: 'var(--amber)', background: 'rgba(245,158,11,.15)' }}>
               <div className="row" style={{ justifyContent: 'space-between' }}>
-                <b style={{ color: '#fcd34d', fontSize: 14.5 }}>🙋 Xin thêm giờ: {tvState.pendingRequest.appName || tvState.pendingRequest.packageName}</b>
+                <b style={{ color: 'var(--accent-amber-text)', fontSize: 14.5 }}>🙋 Xin thêm giờ: {tvState.pendingRequest.appName || tvState.pendingRequest.packageName}</b>
                 <div className="row">
                   <button className="sm ok" onClick={() => { sendCommand({ type: 'RESOLVE_REQUEST', approve: true, minutes: 15 }); notify('Đã duyệt +15p!'); }}>✅ +15p</button>
                   <button className="sm ok" onClick={() => { sendCommand({ type: 'RESOLVE_REQUEST', approve: true, minutes: 30 }); notify('Đã duyệt +30p!'); }}>✅ +30p</button>
@@ -2075,8 +2078,14 @@ export default function App() {
               ['warning', '🤖', t('AI & Lọc', 'AI & Filter')],
               ['settings', '⚙️', t('Cài đặt', 'Settings')]
             ].map(([k, ic, lbl]) => (
-              <button key={k} className={`bottom-nav-btn ${tab === k ? 'active' : ''}`} onClick={() => setTab(k)}>
-                <span className="bnav-icon">{ic}</span>
+              <button
+                key={k}
+                type="button"
+                aria-current={tab === k ? 'page' : undefined}
+                className={`bottom-nav-btn ${tab === k ? 'active' : ''}`}
+                onClick={() => setTab(k)}
+              >
+                <span className="bnav-icon" aria-hidden="true">{ic}</span>
                 <span className="bnav-lbl">{lbl}</span>
               </button>
             ))}

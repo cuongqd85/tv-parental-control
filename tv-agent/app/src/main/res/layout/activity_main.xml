@@ -4,10 +4,10 @@
     android:layout_height="match_parent"
     android:background="@color/bg_dark"
     android:orientation="vertical"
-    android:paddingStart="36dp"
-    android:paddingTop="24dp"
-    android:paddingEnd="36dp"
-    android:paddingBottom="24dp">
+    android:paddingStart="48dp"
+    android:paddingTop="28dp"
+    android:paddingEnd="48dp"
+    android:paddingBottom="28dp">
 
     <!-- Header -->
     <LinearLayout
@@ -34,17 +34,17 @@
                 android:layout_height="wrap_content"
                 android:text="TV Guard — Kiểm soát ứng dụng"
                 android:textColor="@color/text_primary"
-                android:textSize="22sp"
+                android:textSize="26sp"
                 android:textStyle="bold" />
 
             <TextView
                 android:id="@+id/tvStatusLine"
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
-                android:layout_marginTop="2dp"
+                android:layout_marginTop="4dp"
                 android:text="Đang kiểm tra trạng thái..."
                 android:textColor="@color/text_secondary"
-                android:textSize="13sp" />
+                android:textSize="18sp" />
         </LinearLayout>
 
         <TextView
@@ -52,13 +52,13 @@
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
             android:background="@drawable/bg_pill"
-            android:paddingStart="14dp"
-            android:paddingTop="8dp"
-            android:paddingEnd="14dp"
-            android:paddingBottom="8dp"
+            android:paddingStart="16dp"
+            android:paddingTop="10dp"
+            android:paddingEnd="16dp"
+            android:paddingBottom="10dp"
             android:text="Web LAN: ..."
             android:textColor="@color/accent_cyan"
-            android:textSize="13sp"
+            android:textSize="18sp"
             android:textStyle="bold" />
     </LinearLayout>
 
@@ -73,64 +73,64 @@
         <Button
             android:id="@+id/btnQuickDeviceLimit"
             android:layout_width="0dp"
-            android:layout_height="52dp"
-            android:layout_marginEnd="8dp"
+            android:layout_height="62dp"
+            android:layout_marginEnd="10dp"
             android:layout_weight="1"
             android:background="@drawable/bg_button_selector"
             android:focusable="true"
-            android:paddingStart="10dp"
-            android:paddingEnd="10dp"
+            android:paddingStart="12dp"
+            android:paddingEnd="12dp"
             android:text="⏱️ Tổng giờ máy: Tự do"
             android:textAllCaps="false"
             android:textColor="@color/accent_cyan"
-            android:textSize="13sp"
+            android:textSize="18sp"
             android:textStyle="bold" />
 
         <Button
             android:id="@+id/btnBedtime"
             android:layout_width="0dp"
-            android:layout_height="52dp"
-            android:layout_marginEnd="8dp"
+            android:layout_height="62dp"
+            android:layout_marginEnd="10dp"
             android:layout_weight="1"
             android:background="@drawable/bg_button_selector"
             android:focusable="true"
-            android:paddingStart="10dp"
-            android:paddingEnd="10dp"
+            android:paddingStart="12dp"
+            android:paddingEnd="12dp"
             android:text="🌙 Giờ cấm: TẮT"
             android:textAllCaps="false"
             android:textColor="@color/text_primary"
-            android:textSize="13sp"
+            android:textSize="18sp"
             android:textStyle="bold" />
 
         <Button
             android:id="@+id/btnQuickWarning"
             android:layout_width="0dp"
-            android:layout_height="52dp"
-            android:layout_marginEnd="8dp"
+            android:layout_height="62dp"
+            android:layout_marginEnd="10dp"
             android:layout_weight="1"
             android:background="@drawable/bg_button_selector"
             android:focusable="true"
-            android:paddingStart="10dp"
-            android:paddingEnd="10dp"
+            android:paddingStart="12dp"
+            android:paddingEnd="12dp"
             android:text="📣 Cảnh báo: 15p (Khóa 1p)"
             android:textAllCaps="false"
             android:textColor="@color/accent_amber"
-            android:textSize="13sp"
+            android:textSize="18sp"
             android:textStyle="bold" />
 
         <Button
             android:id="@+id/btnQuickSafeSocial"
             android:layout_width="0dp"
-            android:layout_height="52dp"
+            android:layout_height="62dp"
             android:layout_weight="1"
             android:background="@drawable/bg_button_selector"
             android:focusable="true"
-            android:paddingStart="10dp"
-            android:paddingEnd="10dp"
+            android:paddingStart="12dp"
+            android:paddingEnd="12dp"
             android:text="💬 An toàn MXH: BẬT"
             android:textAllCaps="false"
             android:textColor="@color/accent_green"
-            android:textSize="13sp"
+            android:textSize="18sp"
             android:textStyle="bold" />
     </LinearLayout>
 
@@ -150,99 +150,99 @@
             <Button
                 android:id="@+id/btnMasterPassword"
                 android:layout_width="wrap_content"
-                android:layout_height="42dp"
-                android:layout_marginEnd="8dp"
+                android:layout_height="52dp"
+                android:layout_marginEnd="10dp"
                 android:background="@drawable/bg_button_selector"
                 android:focusable="true"
-                android:paddingStart="14dp"
-                android:paddingEnd="14dp"
+                android:paddingStart="16dp"
+                android:paddingEnd="16dp"
                 android:text="🔐 Mật khẩu"
                 android:textAllCaps="false"
                 android:textColor="@color/text_primary"
-                android:textSize="13.5sp" />
+                android:textSize="18sp" />
 
             <Button
                 android:id="@+id/btnPairQr"
                 android:layout_width="wrap_content"
-                android:layout_height="42dp"
-                android:layout_marginEnd="8dp"
+                android:layout_height="52dp"
+                android:layout_marginEnd="10dp"
                 android:background="@drawable/bg_button_selector"
                 android:focusable="true"
-                android:paddingStart="14dp"
-                android:paddingEnd="14dp"
+                android:paddingStart="16dp"
+                android:paddingEnd="16dp"
                 android:text="📱 Ghép điện thoại (QR)"
                 android:textAllCaps="false"
                 android:textColor="@color/accent_cyan"
-                android:textSize="13.5sp" />
+                android:textSize="18sp" />
 
             <Button
                 android:id="@+id/btnTestWarning"
                 android:layout_width="wrap_content"
-                android:layout_height="42dp"
-                android:layout_marginEnd="8dp"
+                android:layout_height="52dp"
+                android:layout_marginEnd="10dp"
                 android:background="@drawable/bg_button_selector"
                 android:focusable="true"
-                android:paddingStart="14dp"
-                android:paddingEnd="14dp"
+                android:paddingStart="16dp"
+                android:paddingEnd="16dp"
                 android:text="👁️ Thử cảnh báo"
                 android:textAllCaps="false"
                 android:textColor="@color/accent_amber"
-                android:textSize="13.5sp" />
+                android:textSize="18sp" />
 
             <Button
                 android:id="@+id/btnPermissions"
                 android:layout_width="wrap_content"
-                android:layout_height="42dp"
-                android:layout_marginEnd="8dp"
+                android:layout_height="52dp"
+                android:layout_marginEnd="10dp"
                 android:background="@drawable/bg_button_selector"
                 android:focusable="true"
-                android:paddingStart="14dp"
-                android:paddingEnd="14dp"
+                android:paddingStart="16dp"
+                android:paddingEnd="16dp"
                 android:text="⚡ Quyền hệ thống"
                 android:textAllCaps="false"
                 android:textColor="@color/text_primary"
-                android:textSize="13.5sp" />
+                android:textSize="18sp" />
 
             <Button
                 android:id="@+id/btnPinKidStudy"
                 android:layout_width="wrap_content"
-                android:layout_height="42dp"
-                android:layout_marginEnd="8dp"
+                android:layout_height="52dp"
+                android:layout_marginEnd="10dp"
                 android:background="@drawable/bg_button_selector"
                 android:focusable="true"
-                android:paddingStart="14dp"
-                android:paddingEnd="14dp"
+                android:paddingStart="16dp"
+                android:paddingEnd="16dp"
                 android:text="🎓 Ghim Góc Học Tập"
                 android:textAllCaps="false"
                 android:textColor="@color/accent_cyan"
-                android:textSize="13.5sp" />
+                android:textSize="18sp" />
 
             <Button
                 android:id="@+id/btnCheckUpdate"
                 android:layout_width="wrap_content"
-                android:layout_height="42dp"
-                android:layout_marginEnd="8dp"
+                android:layout_height="52dp"
+                android:layout_marginEnd="10dp"
                 android:background="@drawable/bg_button_selector"
                 android:focusable="true"
-                android:paddingStart="14dp"
-                android:paddingEnd="14dp"
+                android:paddingStart="16dp"
+                android:paddingEnd="16dp"
                 android:text="⬆️ Cập nhật"
                 android:textAllCaps="false"
                 android:textColor="@color/accent_green"
-                android:textSize="13.5sp" />
+                android:textSize="18sp" />
 
             <Button
                 android:id="@+id/btnRefresh"
                 android:layout_width="wrap_content"
-                android:layout_height="42dp"
+                android:layout_height="52dp"
                 android:background="@drawable/bg_button_selector"
                 android:focusable="true"
-                android:paddingStart="14dp"
-                android:paddingEnd="14dp"
+                android:paddingStart="18dp"
+                android:paddingEnd="18dp"
                 android:text="🔄"
                 android:textAllCaps="false"
                 android:textColor="@color/text_primary"
-                android:textSize="13.5sp" />
+                android:textSize="18sp" />
         </LinearLayout>
     </HorizontalScrollView>
 
@@ -330,10 +330,10 @@
         android:id="@+id/tvAppListHint"
         android:layout_width="wrap_content"
         android:layout_height="wrap_content"
-        android:layout_marginBottom="8dp"
+        android:layout_marginBottom="10dp"
         android:text="Chọn ứng dụng bằng Remote (OK) để đặt mật khẩu và giới hạn thời gian xem:"
         android:textColor="@color/text_secondary"
-        android:textSize="13sp" />
+        android:textSize="18sp" />
 
     <androidx.recyclerview.widget.RecyclerView
         android:id="@+id/rvApps"

@@ -1,15 +1,21 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <color name="bg_dark">#0B1020</color>
-    <color name="bg_surface">#141C33</color>
-    <color name="bg_card">#1A2442</color>
-    <color name="bg_card_focused">#253666</color>
+    <color name="bg_dark">#0A0F1E</color>
+    <color name="bg_surface">#121A2F</color>
+    <color name="bg_card">#18223D</color>
+    <color name="bg_card_focused">#1E325C</color>
+    <color name="btn_surface">#1B2744</color>
+    <color name="btn_border">#3B4F7A</color>
+    <color name="focus_bg_indigo">#3730A3</color>
+    <color name="focus_ring">#7DD3FC</color>
+    <color name="focus_ring_green">#86EFAC</color>
     <color name="accent_cyan">#38BDF8</color>
     <color name="accent_indigo">#6366F1</color>
     <color name="accent_green">#22C55E</color>
     <color name="accent_amber">#F59E0B</color>
     <color name="accent_red">#EF4444</color>
     <color name="text_primary">#F8FAFC</color>
-    <color name="text_secondary">#94A3B8</color>
-    <color name="border_subtle">#2A3658</color>
+    <color name="text_secondary">#CBD5E1</color>
+    <color name="text_muted">#94A3B8</color>
+    <color name="border_subtle">#2D3D63</color>
 </resources>

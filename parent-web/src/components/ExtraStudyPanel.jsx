@@ -858,7 +858,7 @@ export default function ExtraStudyPanel({
               lineHeight: 1.45,
               background: syncNotice.kind === 'ok' ? 'rgba(34,197,94,.12)' : 'rgba(245,158,11,.14)',
               border: `1px solid ${syncNotice.kind === 'ok' ? 'rgba(34,197,94,.45)' : 'rgba(245,158,11,.45)'}`,
-              color: syncNotice.kind === 'ok' ? '#86efac' : '#fcd34d'
+              color: syncNotice.kind === 'ok' ? 'var(--accent-green-text)' : 'var(--accent-amber-text)'
             }}
           >
             <div>{syncNotice.message}</div>
@@ -975,7 +975,7 @@ export default function ExtraStudyPanel({
       {openDrawer === 'zalo_quick' && (
         <div className="card compact-card" style={{ borderColor: 'rgba(34,197,94,.55)' }}>
           <div className="row" style={{ justifyContent: 'space-between', marginBottom: 6 }}>
-            <b style={{ fontSize: 14, color: '#86efac' }}>
+            <b style={{ fontSize: 14, color: 'var(--accent-green-text)' }}>
               💬 Dán Zalo cô trên lớp ({linkedStudyChild ? `${linkedStudyChild.name} • ${linkedStudyChild.grade || 'Chính khóa'}` : 'Chưa liên kết'})
             </b>
             <button className="sm ghost" onClick={() => setOpenDrawer('')}>✕</button>
@@ -1102,7 +1102,7 @@ export default function ExtraStudyPanel({
       {openDrawer === 'paste' && (
         <div className="card compact-card" style={{ borderColor: 'rgba(245,158,11,.55)' }}>
           <div className="row" style={{ justifyContent: 'space-between', marginBottom: 6 }}>
-            <b style={{ fontSize: 14, color: '#fcd34d' }}>
+            <b style={{ fontSize: 14, color: 'var(--accent-amber-text)' }}>
               📋 Cập nhật nhanh từ Google Sheet / Google Doc ({activeClass?.name || activeChild.name})
             </b>
             <button className="sm ghost" onClick={() => setOpenDrawer('')}>✕</button>
@@ -1173,7 +1173,7 @@ export default function ExtraStudyPanel({
 
           {pastedPreview.length > 0 && (
             <div className="schedule-box" style={{ marginBottom: 8 }}>
-              <b style={{ fontSize: 12.5, display: 'block', marginBottom: 6, color: '#86efac' }}>
+              <b style={{ fontSize: 12.5, display: 'block', marginBottom: 6, color: 'var(--accent-green-text)' }}>
                 ✨ Xem trước nhận diện ({pastedPreview.length} buổi học — mới nhất lên đầu):
               </b>
               <div style={{ display: 'flex', flexDirection: 'column', gap: 5, maxHeight: 200, overflowY: 'auto' }}>
@@ -1666,7 +1666,7 @@ export default function ExtraStudyPanel({
               }}
             >
               <div className="row" style={{ justifyContent: 'space-between', alignItems: 'center', gap: 6, marginBottom: 8 }}>
-                <b style={{ fontSize: 13.5, color: '#fcd34d' }}>
+                <b style={{ fontSize: 13.5, color: 'var(--accent-amber-text)' }}>
                   📌 Toàn bộ nhận xét {commentWindowDays === 7 ? '1 tuần' : commentWindowDays === 14 ? '2 tuần' : 'tất cả'} gần nhất (đầy đủ cả lớp)
                 </b>
                 <div className="chips" style={{ gap: 4 }}>

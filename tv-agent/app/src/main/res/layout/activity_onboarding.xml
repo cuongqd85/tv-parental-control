@@ -10,7 +10,10 @@
         android:layout_height="wrap_content"
         android:gravity="center_horizontal"
         android:orientation="vertical"
-        android:padding="36dp">
+        android:paddingStart="48dp"
+        android:paddingTop="28dp"
+        android:paddingEnd="48dp"
+        android:paddingBottom="28dp">
 
         <ImageView
             android:layout_width="56dp"
@@ -25,7 +28,7 @@
             android:gravity="center"
             android:text="Thiết lập nhanh TV Guard (Không cần máy tính)"
             android:textColor="@color/text_primary"
-            android:textSize="24sp"
+            android:textSize="26sp"
             android:textStyle="bold" />
 
         <TextView
@@ -37,67 +40,67 @@
             android:gravity="center"
             android:text="Hãy bật lần lượt 3 quyền bên dưới bằng Remote TV để TV Guard khóa ứng dụng và đếm giờ chính xác:"
             android:textColor="@color/text_secondary"
-            android:textSize="14sp" />
+            android:textSize="18sp" />
 
         <Button
             android:id="@+id/btnStepAccessibility"
             android:layout_width="match_parent"
-            android:layout_height="54dp"
+            android:layout_height="62dp"
             android:layout_marginBottom="10dp"
             android:background="@drawable/bg_button_selector"
             android:focusable="true"
             android:text="1. Dịch vụ Trợ năng (Accessibility): CHƯA BẬT — Bấm OK để mở"
             android:textAllCaps="false"
             android:textColor="@color/text_primary"
-            android:textSize="15sp" />
+            android:textSize="18sp" />
 
         <Button
             android:id="@+id/btnStepUsage"
             android:layout_width="match_parent"
-            android:layout_height="54dp"
+            android:layout_height="62dp"
             android:layout_marginBottom="10dp"
             android:background="@drawable/bg_button_selector"
             android:focusable="true"
             android:text="2. Quyền đọc thời gian dùng app (Usage Stats): CHƯA BẬT — Bấm OK để mở"
             android:textAllCaps="false"
             android:textColor="@color/text_primary"
-            android:textSize="15sp" />
+            android:textSize="18sp" />
 
         <Button
             android:id="@+id/btnStepOverlay"
             android:layout_width="match_parent"
-            android:layout_height="54dp"
+            android:layout_height="62dp"
             android:layout_marginBottom="10dp"
             android:background="@drawable/bg_button_selector"
             android:focusable="true"
             android:text="3. Hiển thị đè lên ứng dụng khác (Overlay): CHƯA BẬT — Bấm OK để mở"
             android:textAllCaps="false"
             android:textColor="@color/text_primary"
-            android:textSize="15sp" />
+            android:textSize="18sp" />
 
         <Button
             android:id="@+id/btnStepBattery"
             android:layout_width="match_parent"
-            android:layout_height="54dp"
+            android:layout_height="62dp"
             android:layout_marginBottom="10dp"
             android:background="@drawable/bg_button_selector"
             android:focusable="true"
             android:text="4. (Khuyên dùng) Tắt tiết kiệm pin cho TV Guard — Bấm OK để mở"
             android:textAllCaps="false"
             android:textColor="@color/accent_cyan"
-            android:textSize="15sp" />
+            android:textSize="18sp" />
 
         <Button
             android:id="@+id/btnStepDeviceAdmin"
             android:layout_width="match_parent"
-            android:layout_height="58dp"
+            android:layout_height="62dp"
             android:layout_marginBottom="20dp"
             android:background="@drawable/bg_button_selector"
             android:focusable="true"
             android:text="5. (Tablet) Chống trẻ tự gỡ ứng dụng (Device Admin): TẮT — Chạm để bật"
             android:textAllCaps="false"
             android:textColor="@color/accent_cyan"
-            android:textSize="15sp"
+            android:textSize="18sp"
             android:visibility="gone" />
 
         <LinearLayout
@@ -109,29 +112,29 @@
             <Button
                 android:id="@+id/btnRecheck"
                 android:layout_width="wrap_content"
-                android:layout_height="48dp"
+                android:layout_height="54dp"
                 android:layout_marginEnd="14dp"
                 android:background="@drawable/bg_button_selector"
                 android:focusable="true"
-                android:paddingStart="20dp"
-                android:paddingEnd="20dp"
+                android:paddingStart="22dp"
+                android:paddingEnd="22dp"
                 android:text="Kiểm tra lại"
                 android:textAllCaps="false"
                 android:textColor="@color/accent_cyan"
-                android:textSize="15sp" />
+                android:textSize="18sp" />
 
             <Button
                 android:id="@+id/btnContinueMain"
                 android:layout_width="wrap_content"
-                android:layout_height="48dp"
+                android:layout_height="54dp"
                 android:background="@drawable/bg_button_selector"
                 android:focusable="true"
-                android:paddingStart="24dp"
-                android:paddingEnd="24dp"
+                android:paddingStart="26dp"
+                android:paddingEnd="26dp"
                 android:text="Tiếp tục vào TV Guard"
                 android:textAllCaps="false"
                 android:textColor="@color/accent_green"
-                android:textSize="15sp"
+                android:textSize="18sp"
                 android:textStyle="bold" />
         </LinearLayout>
 

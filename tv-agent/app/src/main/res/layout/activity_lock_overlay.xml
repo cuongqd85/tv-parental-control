@@ -5,7 +5,10 @@
     android:background="@color/bg_dark"
     android:gravity="center"
     android:orientation="horizontal"
-    android:padding="36dp">
+    android:paddingStart="48dp"
+    android:paddingTop="28dp"
+    android:paddingEnd="48dp"
+    android:paddingBottom="28dp">
 
     <!-- Left Info Panel -->
     <LinearLayout
@@ -30,7 +33,7 @@
             android:gravity="center"
             android:text="Ứng dụng đang bị khóa"
             android:textColor="@color/text_primary"
-            android:textSize="26sp"
+            android:textSize="28sp"
             android:textStyle="bold" />
 
         <TextView
@@ -41,7 +44,7 @@
             android:gravity="center"
             android:text="Cần nhập mật khẩu phụ huynh để tiếp tục"
             android:textColor="@color/accent_amber"
-            android:textSize="16sp" />
+            android:textSize="20sp" />
 
         <TextView
             android:id="@+id/tvAuthStepBadge"
@@ -49,13 +52,13 @@
             android:layout_height="wrap_content"
             android:layout_marginTop="16dp"
             android:background="@drawable/bg_pill"
-            android:paddingStart="16dp"
-            android:paddingTop="8dp"
-            android:paddingEnd="16dp"
-            android:paddingBottom="8dp"
+            android:paddingStart="18dp"
+            android:paddingTop="9dp"
+            android:paddingEnd="18dp"
+            android:paddingBottom="9dp"
             android:text="Bước 1/2: Nhập chuỗi phím mũi tên"
             android:textColor="@color/accent_cyan"
-            android:textSize="14sp"
+            android:textSize="18sp"
             android:textStyle="bold" />
 
         <TextView
@@ -65,13 +68,13 @@
             android:layout_marginTop="12dp"
             android:background="@drawable/bg_pill"
             android:gravity="center"
-            android:paddingStart="14dp"
-            android:paddingTop="7dp"
-            android:paddingEnd="14dp"
-            android:paddingBottom="7dp"
+            android:paddingStart="16dp"
+            android:paddingTop="8dp"
+            android:paddingEnd="16dp"
+            android:paddingBottom="8dp"
             android:text="Bấm phím PLAY/PAUSE trên Remote để gửi yêu cầu xin thêm 15 phút"
             android:textColor="@color/accent_green"
-            android:textSize="12.5sp"
+            android:textSize="18sp"
             android:visibility="gone" />
 
         <TextView
@@ -82,7 +85,7 @@
             android:gravity="center"
             android:text=""
             android:textColor="@color/accent_red"
-            android:textSize="15sp"
+            android:textSize="19sp"
             android:textStyle="bold" />
 
         <LinearLayout
@@ -94,30 +97,30 @@
             <Button
                 android:id="@+id/btnSwitchAuthMode"
                 android:layout_width="wrap_content"
-                android:layout_height="42dp"
-                android:layout_marginEnd="10dp"
+                android:layout_height="52dp"
+                android:layout_marginEnd="12dp"
                 android:background="@drawable/bg_button_selector"
                 android:focusable="true"
-                android:paddingStart="14dp"
-                android:paddingEnd="14dp"
+                android:paddingStart="18dp"
+                android:paddingEnd="18dp"
                 android:text="Đổi sang nhập PIN"
                 android:textAllCaps="false"
                 android:textColor="@color/text_primary"
-                android:textSize="13sp"
+                android:textSize="18sp"
                 android:visibility="gone" />
 
             <Button
                 android:id="@+id/btnGoHome"
                 android:layout_width="wrap_content"
-                android:layout_height="42dp"
+                android:layout_height="52dp"
                 android:background="@drawable/bg_button_selector"
                 android:focusable="true"
-                android:paddingStart="16dp"
-                android:paddingEnd="16dp"
+                android:paddingStart="20dp"
+                android:paddingEnd="20dp"
                 android:text="Về màn hình chính"
                 android:textAllCaps="false"
                 android:textColor="@color/text_primary"
-                android:textSize="13sp" />
+                android:textSize="18sp" />
         </LinearLayout>
     </LinearLayout>
 
@@ -143,7 +146,7 @@
                 android:layout_height="wrap_content"
                 android:text="NHẬP CHUỖI PHÍM MŨI TÊN"
                 android:textColor="@color/accent_cyan"
-                android:textSize="15sp"
+                android:textSize="20sp"
                 android:textStyle="bold" />
 
             <TextView
@@ -153,19 +156,19 @@
                 android:gravity="center"
                 android:text="Bấm trực tiếp ↑ ↓ ← → trên Remote TV\nSau đó bấm OK để xác nhận"
                 android:textColor="@color/text_secondary"
-                android:textSize="14sp" />
+                android:textSize="18sp" />
 
             <TextView
                 android:id="@+id/tvDpadDots"
                 android:layout_width="match_parent"
-                android:layout_height="64dp"
+                android:layout_height="68dp"
                 android:layout_marginTop="20dp"
                 android:background="#0F172A"
                 android:gravity="center"
                 android:letterSpacing="0.3"
                 android:text="_ _ _ _"
                 android:textColor="@color/text_primary"
-                android:textSize="28sp"
+                android:textSize="32sp"
                 android:textStyle="bold" />
 
             <TextView
@@ -174,7 +177,7 @@
                 android:layout_marginTop="14dp"
                 android:text="Bấm BACK để xóa từng phím • OK để xác nhận"
                 android:textColor="@color/text_secondary"
-                android:textSize="12sp" />
+                android:textSize="18sp" />
 
             <Button
                 android:id="@+id/btnDpadFallbackSwitch"
@@ -207,21 +210,21 @@
                 android:layout_height="wrap_content"
                 android:text="NHẬP MÃ PIN PHỤ HUYNH"
                 android:textColor="@color/accent_cyan"
-                android:textSize="15sp"
+                android:textSize="20sp"
                 android:textStyle="bold" />
 
             <TextView
                 android:id="@+id/tvPinDots"
                 android:layout_width="match_parent"
-                android:layout_height="52dp"
+                android:layout_height="58dp"
                 android:layout_marginTop="10dp"
-                android:layout_marginBottom="12dp"
+                android:layout_marginBottom="14dp"
                 android:background="#0F172A"
                 android:gravity="center"
                 android:letterSpacing="0.4"
                 android:text="○ ○ ○ ○"
                 android:textColor="@color/text_primary"
-                android:textSize="26sp"
+                android:textSize="30sp"
                 android:textStyle="bold" />
 
             <!-- Google TV Style: 4 Number Rows beside Circular D-Pad -->
@@ -243,52 +246,52 @@
                     <TextView
                         android:id="@+id/rowPin0"
                         android:layout_width="match_parent"
-                        android:layout_height="48dp"
+                        android:layout_height="54dp"
                         android:layout_marginBottom="8dp"
                         android:background="@drawable/bg_pin_row_active"
                         android:fontFamily="monospace"
                         android:gravity="center"
                         android:text="← 1    ● 2    3 →"
                         android:textColor="@color/text_primary"
-                        android:textSize="19sp"
+                        android:textSize="22sp"
                         android:textStyle="bold" />
 
                     <TextView
                         android:id="@+id/rowPin1"
                         android:layout_width="match_parent"
-                        android:layout_height="48dp"
+                        android:layout_height="54dp"
                         android:layout_marginBottom="8dp"
                         android:background="@drawable/bg_pin_row_inactive"
                         android:fontFamily="monospace"
                         android:gravity="center"
                         android:text="  4      5      6  "
                         android:textColor="@color/text_secondary"
-                        android:textSize="19sp"
+                        android:textSize="22sp"
                         android:textStyle="bold" />
 
                     <TextView
                         android:id="@+id/rowPin2"
                         android:layout_width="match_parent"
-                        android:layout_height="48dp"
+                        android:layout_height="54dp"
                         android:layout_marginBottom="8dp"
                         android:background="@drawable/bg_pin_row_inactive"
                         android:fontFamily="monospace"
                         android:gravity="center"
                         android:text="  7      8      9  "
                         android:textColor="@color/text_secondary"
-                        android:textSize="19sp"
+                        android:textSize="22sp"
                         android:textStyle="bold" />
 
                     <TextView
                         android:id="@+id/rowPin3"
                         android:layout_width="match_parent"
-                        android:layout_height="48dp"
+                        android:layout_height="54dp"
                         android:background="@drawable/bg_pin_row_inactive"
                         android:fontFamily="monospace"
                         android:gravity="center"
                         android:text="         0         "
                         android:textColor="@color/text_secondary"
-                        android:textSize="19sp"
+                        android:textSize="22sp"
                         android:textStyle="bold" />
                 </LinearLayout>
 
@@ -311,7 +314,7 @@
                         android:gravity="center"
                         android:text="↑ ↓ đổi hàng\n← ● → chọn số"
                         android:textColor="@color/accent_cyan"
-                        android:textSize="12sp"
+                        android:textSize="18sp"
                         android:textStyle="bold" />
                 </LinearLayout>
             </LinearLayout>
@@ -333,7 +336,7 @@
                 android:gravity="center"
                 android:text="Chọn số không làm sáng từng ô • BACK để xóa / về Trang chủ"
                 android:textColor="@color/text_secondary"
-                android:textSize="11.5sp" />
+                android:textSize="18sp" />
         </LinearLayout>
 
         <!-- 3. Post-Unlock Time Grant Panel -->
@@ -350,7 +353,7 @@
                 android:layout_height="wrap_content"
                 android:text="XÁC THỰC THÀNH CÔNG"
                 android:textColor="@color/accent_green"
-                android:textSize="18sp"
+                android:textSize="22sp"
                 android:textStyle="bold" />
 
             <TextView
@@ -360,54 +363,54 @@
                 android:layout_marginBottom="16dp"
                 android:text="Chọn thời gian cho phép xem thêm:"
                 android:textColor="@color/text_secondary"
-                android:textSize="14sp" />
+                android:textSize="18sp" />
 
             <Button
                 android:id="@+id/btnGrant15"
                 android:layout_width="match_parent"
-                android:layout_height="46dp"
+                android:layout_height="54dp"
                 android:layout_marginBottom="10dp"
                 android:background="@drawable/bg_button_selector"
                 android:focusable="true"
                 android:text="+ 15 phút"
                 android:textAllCaps="false"
                 android:textColor="@color/text_primary"
-                android:textSize="15sp" />
+                android:textSize="19sp" />
 
             <Button
                 android:id="@+id/btnGrant30"
                 android:layout_width="match_parent"
-                android:layout_height="46dp"
+                android:layout_height="54dp"
                 android:layout_marginBottom="10dp"
                 android:background="@drawable/bg_button_selector"
                 android:focusable="true"
                 android:text="+ 30 phút"
                 android:textAllCaps="false"
                 android:textColor="@color/text_primary"
-                android:textSize="15sp" />
+                android:textSize="19sp" />
 
             <Button
                 android:id="@+id/btnGrant60"
                 android:layout_width="match_parent"
-                android:layout_height="46dp"
+                android:layout_height="54dp"
                 android:layout_marginBottom="10dp"
                 android:background="@drawable/bg_button_selector"
                 android:focusable="true"
                 android:text="+ 60 phút"
                 android:textAllCaps="false"
                 android:textColor="@color/text_primary"
-                android:textSize="15sp" />
+                android:textSize="19sp" />
 
             <Button
                 android:id="@+id/btnGrantToday"
                 android:layout_width="match_parent"
-                android:layout_height="46dp"
+                android:layout_height="54dp"
                 android:background="@drawable/bg_button_selector"
                 android:focusable="true"
                 android:text="Mở không giới hạn hôm nay"
                 android:textAllCaps="false"
                 android:textColor="@color/accent_cyan"
-                android:textSize="15sp" />
+                android:textSize="19sp" />
         </LinearLayout>
 
     </FrameLayout>

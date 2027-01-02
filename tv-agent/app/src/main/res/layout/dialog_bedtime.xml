@@ -11,7 +11,7 @@
         android:layout_height="wrap_content"
         android:text="Khung giờ cấm xem TV (Giờ ngủ)"
         android:textColor="@color/text_primary"
-        android:textSize="20sp"
+        android:textSize="22sp"
         android:textStyle="bold" />
 
     <TextView
@@ -21,66 +21,66 @@
         android:layout_marginBottom="14dp"
         android:text="Mọi ứng dụng trong danh sách kiểm soát sẽ yêu cầu mật khẩu trong khung giờ này."
         android:textColor="@color/text_secondary"
-        android:textSize="13sp" />
+        android:textSize="18sp" />
 
     <Button
         android:id="@+id/btnBedtimeToggle"
         android:layout_width="match_parent"
-        android:layout_height="46dp"
+        android:layout_height="54dp"
         android:layout_marginBottom="10dp"
         android:background="@drawable/bg_button_selector"
         android:focusable="true"
         android:text="Trạng thái: TẮT"
         android:textAllCaps="false"
         android:textColor="@color/text_primary"
-        android:textSize="15sp" />
+        android:textSize="18sp" />
 
     <Button
         android:id="@+id/btnBedtimePreset"
         android:layout_width="match_parent"
-        android:layout_height="46dp"
+        android:layout_height="54dp"
         android:layout_marginBottom="10dp"
         android:background="@drawable/bg_button_selector"
         android:focusable="true"
         android:text="Khung giờ (T2–T6): 21:30 → 06:30"
         android:textAllCaps="false"
         android:textColor="@color/accent_cyan"
-        android:textSize="15sp" />
+        android:textSize="18sp" />
 
     <Button
         android:id="@+id/btnBedtimeWeekendToggle"
         android:layout_width="match_parent"
-        android:layout_height="46dp"
+        android:layout_height="54dp"
         android:layout_marginBottom="10dp"
         android:background="@drawable/bg_button_selector"
         android:focusable="true"
         android:text="Lịch riêng Cuối tuần (T7–CN): TẮT"
         android:textAllCaps="false"
         android:textColor="@color/text_primary"
-        android:textSize="15sp" />
+        android:textSize="18sp" />
 
     <Button
         android:id="@+id/btnBedtimeWeekendPreset"
         android:layout_width="match_parent"
-        android:layout_height="46dp"
+        android:layout_height="54dp"
         android:layout_marginBottom="14dp"
         android:background="@drawable/bg_button_selector"
         android:focusable="true"
         android:text="Khung giờ T7–CN: 22:30 → 07:30"
         android:textAllCaps="false"
         android:textColor="@color/accent_amber"
-        android:textSize="15sp"
+        android:textSize="18sp"
         android:visibility="gone" />
 
     <Button
         android:id="@+id/btnSaveBedtime"
         android:layout_width="match_parent"
-        android:layout_height="48dp"
+        android:layout_height="56dp"
         android:background="@drawable/bg_button_selector"
         android:focusable="true"
         android:text="Lưu khung giờ"
         android:textAllCaps="false"
         android:textColor="@color/accent_green"
-        android:textSize="16sp"
+        android:textSize="19sp"
         android:textStyle="bold" />
 </LinearLayout>

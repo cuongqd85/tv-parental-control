@@ -12,7 +12,7 @@
         android:layout_height="wrap_content"
         android:text="Ghép nối điện thoại 4G bằng mã QR"
         android:textColor="@color/text_primary"
-        android:textSize="20sp"
+        android:textSize="22sp"
         android:textStyle="bold" />
 
     <TextView
@@ -24,7 +24,7 @@
         android:gravity="center"
         android:text="Quét QR bằng camera điện thoại để mở nhanh Web 4G và tự điền mã:"
         android:textColor="@color/text_secondary"
-        android:textSize="13sp" />
+        android:textSize="18sp" />
 
     <ImageView
         android:id="@+id/ivQrCode"
@@ -41,7 +41,7 @@
         android:letterSpacing="0.3"
         android:text="HW7FEV"
         android:textColor="@color/accent_cyan"
-        android:textSize="28sp"
+        android:textSize="30sp"
         android:textStyle="bold" />
 
     <TextView
@@ -52,7 +52,7 @@
         android:layout_marginBottom="16dp"
         android:text="Mã có hiệu lực trong 10 phút"
         android:textColor="@color/accent_amber"
-        android:textSize="13sp" />
+        android:textSize="18sp" />
 
     <LinearLayout
         android:layout_width="match_parent"
@@ -63,28 +63,28 @@
         <Button
             android:id="@+id/btnRegenCode"
             android:layout_width="wrap_content"
-            android:layout_height="44dp"
+            android:layout_height="52dp"
             android:layout_marginEnd="10dp"
             android:background="@drawable/bg_button_selector"
             android:focusable="true"
-            android:paddingStart="16dp"
-            android:paddingEnd="16dp"
+            android:paddingStart="18dp"
+            android:paddingEnd="18dp"
             android:text="Tạo mã mới (10 phút)"
             android:textAllCaps="false"
             android:textColor="@color/accent_cyan"
-            android:textSize="14sp" />
+            android:textSize="18sp" />
 
         <Button
             android:id="@+id/btnCloseQr"
             android:layout_width="wrap_content"
-            android:layout_height="44dp"
+            android:layout_height="52dp"
             android:background="@drawable/bg_button_selector"
             android:focusable="true"
-            android:paddingStart="20dp"
-            android:paddingEnd="20dp"
+            android:paddingStart="22dp"
+            android:paddingEnd="22dp"
             android:text="Đóng"
             android:textAllCaps="false"
             android:textColor="@color/text_primary"
-            android:textSize="14sp" />
+            android:textSize="18sp" />
     </LinearLayout>
 </LinearLayout>

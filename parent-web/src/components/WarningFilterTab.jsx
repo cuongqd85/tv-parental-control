@@ -222,7 +222,7 @@ export default function WarningFilterTab({
           <div className="schedule-box" style={{ display: 'flex', flexDirection: 'column', gap: 10, marginBottom: 12 }}>
             <div className="row" style={{ justifyContent: 'space-between' }}>
               <div style={{ flex: 1, minWidth: 160 }}>
-                <b style={{ fontSize: 13, color: '#86efac' }}>⚽ Miễn trừ App Truyền hình &amp; Thể thao</b>
+                <b style={{ fontSize: 13, color: 'var(--accent-green-text)' }}>⚽ Miễn trừ App Truyền hình &amp; Thể thao</b>
                 <div style={{ fontSize: 11.5, color: 'var(--muted)' }}>
                   Không tự tắt khi mở Live TV, VTV Go, FPT Play, VieON, TV360, MyTV, K+, Thể thao hoặc Thời sự trên YouTube
                 </div>
@@ -256,7 +256,7 @@ export default function WarningFilterTab({
 
             <div style={{ paddingTop: 8, borderTop: '1px solid var(--border)' }}>
               <div className="row" style={{ justifyContent: 'space-between', alignItems: 'center', marginBottom: 6 }}>
-                <b style={{ fontSize: 13, color: '#fde68a' }}>
+                <b style={{ fontSize: 13, color: 'var(--accent-gold-text)' }}>
                   ✅ Ứng dụng miễn trừ thủ công ({(autoContext.exemptPackages || []).length})
                 </b>
                 <button
@@ -693,7 +693,7 @@ export default function WarningFilterTab({
               <div>
                 <b style={{ fontSize: 15 }}>🛡️ Lọc YouTube Shorts, Kênh &amp; Từ khóa</b>
                 <div style={{ fontSize: 12, color: 'var(--muted)' }}>
-                  Quyền đọc video: <b style={{ color: tvState?.notificationListenerEnabled ? '#86efac' : '#fcd34d' }}>{tvState?.notificationListenerEnabled ? '✓ ĐÃ BẬT' : '⚠️ Chưa bật'}</b>
+                  Quyền đọc video: <b style={{ color: tvState?.notificationListenerEnabled ? 'var(--accent-green-text)' : 'var(--accent-amber-text)' }}>{tvState?.notificationListenerEnabled ? '✓ ĐÃ BẬT' : '⚠️ Chưa bật'}</b>
                 </div>
               </div>
               <label className="switch">
@@ -710,7 +710,7 @@ export default function WarningFilterTab({
                   borderRadius: 10,
                   background: 'rgba(245,158,11,.14)',
                   border: '1px solid rgba(245,158,11,.45)',
-                  color: '#fcd34d',
+                  color: 'var(--accent-amber-text)',
                   fontSize: 12
                 }}
               >
@@ -854,7 +854,7 @@ export default function WarningFilterTab({
 
             <div className="schedule-box">
               <div className="row" style={{ justifyContent: 'space-between', marginBottom: 8 }}>
-                <b style={{ fontSize: 13.5, color: '#fcd34d' }}>📺 Lọc Kênh YouTube</b>
+                <b style={{ fontSize: 13.5, color: 'var(--accent-amber-text)' }}>📺 Lọc Kênh YouTube</b>
                 <div className="row">
                   <button className={`sm ${cfChannelMode === 'BLACKLIST' ? 'danger' : 'ghost'}`} onClick={() => setCfChannelMode('BLACKLIST')}>🚫 Chặn</button>
                   <button className={`sm ${cfChannelMode === 'WHITELIST' ? 'ok' : 'ghost'}`} onClick={() => setCfChannelMode('WHITELIST')}>✅ Chỉ duyệt</button>
