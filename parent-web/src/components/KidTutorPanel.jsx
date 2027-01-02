@@ -797,7 +797,7 @@ export default function KidTutorPanel({
       </div>
 
       {/* 4 Mode Switch */}
-      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(4, minmax(0, 1fr))', gap: 4 }}>
+      <div className="tutor-mode-grid">
         {[
           ['quiz', '📝', 'Trắc nghiệm'],
           ['write', '✍️', 'Viết'],
@@ -807,19 +807,10 @@ export default function KidTutorPanel({
           <button
             key={key}
             type="button"
-            className={`seg-btn ${tutorMode === key ? 'active' : ''}`}
-            style={{
-              fontSize: isKidView ? 12.5 : 11.5,
-              padding: '9px 4px',
-              borderRadius: 10,
-              border: tutorMode === key ? '1px solid rgba(56,189,248,.65)' : '1px solid var(--border)',
-              background: tutorMode === key ? 'rgba(14,165,233,.2)' : 'var(--card)',
-              fontWeight: 700,
-              lineHeight: 1.25
-            }}
+            className={`tutor-mode-btn ${tutorMode === key ? 'active' : ''}`}
             onClick={() => { setTutorMode(key); setErrorMsg(''); }}
           >
-            <div style={{ fontSize: 16 }}>{icon}</div>
+            <div style={{ fontSize: 18 }}>{icon}</div>
             <div>{lbl}</div>
           </button>
         ))}
@@ -1113,9 +1104,9 @@ export default function KidTutorPanel({
       {tutorMode === 'speaking' && (
         <div className="card compact-card">
           {/* Active Acoustic Engine Priority Bar */}
-          <div style={{ padding: '8px 10px', borderRadius: 10, background: 'rgba(15,23,42,.45)', border: '1px solid var(--border)', marginBottom: 8 }}>
+          <div className="tutor-engine-bar">
             <div className="row" style={{ justifyContent: 'space-between', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
-              <span style={{ fontSize: 11, color: 'var(--muted)' }}>
+              <span style={{ fontSize: 11.5, color: 'var(--muted)' }}>
                 <b>Động cơ chấm:</b>{' '}
                 {azureSpeechConfig?.key
                   ? '🎯 Azure F0 (IPA)'
@@ -1136,6 +1127,11 @@ export default function KidTutorPanel({
                 </span>
               </div>
             </div>
+            {!azureSpeechConfig?.key && !offlineWav2VecEnabled && (
+              <div style={{ fontSize: 11, color: 'var(--muted)', marginTop: 4 }}>
+                Mặc định dùng Gemini Audio (0đ). Muốn chấm tới từng âm vị IPA? Bật tiện ích mở rộng Azure F0 hoặc Wav2Vec2 Offline.
+              </div>
+            )}
 
             {offlineWav2VecEnabled && !workerReady && (
               <div style={{ marginTop: 6 }}>
@@ -1192,27 +1188,27 @@ export default function KidTutorPanel({
           )}
 
           {activeSpeakPrompt && (
-            <div style={{ padding: 12, borderRadius: 12, background: 'var(--card)', border: '1px solid rgba(56,189,248,.45)', marginBottom: 10 }}>
-              <div style={{ fontSize: isKidView ? 19 : 17, fontWeight: 800, color: '#e0f2fe', marginBottom: 4 }}>
+            <div className="tutor-prompt-card">
+              <div className="tutor-prompt-en" style={{ fontSize: isKidView ? 20 : 17.5 }}>
                 “{activeSpeakPrompt.englishText}”
               </div>
               {activeSpeakPrompt.ipa && (
-                <div style={{ fontSize: 13.5, color: 'var(--cyan)', marginBottom: 3 }}>{activeSpeakPrompt.ipa}</div>
+                <div className="tutor-prompt-ipa">{activeSpeakPrompt.ipa}</div>
               )}
               {activeSpeakPrompt.vietnameseMeaning && (
                 <div style={{ fontSize: 12.5, color: 'var(--muted)', marginBottom: 4 }}>{activeSpeakPrompt.vietnameseMeaning}</div>
               )}
               {activeSpeakPrompt.focusSound && (
-                <div style={{ fontSize: 12, color: '#fcd34d', marginBottom: 6 }}>
+                <div style={{ fontSize: 12, color: 'var(--amber)', marginBottom: 8 }}>
                   🎯 Trọng tâm: <b>{activeSpeakPrompt.focusSound}</b>
                   {activeSpeakPrompt.tipVi ? ` — ${activeSpeakPrompt.tipVi}` : ''}
                 </div>
               )}
-              <div className="row" style={{ gap: 6 }}>
+              <div className="row" style={{ gap: 8 }}>
                 <button
                   type="button"
                   className="sm cyan"
-                  style={{ flex: 1 }}
+                  style={{ flex: 1, minHeight: 42 }}
                   onClick={() => speakEnglishText(activeSpeakPrompt.englishText, { rate: 1.0 })}
                 >
                   🔊 Nghe mẫu (1x)
@@ -1220,7 +1216,7 @@ export default function KidTutorPanel({
                 <button
                   type="button"
                   className="sm ghost"
-                  style={{ flex: 1 }}
+                  style={{ flex: 1, minHeight: 42 }}
                   onClick={() => speakEnglishText(activeSpeakPrompt.englishText, { rate: 0.75 })}
                 >
                   🐢 Nghe chậm (0.75x)
@@ -1233,7 +1229,7 @@ export default function KidTutorPanel({
             <button
               type="button"
               className="ok"
-              style={{ width: '100%', padding: '12px 14px', fontSize: 14.5, fontWeight: 700 }}
+              style={{ width: '100%', minHeight: 48, padding: '12px 14px', fontSize: 14.5, fontWeight: 700 }}
               disabled={busy}
               onClick={handleStartRecording}
             >
@@ -1242,8 +1238,8 @@ export default function KidTutorPanel({
           ) : (
             <button
               type="button"
-              className="danger"
-              style={{ width: '100%', padding: '12px 14px', fontSize: 14.5, fontWeight: 700 }}
+              className="danger-solid mic-btn-live"
+              style={{ width: '100%', minHeight: 48, padding: '12px 14px', fontSize: 14.5, fontWeight: 700 }}
               onClick={handleStopAndGradeRecording}
             >
               ⏹️ Dừng &amp; Chấm phát âm ({recordSeconds}s / 30s)
@@ -1320,30 +1316,22 @@ export default function KidTutorPanel({
                       </div>
                       <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6 }}>
                         {speakingResult.acousticReport.words.map((w, wi) => {
-                          const bg = w.tier === 'good' ? 'rgba(34,197,94,.16)' : w.tier === 'warn' ? 'rgba(245,158,11,.18)' : 'rgba(244,63,94,.18)';
-                          const bd = w.tier === 'good' ? 'rgba(34,197,94,.55)' : w.tier === 'warn' ? 'rgba(245,158,11,.6)' : 'rgba(244,63,94,.65)';
-                          const col = w.tier === 'good' ? '#86efac' : w.tier === 'warn' ? '#fcd34d' : '#fda4af';
+                          const tierCls = w.tier === 'good' ? 'good' : w.tier === 'warn' ? 'warn' : 'bad';
                           return (
                             <button
                               key={`${w.word}_${wi}`}
                               type="button"
-                              onClick={() => speakEnglishText(w.word, { rate: 0.75 })}
+                              className={`phoneme-word-chip ${tierCls}`}
                               style={{
-                                background: bg,
-                                border: `1px solid ${bd}`,
-                                borderRadius: 10,
-                                padding: '5px 8px',
-                                textAlign: 'center',
-                                color: col,
-                                cursor: 'pointer',
                                 textDecoration: w.errorType === 'Omission' ? 'line-through' : 'none'
                               }}
+                              onClick={() => speakEnglishText(w.word, { rate: 0.75 })}
                             >
                               <div style={{ fontWeight: 800, fontSize: 13.5 }}>{w.word} <span style={{ fontSize: 10.5, opacity: 0.85 }}>{w.accuracyScore}</span></div>
                               {(w.phonemes || []).length > 0 && (
                                 <div style={{ fontSize: 10, display: 'flex', gap: 3, justifyContent: 'center', flexWrap: 'wrap', marginTop: 2 }}>
                                   {w.phonemes.map((ph, pi) => (
-                                    <span key={pi} style={{ color: ph.tier === 'good' ? '#86efac' : ph.tier === 'warn' ? '#fcd34d' : '#fda4af' }}>
+                                    <span key={pi} style={{ opacity: 0.92 }}>
                                       {ph.phoneme}:{ph.accuracyScore}
                                     </span>
                                   ))}

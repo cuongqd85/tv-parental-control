@@ -734,3 +734,178 @@ body.theme-light .app-avatar-sm{background:#e2e8f0;color:#1e293b}
   padding:8px 10px;border-radius:10px;margin-bottom:10px;
   background:rgba(56,189,248,.08);border:1px solid rgba(56,189,248,.28);
 }
+
+/* ===== v11.3.1 Dual UI Polish (Tablet Kid Hub + Parent Study + Extensions) ===== */
+.kid-shell{
+  max-width:1120px;margin:0 auto;padding:14px 16px 42px;
+}
+.kid-layout{
+  display:grid;grid-template-columns:1fr;gap:14px;
+}
+.kid-rail{
+  display:flex;flex-direction:column;gap:12px;
+}
+.kid-main{
+  min-width:0;display:flex;flex-direction:column;gap:12px;
+}
+.kid-brand-title{
+  font-size:20px;font-weight:800;line-height:1.2;letter-spacing:-0.01em;
+}
+.kid-brand-sub{
+  font-size:12px;color:var(--muted);margin-top:3px;line-height:1.35;
+}
+.kid-progress-card{
+  background:linear-gradient(135deg,rgba(14,165,233,.16),rgba(99,102,241,.16));
+  border:1px solid rgba(56,189,248,.38);
+  border-radius:14px;padding:12px 13px;
+}
+.kid-progress-bar{
+  height:9px;background:rgba(15,23,42,.45);border-radius:999px;overflow:hidden;margin-top:8px;
+}
+.kid-progress-fill{
+  height:100%;border-radius:999px;
+  background:linear-gradient(90deg,#22c55e,#38bdf8);
+  transition:width .35s ease;
+}
+.kid-nav-grid{
+  display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:6px;
+}
+.kid-nav-btn{
+  display:flex;flex-direction:column;align-items:center;justify-content:center;gap:3px;
+  min-height:56px;padding:8px 6px;border-radius:13px;
+  background:var(--surface);border:1px solid var(--border);color:var(--muted);
+  font-size:12px;font-weight:700;text-align:center;line-height:1.2;
+}
+.kid-nav-btn .kid-nav-ic{font-size:19px;line-height:1}
+.kid-nav-btn.active{
+  background:linear-gradient(135deg,#0284c7,#4f46e5);
+  border-color:rgba(125,211,252,.65);color:#fff;
+  box-shadow:0 6px 18px rgba(14,165,233,.28);
+}
+.kid-task-grid{
+  display:grid;grid-template-columns:1fr;gap:12px;
+}
+@media(min-width:820px){
+  .kid-layout{
+    grid-template-columns:288px minmax(0,1fr);gap:18px;align-items:start;
+  }
+  .kid-rail{
+    position:sticky;top:14px;
+  }
+  .kid-nav-grid{
+    grid-template-columns:1fr;gap:8px;
+  }
+  .kid-nav-btn{
+    flex-direction:row;justify-content:flex-start;min-height:52px;
+    padding:10px 14px;font-size:14.5px;gap:10px;text-align:left;
+  }
+  .kid-nav-btn .kid-nav-ic{font-size:20px}
+  .kid-task-grid{
+    grid-template-columns:repeat(2,minmax(0,1fr));gap:14px;
+  }
+}
+
+.study-hero-card{
+  background:linear-gradient(135deg,rgba(14,165,233,.1),rgba(99,102,241,.08) 55%,var(--surface));
+  border:1px solid var(--border);
+  border-radius:16px;padding:14px;margin-bottom:12px;
+}
+.study-hero-top{
+  display:flex;align-items:center;gap:12px;margin-bottom:10px;
+}
+.study-avatar-badge{
+  width:46px;height:46px;border-radius:14px;flex-shrink:0;
+  display:flex;align-items:center;justify-content:center;
+  font-size:23px;color:#fff;box-shadow:0 6px 16px rgba(15,23,42,.25);
+}
+.study-kpi-row{
+  display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:7px;margin-bottom:10px;
+}
+.study-kpi-pill{
+  background:var(--card);border:1px solid var(--border);border-radius:11px;
+  padding:7px 8px;text-align:center;
+}
+.study-kpi-pill small{display:block;font-size:10.5px;color:var(--muted);margin-bottom:2px}
+.study-kpi-pill b{font-size:13px;font-weight:800;color:var(--text)}
+
+.tutor-mode-grid{
+  display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:6px;
+}
+.tutor-mode-btn{
+  display:flex;flex-direction:column;align-items:center;justify-content:center;gap:3px;
+  min-height:58px;padding:8px 4px;border-radius:12px;
+  background:var(--card);border:1px solid var(--border);color:var(--muted);
+  font-size:11.5px;font-weight:700;line-height:1.2;
+}
+.tutor-mode-btn.active{
+  background:rgba(14,165,233,.18);border-color:var(--cyan);color:var(--text);
+  box-shadow:0 4px 12px rgba(14,165,233,.18);
+}
+.tutor-engine-bar{
+  padding:9px 11px;border-radius:11px;
+  background:var(--card);border:1px solid var(--border);margin-bottom:9px;
+}
+.tutor-prompt-card{
+  padding:14px;border-radius:14px;
+  background:linear-gradient(135deg,rgba(14,165,233,.12),rgba(99,102,241,.08));
+  border:1px solid rgba(56,189,248,.42);margin-bottom:10px;
+}
+.tutor-prompt-en{
+  font-size:18px;font-weight:800;color:#e0f2fe;line-height:1.35;margin-bottom:5px;
+}
+.tutor-prompt-ipa{
+  font-size:13.5px;color:var(--cyan);font-weight:600;margin-bottom:3px;
+}
+@keyframes micPulse{
+  0%,100%{box-shadow:0 0 0 0 rgba(239,68,68,.55)}
+  50%{box-shadow:0 0 0 9px rgba(239,68,68,0)}
+}
+.mic-btn-live{
+  animation:micPulse 1.4s infinite;
+}
+.phoneme-word-chip{
+  border-radius:11px;padding:6px 9px;text-align:center;cursor:pointer;
+  border:1px solid transparent;transition:transform .12s ease;
+}
+.phoneme-word-chip.good{background:rgba(34,197,94,.16);border-color:rgba(34,197,94,.55);color:#86efac}
+.phoneme-word-chip.warn{background:rgba(245,158,11,.18);border-color:rgba(245,158,11,.6);color:#fcd34d}
+.phoneme-word-chip.bad{background:rgba(244,63,94,.18);border-color:rgba(244,63,94,.65);color:#fda4af}
+
+.ext-showcase-card{
+  background:linear-gradient(135deg,rgba(56,189,248,.12),rgba(99,102,241,.1) 55%,var(--surface));
+  border:1.5px solid rgba(56,189,248,.4);
+  border-radius:18px;padding:20px 16px;text-align:center;margin-bottom:14px;
+}
+.ext-feature-grid{
+  display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:9px;margin:14px 0;text-align:left;
+}
+@media(max-width:600px){
+  .ext-feature-grid{grid-template-columns:1fr}
+}
+.ext-feature-tile{
+  background:var(--card);border:1px solid var(--border);border-radius:12px;padding:11px;
+}
+.ext-item-row{
+  display:flex;align-items:center;justify-content:space-between;gap:10px;
+  padding:10px 12px;border-radius:12px;background:var(--card);border:1px solid var(--border);
+  margin-bottom:7px;
+}
+
+/* Light-mode high-contrast overrides for v11.3.1 */
+body.theme-light .kid-progress-bar{background:rgba(15,23,42,.1)}
+body.theme-light .kid-nav-btn{background:#fff;color:#475569}
+body.theme-light .kid-nav-btn.active{color:#fff}
+body.theme-light .tutor-prompt-card{
+  background:linear-gradient(135deg,#f0f9ff,#eef2ff);border-color:rgba(2,132,199,.38);
+}
+body.theme-light .tutor-prompt-en{color:#0f172a}
+body.theme-light .tutor-mode-btn.active{background:#e0f2fe;color:#0f172a}
+body.theme-light .phoneme-word-chip.good{background:rgba(22,163,74,.14);color:#166534}
+body.theme-light .phoneme-word-chip.warn{background:rgba(217,119,6,.14);color:#92400e}
+body.theme-light .phoneme-word-chip.bad{background:rgba(225,29,72,.14);color:#9f1239}
+body.theme-light .study-hero-card{
+  background:linear-gradient(135deg,#f0f9ff,#f8fafc 60%,#fff);
+}
+body.theme-light .ext-showcase-card{
+  background:linear-gradient(135deg,#f0f9ff,#eef2ff 60%,#fff);
+}

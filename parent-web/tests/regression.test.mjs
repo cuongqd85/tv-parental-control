@@ -645,7 +645,7 @@ test('Phase 1 Tutor: JSON extraction, lesson context, deterministic quiz grading
 
   const kidPage = readRepoFile('parent-web/src/components/KidStudyPage.jsx');
   assert.match(kidPage, /KidTutorPanel/);
-  assert.match(kidPage, /Luyện AI/);
+  assert.match(kidPage, /Gia sư AI|Luyện AI/);
 
   const rules = JSON.parse(readRepoFile('firebase/database.rules.json'));
   assert.ok(rules.rules.kid_study_hubs.$token.kidTutorLogs, 'kidTutorLogs rule must exist');
@@ -819,4 +819,33 @@ test('Hybrid 3-tier pronunciation engine: Azure F0, Wav2Vec2 ONNX Worker, lazy l
   const studyTab = readRepoFile('parent-web/src/components/StudyTab.jsx');
   assert.match(studyTab, /Azure Speech F0/);
   assert.match(studyTab, /testAzureSpeechConnection/);
+});
+
+test('v11.3.1 optional Study Extension opt-in & dual Tablet/Parent responsive UI contracts', () => {
+  const appSrc = readRepoFile('parent-web/src/App.jsx');
+  assert.match(appSrc, /isStudyExtensionActive/);
+  assert.match(appSrc, /tvguard_ext_study_v1/);
+
+  const studyTab = readRepoFile('parent-web/src/components/StudyTab.jsx');
+  assert.match(studyTab, /Tiện ích mở rộng tùy chọn/);
+  assert.match(studyTab, /Cài &amp; Kích hoạt Tiện ích Học tập/);
+  assert.match(studyTab, /showExtManager/);
+
+  const css = readRepoFile('parent-web/src/styles.css');
+  assert.match(css, /\.kid-shell/);
+  assert.match(css, /\.kid-layout/);
+  assert.match(css, /\.kid-rail/);
+  assert.match(css, /\.kid-main/);
+  assert.match(css, /\.study-hero-card/);
+  assert.match(css, /\.tutor-prompt-card/);
+  assert.match(css, /body\.theme-light \.tutor-prompt-en/);
+
+  const kidPage = readRepoFile('parent-web/src/components/KidStudyPage.jsx');
+  assert.match(kidPage, /kid-shell/);
+  assert.match(kidPage, /kid-rail/);
+  assert.match(kidPage, /kid-task-grid/);
+
+  const extraPanel = readRepoFile('parent-web/src/components/ExtraStudyPanel.jsx');
+  assert.match(extraPanel, /study-hero-card/);
+  assert.match(extraPanel, /study-kpi-row/);
 });

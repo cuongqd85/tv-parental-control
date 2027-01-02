@@ -1,5 +1,6 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import KidTutorPanel from './KidTutorPanel';
+import { getChildRecentAttempts } from '../utils/studyTutorHelper';
 import {
   buildUnifiedStudyTasks,
   extractChildComment,
@@ -697,19 +698,53 @@ export default function ExtraStudyPanel({
         </button>
       </div>
 
-      {/* 2. Per-Child Class Selector + Action Toolbar */}
-      <div className="card compact-card" style={{ borderLeft: `4px solid ${activeChild.color}` }}>
-        <div style={{ marginBottom: 8 }}>
-          <b style={{ fontSize: 14.5 }}>
-            {activeChild.avatar} Dặn dò học thêm — {activeChild.name}
-          </b>
-          <div style={{ fontSize: 11.5, color: 'var(--muted)' }}>
-            Hiển thị đầy đủ nhận xét cả lớp • Tự tô sáng tên: <b style={{ color: 'var(--amber)' }}>"{activeChild.commentKeyword || activeChild.name}"</b>
-            {activeClass?.lastSyncAt > 0 && (
-              <span> • Cập nhật {new Date(activeClass.lastSyncAt).toLocaleString('vi-VN', { hour: '2-digit', minute: '2-digit', day: '2-digit', month: '2-digit' })}</span>
-            )}
+      {/* 2. Per-Child Class Selector + Refined Hero Card + Action Toolbar */}
+      <div className="study-hero-card" style={{ borderLeft: `4px solid ${activeChild.color}` }}>
+        <div className="study-hero-top">
+          <div className="study-avatar-badge" style={{ background: activeChild.color || '#0284c7' }}>
+            {activeChild.avatar}
+          </div>
+          <div style={{ flex: 1, minWidth: 0 }}>
+            <b style={{ fontSize: 16, display: 'block', lineHeight: 1.2 }}>
+              {activeChild.name}
+              {linkedStudyChild?.grade ? <span className="badge" style={{ marginLeft: 6, fontSize: 10.5 }}>{linkedStudyChild.grade}</span> : null}
+            </b>
+            <div style={{ fontSize: 11.5, color: 'var(--muted)', marginTop: 2 }}>
+              Tô sáng tên: <b style={{ color: 'var(--amber)' }}>"{activeChild.commentKeyword || activeChild.name}"</b>
+              {activeClass?.lastSyncAt > 0 && (
+                <span> • Đồng bộ {new Date(activeClass.lastSyncAt).toLocaleString('vi-VN', { hour: '2-digit', minute: '2-digit', day: '2-digit', month: '2-digit' })}</span>
+              )}
+            </div>
           </div>
         </div>
+
+        {/* 3 Compact Parent KPI Pills */}
+        {(() => {
+          const allToday = unifiedTasks.all || [];
+          const doneToday = allToday.filter((t) => {
+            const k = t.sourceKind === 'school' ? `school_${t.id}` : `extra_${t.classId}_${t.lessonId}`;
+            return Boolean(t.done || kidDoneMap?.[k]);
+          }).length;
+          const latestAtt = getChildRecentAttempts(tutorProgress, activeChild.id, 1)[0] || null;
+          return (
+            <div className="study-kpi-row">
+              <div className="study-kpi-pill">
+                <small>✅ Hôm nay</small>
+                <b>{doneToday}/{allToday.length} bài</b>
+              </div>
+              <div className="study-kpi-pill">
+                <small>🧠 Điểm AI mới</small>
+                <b style={{ color: latestAtt ? (latestAtt.score10 >= 7.5 ? 'var(--green)' : 'var(--amber)') : 'var(--muted)' }}>
+                  {latestAtt ? `${latestAtt.score10}/10` : 'Chưa chấm'}
+                </b>
+              </div>
+              <div className="study-kpi-pill">
+                <small>📚 Lớp liên kết</small>
+                <b>{classes.length} lớp</b>
+              </div>
+            </div>
+          );
+        })()}
 
         {/* Decluttered 4-button primary toolbar */}
         <div style={{ display: 'grid', gridTemplateColumns: 'repeat(4, minmax(0, 1fr))', gap: 5, marginBottom: 8 }}>

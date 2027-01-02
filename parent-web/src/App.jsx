@@ -160,6 +160,9 @@ export default function App() {
   const [personalAiKeys, setPersonalAiKeys] = useState([]);
   const [sharedAiKeys, setSharedAiKeys] = useState([]);
   const [azureSpeechConfig, setAzureSpeechConfig] = useState(() => getSavedAzureSpeechConfig());
+  const [studyExtState, setStudyExtState] = useState(() => {
+    try { return localStorage.getItem('tvguard_ext_study_v1') || 'auto'; } catch { return 'auto'; }
+  });
   const [appsSubTab, setAppsSubTab] = useState('list');
   const [warningSubTab, setWarningSubTab] = useState('ai');
   const [toast, setToast] = useState('');
@@ -507,6 +510,22 @@ export default function App() {
     });
   };
 
+  const handleToggleStudyExtension = async (enable) => {
+    const mode = enable ? 'enabled' : 'disabled';
+    setStudyExtState(mode);
+    try { localStorage.setItem('tvguard_ext_study_v1', mode); } catch {}
+    if (!services || !user) return;
+    await update(ref(services.db, `users/${user.uid}/extensions`), {
+      studyTutor: mode,
+      updatedAt: serverTimestamp()
+    });
+    notify(
+      enable
+        ? '✅ Đã kích hoạt Tiện ích mở rộng Góc Học Tập & Gia sư AI!'
+        : '🧩 Đã tạm ẩn Tiện ích Học tập (dữ liệu của gia đình vẫn được giữ an toàn).'
+    );
+  };
+
   const saveSharedAiKeys = async (keysArr) => {
     const clean = (keysArr || []).map((k) => String(k || '').trim()).filter(Boolean);
     setSharedAiKeys(clean);
@@ -590,6 +609,13 @@ export default function App() {
         setAzureSpeechConfig(syncedAz);
       }
     });
+    const unsubExt = onValue(ref(services.db, `users/${user.uid}/extensions/studyTutor`), (snap) => {
+      const mode = snap.val();
+      if (mode === 'enabled' || mode === 'disabled' || mode === 'auto') {
+        setStudyExtState(mode);
+        try { localStorage.setItem('tvguard_ext_study_v1', mode); } catch {}
+      }
+    });
     const unsubSharedAi = onValue(ref(services.db, 'app_release/sharedAiConfig'), (snap) => {
       const val = snap.val();
       if (!val) return setSharedAiKeys([]);
@@ -610,7 +636,7 @@ export default function App() {
       }
     });
     return () => {
-      unsubDevs(); unsubProfiles(); unsubFq(); unsubFcmTok(); unsubFcmCfg(); unsubAiKey(); unsubSharedAi(); unsubOta();
+      unsubDevs(); unsubProfiles(); unsubFq(); unsubFcmTok(); unsubFcmCfg(); unsubAiKey(); unsubExt(); unsubSharedAi(); unsubOta();
     };
   }, [services, user]);
 
@@ -1585,6 +1611,13 @@ export default function App() {
   const isStudyActive = !!tvState?.studyModeEnabled && (!tvState?.studyModeUntilMs || tvState.studyModeUntilMs > Date.now());
   const studyRemainMin = isStudyActive && tvState?.studyModeUntilMs > 0 ? Math.max(1, Math.ceil((tvState.studyModeUntilMs - Date.now()) / 60_000)) : 0;
 
+  const hasExistingStudyData =
+    Boolean(extraStudy?.kidHubToken) ||
+    (extraStudy?.children || []).some((c) => (c?.classes || []).some((cl) => cl?.sheetUrl || (cl?.lessons || []).length > 0)) ||
+    (studyBoard?.children || []).some((c) => (c?.todayItems || []).length > 0);
+  const isStudyExtensionActive =
+    studyExtState === 'enabled' ? true : studyExtState === 'disabled' ? false : hasExistingStudyData;
+
   if (kidModeOpen) {
     return (
       <KidStudyPage
@@ -1846,6 +1879,8 @@ export default function App() {
               sharedAiKeys={sharedAiKeys}
               azureSpeechConfig={azureSpeechConfig}
               onSaveAzureSpeechConfig={saveAzureSpeechConfig}
+              isStudyExtensionActive={isStudyExtensionActive}
+              onToggleStudyExtension={handleToggleStudyExtension}
               isAdminOwner={user?.uid === 'HtpCdbDlNbPHQEqdlDe8nQmxBGP2'}
               onSavePersonalAiKeys={savePersonalAiKeys}
               onSaveSharedAiKeys={saveSharedAiKeys}

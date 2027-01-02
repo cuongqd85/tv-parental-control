@@ -3,6 +3,7 @@ import ExtraStudyPanel from './ExtraStudyPanel';
 import {
   AZURE_F0_GUIDE,
   AZURE_SPEECH_REGIONS,
+  getOfflinePhonemeEnabled,
   testAzureSpeechConnection
 } from '../utils/pronunciationEngine';
 import {
@@ -63,6 +64,8 @@ export default function StudyTab({
   sharedAiKeys = [],
   azureSpeechConfig = { key: '', region: 'southeastasia' },
   onSaveAzureSpeechConfig,
+  isStudyExtensionActive = true,
+  onToggleStudyExtension,
   isAdminOwner = false,
   onSavePersonalAiKeys,
   onSaveSharedAiKeys,
@@ -712,27 +715,134 @@ export default function StudyTab({
     displayedPreviewChildren.length <= 1 ? 1 : displayedPreviewChildren.length === 2 ? 2 : displayedPreviewChildren.length === 3 ? 3 : 2;
 
   const [localSubTab, setLocalSubTab] = useState('extra');
+  const [showExtManager, setShowExtManager] = useState(false);
   const activeSubTab = setSubTab ? subTab : localSubTab;
   const changeSubTab = setSubTab || setLocalSubTab;
 
-  return (
-    <>
-      <div className="sub-tabs" style={{ marginBottom: 10 }}>
+  if (!isStudyExtensionActive) {
+    return (
+      <div className="ext-showcase-card">
+        <span className="badge live" style={{ fontSize: 11.5, marginBottom: 10 }}>
+          🧩 Tiện ích mở rộng tùy chọn • 0 VNĐ/tháng
+        </span>
+        <h2 style={{ margin: '6px 0 6px', fontSize: 21, fontWeight: 800 }}>
+          🎓 Góc Học Tập &amp; Gia sư AI cho Con
+        </h2>
+        <div style={{ fontSize: 13, color: 'var(--muted)', maxWidth: 520, margin: '0 auto', lineHeight: 1.5 }}>
+          Phần này tách riêng khỏi chức năng khóa TV/Tablet. Nếu gia đình chỉ cần quản lý thiết bị &amp; lọc YouTube thì có thể bỏ qua; ai muốn dùng mới kích hoạt.
+        </div>
+
+        <div className="ext-feature-grid">
+          <div className="ext-feature-tile">
+            <b style={{ fontSize: 13.5, display: 'block', marginBottom: 4 }}>📋 Lời dặn &amp; Lịch học</b>
+            <div style={{ fontSize: 12, color: 'var(--muted)', lineHeight: 1.4 }}>
+              Tổng hợp bài cô giáo từ Zalo, Google Sheet/Doc và thời khóa biểu chiếu TV.
+            </div>
+          </div>
+          <div className="ext-feature-tile">
+            <b style={{ fontSize: 13.5, display: 'block', marginBottom: 4 }}>🎓 Góc Học Tập Tablet</b>
+            <div style={{ fontSize: 12, color: 'var(--muted)', lineHeight: 1.4 }}>
+              Trang riêng an toàn cho con xem lịch, video bài học (không Shorts/quảng cáo).
+            </div>
+          </div>
+          <div className="ext-feature-tile">
+            <b style={{ fontSize: 13.5, display: 'block', marginBottom: 4 }}>🧠 Gia sư AI &amp; Phát âm</b>
+            <div style={{ fontSize: 12, color: 'var(--muted)', lineHeight: 1.4 }}>
+              Chấm ảnh vở làm bài, tạo trắc nghiệm &amp; luyện Nghe–Nói 3 tầng tùy chọn.
+            </div>
+          </div>
+        </div>
+
         <button
           type="button"
-          className={`sub-tab-btn ${activeSubTab === 'extra' ? 'active' : ''}`}
-          onClick={() => changeSubTab('extra')}
+          className="primary"
+          style={{ padding: '12px 22px', fontSize: 14.5, fontWeight: 800 }}
+          onClick={() => onToggleStudyExtension?.(true)}
         >
-          📝 {t('Lời dặn & Học tập', 'Homework & Study')}
-        </button>
-        <button
-          type="button"
-          className={`sub-tab-btn ${activeSubTab === 'tkb' ? 'active' : ''}`}
-          onClick={() => changeSubTab('tkb')}
-        >
-          🗓️ {t('TKB & Bảng TV', 'Timetable & TV')}
+          ✨ Cài &amp; Kích hoạt Tiện ích Học tập
         </button>
       </div>
+    );
+  }
+
+  return (
+    <>
+      <div className="row" style={{ gap: 6, marginBottom: 10, alignItems: 'stretch' }}>
+        <div className="sub-tabs" style={{ flex: 1, marginBottom: 0 }}>
+          <button
+            type="button"
+            className={`sub-tab-btn ${activeSubTab === 'extra' ? 'active' : ''}`}
+            onClick={() => changeSubTab('extra')}
+          >
+            📝 {t('Lời dặn & Học tập', 'Homework & Study')}
+          </button>
+          <button
+            type="button"
+            className={`sub-tab-btn ${activeSubTab === 'tkb' ? 'active' : ''}`}
+            onClick={() => changeSubTab('tkb')}
+          >
+            🗓️ {t('TKB & Bảng TV', 'Timetable & TV')}
+          </button>
+        </div>
+        <button
+          type="button"
+          className={`sm ${showExtManager ? 'primary' : 'ghost'}`}
+          style={{ padding: '8px 11px', fontSize: 12, whiteSpace: 'nowrap' }}
+          title="Quản lý các tiện ích mở rộng tùy chọn"
+          onClick={() => setShowExtManager((v) => !v)}
+        >
+          🧩 Tiện ích
+        </button>
+      </div>
+
+      {showExtManager && (
+        <div className="card compact-card" style={{ borderColor: 'rgba(56,189,248,.45)', marginBottom: 10 }}>
+          <div className="row" style={{ justifyContent: 'space-between', marginBottom: 8 }}>
+            <b style={{ fontSize: 13.5 }}>🧩 Tiện ích mở rộng tùy chọn (Ai cần mới cài)</b>
+            <button type="button" className="sm ghost" onClick={() => setShowExtManager(false)}>✕</button>
+          </div>
+          <div className="ext-item-row">
+            <div style={{ flex: 1, minWidth: 0 }}>
+              <b style={{ fontSize: 13 }}>🎓 Góc Học Tập &amp; Lời dặn</b>
+              <div style={{ fontSize: 11.5, color: 'var(--muted)' }}>Đang bật • Tạm ẩn không làm mất dữ liệu gia đình</div>
+            </div>
+            <button type="button" className="sm ghost" onClick={() => { setShowExtManager(false); onToggleStudyExtension?.(false); }}>
+              Tạm ẩn
+            </button>
+          </div>
+          <div className="ext-item-row">
+            <div style={{ flex: 1, minWidth: 0 }}>
+              <b style={{ fontSize: 13 }}>🎯 Chấm phát âm IPA (Azure Speech F0 — 0đ)</b>
+              <div style={{ fontSize: 11.5, color: 'var(--muted)' }}>
+                {azureSpeechConfig?.key ? `✓ Đã cài (${azureSpeechConfig.region})` : 'Chưa cài (Tùy chọn) • 5 giờ/tháng miễn phí kiểu ELSA'}
+              </div>
+            </div>
+            <button
+              type="button"
+              className="sm cyan"
+              onClick={() => {
+                setShowExtManager(false);
+                changeSubTab('tkb');
+                setOpenSection('tkb');
+                setShowAiKeyPanel(true);
+              }}
+            >
+              {azureSpeechConfig?.key ? 'Cấu hình' : 'Cài đặt'}
+            </button>
+          </div>
+          <div className="ext-item-row" style={{ marginBottom: 0 }}>
+            <div style={{ flex: 1, minWidth: 0 }}>
+              <b style={{ fontSize: 13 }}>🧩 Âm vị Offline (Wav2Vec2 ONNX)</b>
+              <div style={{ fontSize: 11.5, color: 'var(--muted)' }}>
+                {getOfflinePhonemeEnabled() ? '✓ Đang bật trong Nghe & Nói' : 'Chưa cài (Tùy chọn) • Chỉ tải model khi bấm tải trong Nghe & Nói'}
+              </div>
+            </div>
+            <span className="badge" style={{ fontSize: 10.5 }}>
+              {getOfflinePhonemeEnabled() ? 'Đã bật' : 'Tùy chọn'}
+            </span>
+          </div>
+        </div>
+      )}
 
       {activeSubTab === 'extra' ? (
         <ExtraStudyPanel

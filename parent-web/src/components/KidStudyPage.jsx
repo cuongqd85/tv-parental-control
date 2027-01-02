@@ -11,6 +11,7 @@ import {
   getPackItemsForDay,
   getRelativeDays
 } from '../utils/studyHelper';
+import { getChildRecentAttempts } from '../utils/studyTutorHelper';
 
 export default function KidStudyPage({
   studyBoard,
@@ -113,89 +114,118 @@ export default function KidStudyPage({
   const tomorrowExtra = activeStudyChild ? getExtraClassesForDay(activeStudyChild, relDays.tomorrow.key) : [];
   const tomorrowPack = activeStudyChild ? getPackItemsForDay(activeStudyChild, relDays.tomorrow.key, rules) : [];
 
+  const doneCount = unified.all.filter((task) => {
+    const isSchool = task.sourceKind === 'school';
+    const kidKey = isSchool ? `school_${task.id}` : `extra_${task.classId}_${task.lessonId}`;
+    return Boolean(task.done || kidDoneMap?.[kidKey]);
+  }).length;
+  const totalCount = unified.all.length;
+  const donePct = totalCount > 0 ? Math.round((doneCount / totalCount) * 100) : 0;
+  const childAttempts = getChildRecentAttempts(tutorProgress, childDisplay?.id || 'default', 5);
+  const totalStars = childAttempts.reduce((acc, a) => acc + (Number(a.stars) || 0), 0);
+
   return (
-    <div className="wrap" style={{ maxWidth: 820, paddingBottom: 40 }}>
-      {/* Clean Kid Header — zero parent controls */}
-      <div className="card compact-card" style={{ marginBottom: 12, borderColor: 'rgba(56,189,248,.55)' }}>
-        <div className="row" style={{ justifyContent: 'space-between', alignItems: 'center', gap: 8, marginBottom: 10 }}>
-          <div>
-            <div style={{ fontSize: 19, fontWeight: 800 }}>
-              🎓 Góc Học Tập của Con
+    <div className="kid-shell">
+      <div className="kid-layout">
+        {/* LEFT SIDEBAR RAIL (stacks cleanly on top on mobile) */}
+        <aside className="kid-rail">
+          <div className="card compact-card" style={{ marginBottom: 0, borderColor: 'rgba(56,189,248,.48)' }}>
+            <div className="row" style={{ justifyContent: 'space-between', alignItems: 'flex-start', gap: 8, marginBottom: 10 }}>
+              <div>
+                <div className="kid-brand-title">🎓 Góc Học Tập</div>
+                <div className="kid-brand-sub">
+                  {relDays.today.label} • An toàn, không quảng cáo
+                </div>
+              </div>
+              {!isSharedTokenMode && onExitKidMode && (
+                <button className="sm ghost" style={{ padding: '6px 10px', fontSize: 12 }} onClick={handleExitClick}>
+                  🔒 Thoát
+                </button>
+              )}
             </div>
-            <div style={{ fontSize: 12.5, color: 'var(--muted)' }}>
-              {relDays.today.label} • Chế độ học tập an toàn (không quảng cáo, không lướt Shorts)
+
+            {/* Large Child Switcher Pills */}
+            <div className="row" style={{ gap: 7, flexWrap: 'wrap' }}>
+              {(extraChildren.length > 0 ? extraChildren : studyChildren).map((c) => {
+                const sc = extraChildren.length > 0 ? findLinkedStudyChild(c, studyChildren) : c;
+                const act = c.id === childDisplay?.id;
+                return (
+                  <button
+                    key={c.id}
+                    type="button"
+                    className="sm"
+                    style={{
+                      padding: '9px 14px',
+                      fontSize: 14,
+                      fontWeight: 700,
+                      borderRadius: 999,
+                      background: act ? (c.color || '#0284c7') : 'var(--card)',
+                      borderColor: act ? (c.color || '#0284c7') : 'var(--border)',
+                      color: act ? '#fff' : 'var(--text)'
+                    }}
+                    onClick={() => setSelectedChildId(c.id)}
+                  >
+                    {c.avatar || '👧'} {c.name}{sc && sc.name.toLowerCase() !== c.name.toLowerCase() ? ` (${sc.name})` : ''}
+                  </button>
+                );
+              })}
             </div>
           </div>
-          {!isSharedTokenMode && onExitKidMode && (
-            <button className="sm ghost" style={{ padding: '7px 12px', fontSize: 12.5 }} onClick={handleExitClick}>
-              🔒 Về Bố/Mẹ
+
+          {/* Today Progress + Stars Card */}
+          <div className="kid-progress-card">
+            <div className="row" style={{ justifyContent: 'space-between', alignItems: 'center' }}>
+              <b style={{ fontSize: 13.5 }}>Tiến độ hôm nay</b>
+              <span className="badge live" style={{ fontSize: 11.5 }}>{doneCount}/{totalCount} bài</span>
+            </div>
+            <div className="kid-progress-bar">
+              <div className="kid-progress-fill" style={{ width: `${donePct}%` }} />
+            </div>
+            <div className="row" style={{ justifyContent: 'space-between', marginTop: 7, fontSize: 12, color: 'var(--muted)' }}>
+              <span>{donePct === 100 && totalCount > 0 ? '🎉 Hoàn thành xuất sắc!' : `${donePct}% đã xong`}</span>
+              <span>⭐ {totalStars} sao AI</span>
+            </div>
+          </div>
+
+          {/* 4 Big Tactile Nav Buttons */}
+          <nav className="kid-nav-grid" aria-label="Menu Góc Học Tập">
+            <button
+              type="button"
+              className={`kid-nav-btn ${activeTab === 'tasks' ? 'active' : ''}`}
+              onClick={() => setActiveTab('tasks')}
+            >
+              <span className="kid-nav-ic">✅</span>
+              <span>Bài tập ({totalCount})</span>
             </button>
-          )}
-        </div>
+            <button
+              type="button"
+              className={`kid-nav-btn ${activeTab === 'tutor' ? 'active' : ''}`}
+              onClick={() => setActiveTab('tutor')}
+            >
+              <span className="kid-nav-ic">🧠</span>
+              <span>Gia sư AI</span>
+            </button>
+            <button
+              type="button"
+              className={`kid-nav-btn ${activeTab === 'media' ? 'active' : ''}`}
+              onClick={() => setActiveTab('media')}
+            >
+              <span className="kid-nav-ic">🎬</span>
+              <span>Nghe &amp; Nói</span>
+            </button>
+            <button
+              type="button"
+              className={`kid-nav-btn ${activeTab === 'schedule' ? 'active' : ''}`}
+              onClick={() => setActiveTab('schedule')}
+            >
+              <span className="kid-nav-ic">🗓️</span>
+              <span>Lịch học</span>
+            </button>
+          </nav>
+        </aside>
 
-        {/* Large Child Switcher Pills */}
-        <div className="row" style={{ gap: 8, flexWrap: 'wrap' }}>
-          {(extraChildren.length > 0 ? extraChildren : studyChildren).map((c) => {
-            const sc = extraChildren.length > 0 ? findLinkedStudyChild(c, studyChildren) : c;
-            const act = c.id === childDisplay?.id;
-            return (
-              <button
-                key={c.id}
-                type="button"
-                className="sm"
-                style={{
-                  padding: '10px 16px',
-                  fontSize: 15,
-                  fontWeight: 700,
-                  borderRadius: 999,
-                  background: act ? (c.color || '#0284c7') : 'var(--card)',
-                  borderColor: act ? (c.color || '#0284c7') : 'var(--border)',
-                  color: act ? '#fff' : 'var(--text)'
-                }}
-                onClick={() => setSelectedChildId(c.id)}
-              >
-                {c.avatar || '👧'} {c.name}{sc && sc.name.toLowerCase() !== c.name.toLowerCase() ? ` (${sc.name})` : ''}
-              </button>
-            );
-          })}
-        </div>
-      </div>
-
-      {/* 4 Big Kid Tabs */}
-      <div className="sub-tabs" style={{ display: 'grid', gridTemplateColumns: 'repeat(4, 1fr)', gap: 5, marginBottom: 12 }}>
-        <button
-          type="button"
-          className={`sub-tab-btn ${activeTab === 'tasks' ? 'active' : ''}`}
-          style={{ padding: '11px 6px', fontSize: 13, fontWeight: 700 }}
-          onClick={() => setActiveTab('tasks')}
-        >
-          ✅ Bài tập ({unified.all.length})
-        </button>
-        <button
-          type="button"
-          className={`sub-tab-btn ${activeTab === 'tutor' ? 'active' : ''}`}
-          style={{ padding: '11px 6px', fontSize: 13, fontWeight: 700 }}
-          onClick={() => setActiveTab('tutor')}
-        >
-          🧠 Luyện AI
-        </button>
-        <button
-          type="button"
-          className={`sub-tab-btn ${activeTab === 'media' ? 'active' : ''}`}
-          style={{ padding: '11px 6px', fontSize: 13, fontWeight: 700 }}
-          onClick={() => setActiveTab('media')}
-        >
-          🎬 Nghe &amp; Nói
-        </button>
-        <button
-          type="button"
-          className={`sub-tab-btn ${activeTab === 'schedule' ? 'active' : ''}`}
-          style={{ padding: '11px 6px', fontSize: 13, fontWeight: 700 }}
-          onClick={() => setActiveTab('schedule')}
-        >
-          🗓️ Lịch học
-        </button>
-      </div>
+        {/* RIGHT MAIN WORKSPACE */}
+        <main className="kid-main">
 
       {/* TAB 1B: AI Study Tutor & Grading */}
       {activeTab === 'tutor' && (
@@ -214,10 +244,10 @@ export default function KidStudyPage({
 
       {/* TAB 1: Unified Today's Homework */}
       {activeTab === 'tasks' && (
-        <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
+        <div className="kid-task-grid">
           {unified.all.length === 0 ? (
-            <div className="card compact-card" style={{ textAlign: 'center', fontSize: 15, padding: 24 }}>
-              🎉 Hôm nay chưa có bài tập mới. Con có thể qua mục <b>🎬 Nghe &amp; Luyện nói</b> để ôn bài cũ nhé!
+            <div className="card compact-card" style={{ textAlign: 'center', fontSize: 15, padding: 26, gridColumn: '1 / -1' }}>
+              🎉 Hôm nay chưa có bài tập mới. Con có thể qua mục <b>🧠 Gia sư AI</b> hoặc <b>🎬 Nghe &amp; Nói</b> để ôn bài nhé!
             </div>
           ) : (
             unified.all.map((task) => {
@@ -229,40 +259,46 @@ export default function KidStudyPage({
                   key={task.id}
                   className="card compact-card"
                   style={{
+                    marginBottom: 0,
+                    display: 'flex',
+                    flexDirection: 'column',
+                    justifyContent: 'space-between',
                     borderColor: isDone ? 'rgba(34,197,94,.6)' : isSchool ? 'rgba(34,197,94,.38)' : 'rgba(56,189,248,.48)',
                     padding: 14
                   }}
                 >
-                  <div className="row" style={{ gap: 6, marginBottom: 6, flexWrap: 'wrap' }}>
-                    <span className={`badge ${isSchool ? 'live' : 'amber'}`} style={{ fontSize: 12 }}>
-                      {isSchool ? '🏫 Cô trên lớp' : `📚 ${task.sourceLabel}`}
-                    </span>
-                    {task.date && <span className="badge" style={{ fontSize: 12 }}>📅 {task.date}</span>}
-                  </div>
-                  <div style={{ fontSize: 16, fontWeight: 700, lineHeight: 1.45, marginBottom: 8, textDecoration: isDone ? 'line-through' : 'none', opacity: isDone ? 0.68 : 1 }}>
-                    {task.text}
-                  </div>
-                  {!isSchool && (task.materials || []).length > 0 && (
-                    <div className="row" style={{ gap: 6, marginBottom: 10, flexWrap: 'wrap' }}>
-                      {task.materials.map((m) => (
-                        <button
-                          key={m.id}
-                          className="sm cyan"
-                          style={{ padding: '8px 12px', fontSize: 13 }}
-                          onClick={() => {
-                            setPlaybackRate(1);
-                            setLoopVideo(false);
-                            setPlayerItem({ ...m, unit: task.unit, date: task.date });
-                          }}
-                        >
-                          {m.type === 'video' ? '▶️ Nghe/Xem:' : m.type === 'image' ? '🖼️ Phiếu:' : '📄 Mở:'} {m.title}
-                        </button>
-                      ))}
+                  <div>
+                    <div className="row" style={{ gap: 6, marginBottom: 6, flexWrap: 'wrap' }}>
+                      <span className={`badge ${isSchool ? 'live' : 'amber'}`} style={{ fontSize: 11.5 }}>
+                        {isSchool ? '🏫 Cô trên lớp' : `📚 ${task.sourceLabel}`}
+                      </span>
+                      {task.date && <span className="badge" style={{ fontSize: 11.5 }}>📅 {task.date}</span>}
                     </div>
-                  )}
+                    <div style={{ fontSize: 15.5, fontWeight: 700, lineHeight: 1.45, marginBottom: 10, textDecoration: isDone ? 'line-through' : 'none', opacity: isDone ? 0.68 : 1 }}>
+                      {task.text}
+                    </div>
+                    {!isSchool && (task.materials || []).length > 0 && (
+                      <div className="row" style={{ gap: 6, marginBottom: 10, flexWrap: 'wrap' }}>
+                        {task.materials.map((m) => (
+                          <button
+                            key={m.id}
+                            className="sm cyan"
+                            style={{ padding: '8px 11px', fontSize: 12.5 }}
+                            onClick={() => {
+                              setPlaybackRate(1);
+                              setLoopVideo(false);
+                              setPlayerItem({ ...m, unit: task.unit, date: task.date });
+                            }}
+                          >
+                            {m.type === 'video' ? '▶️ Nghe:' : m.type === 'image' ? '🖼️ Phiếu:' : '📄 Mở:'} {m.title}
+                          </button>
+                        ))}
+                      </div>
+                    )}
+                  </div>
                   <button
                     className={isDone ? 'ok' : 'primary'}
-                    style={{ width: '100%', padding: '11px 14px', fontSize: 14.5, fontWeight: 700 }}
+                    style={{ width: '100%', minHeight: 46, padding: '10px 14px', fontSize: 14.5, fontWeight: 700 }}
                     onClick={() =>
                       isSchool
                         ? onToggleSchoolDone && onToggleSchoolDone(activeStudyChild?.id, task.id, !isDone)
@@ -280,14 +316,14 @@ export default function KidStudyPage({
 
       {/* TAB 2: Sandbox Listening & Speaking Media Library */}
       {activeTab === 'media' && (
-        <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
+        <div className="kid-task-grid">
           {allLessonsWithMedia.length === 0 ? (
-            <div className="card compact-card" style={{ textAlign: 'center', padding: 24, fontSize: 14.5 }}>
+            <div className="card compact-card" style={{ textAlign: 'center', padding: 26, fontSize: 14.5, gridColumn: '1 / -1' }}>
               Chưa có video hoặc phiếu bài tập đính kèm.
             </div>
           ) : (
             allLessonsWithMedia.map((grp) => (
-              <div key={grp.id} className="card compact-card">
+              <div key={grp.id} className="card compact-card" style={{ marginBottom: 0 }}>
                 <div className="row" style={{ gap: 6, marginBottom: 8, flexWrap: 'wrap' }}>
                   {grp.date && <span className="badge live">📅 {grp.date}</span>}
                   <b style={{ fontSize: 14.5 }}>{grp.unit || grp.className}</b>
@@ -302,8 +338,9 @@ export default function KidStudyPage({
                       style={{
                         justifyContent: 'flex-start',
                         textAlign: 'left',
-                        padding: '11px 12px',
-                        fontSize: 14,
+                        minHeight: 44,
+                        padding: '10px 12px',
+                        fontSize: 13.5,
                         fontWeight: 700,
                         borderRadius: 10,
                         background: 'var(--card)'
@@ -329,14 +366,14 @@ export default function KidStudyPage({
 
       {/* TAB 3: Timetable & Packing Checklist */}
       {activeTab === 'schedule' && (
-        <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
+        <div className="kid-task-grid">
           {!activeStudyChild ? (
-            <div className="card compact-card" style={{ fontSize: 14 }}>
+            <div className="card compact-card" style={{ fontSize: 14, gridColumn: '1 / -1' }}>
               Nhờ Bố/Mẹ gắn Thời khóa biểu trên lớp trong mục <b>⚙️ Lớp &amp; Link</b> để xem lịch học tại đây nhé.
             </div>
           ) : (
             <>
-              <div className="card compact-card">
+              <div className="card compact-card" style={{ marginBottom: 0 }}>
                 <b style={{ fontSize: 16, display: 'block', marginBottom: 6 }}>
                   📅 Hôm nay ({relDays.today.label})
                 </b>
@@ -353,7 +390,7 @@ export default function KidStudyPage({
                 )}
               </div>
 
-              <div className="card compact-card" style={{ borderColor: 'rgba(56,189,248,.5)' }}>
+              <div className="card compact-card" style={{ marginBottom: 0, borderColor: 'rgba(56,189,248,.5)' }}>
                 <b style={{ fontSize: 16, display: 'block', marginBottom: 6 }}>
                   🎒 Ngày mai ({relDays.tomorrow.label}) &amp; Đồ cần chuẩn bị
                 </b>
@@ -383,6 +420,8 @@ export default function KidStudyPage({
           )}
         </div>
       )}
+        </main>
+      </div>
 
       {/* SANDBOX MEDIA PLAYER MODAL — no YouTube navigation out! */}
       {playerItem && (() => {
