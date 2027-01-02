@@ -66,6 +66,8 @@ export default function ExtraStudyPanel({
   kidDoneMap = {},
   tutorProgress = null,
   onRecordTutorAttempt,
+  incomingSharedPhoto = null,
+  onClearIncomingSharedPhoto,
   effectiveKeyPool = [],
   onOpenAiKeySettings,
   onOpenKidMode,
@@ -156,6 +158,13 @@ export default function ExtraStudyPanel({
     () => classes.find((c) => c.id === selectedClassId) || classes[0] || null,
     [classes, selectedClassId]
   );
+
+  // Auto-open AI Tutor drawer when user shares a photo from Zalo / Gallery
+  useEffect(() => {
+    if (incomingSharedPhoto?.file) {
+      setOpenDrawer('tutor');
+    }
+  }, [incomingSharedPhoto]);
 
   const unifiedTasks = useMemo(
     () =>
@@ -701,83 +710,106 @@ export default function ExtraStudyPanel({
           </div>
         </div>
 
-        {/* Action buttons row */}
-        <div className="row" style={{ gap: 5, marginBottom: 8 }}>
-          {activeClass?.sheetUrl && (
-            <button
-              className="sm cyan"
-              disabled={syncing}
-              onClick={handleSyncActiveClassNow}
-            >
-              {syncing ? '⏳ Đang tải...' : '🔄 Cập nhật'}
-            </button>
-          )}
-          {totalLinkedClasses > 1 && (
-            <button
-              className="sm cyan"
-              disabled={syncing}
-              onClick={handleSyncAllClasses}
-            >
-              🔄 Tất cả ({totalLinkedClasses})
-            </button>
-          )}
+        {/* Decluttered 4-button primary toolbar */}
+        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(4, minmax(0, 1fr))', gap: 5, marginBottom: 8 }}>
           <button
-            className={`sm ${openDrawer === 'zalo_quick' ? 'primary' : 'ok'}`}
-            onClick={() => setOpenDrawer(openDrawer === 'zalo_quick' ? '' : 'zalo_quick')}
+            type="button"
+            className="sm cyan"
+            style={{ padding: '8px 4px', fontSize: 12, justifyContent: 'center', whiteSpace: 'nowrap' }}
+            disabled={syncing || (!activeClass?.sheetUrl && totalLinkedClasses === 0)}
+            onClick={() => (totalLinkedClasses > 1 ? handleSyncAllClasses() : handleSyncActiveClassNow())}
           >
-            💬 Dán Zalo
+            {syncing ? '⏳ Tải...' : '🔄 Cập nhật'}
           </button>
           <button
-            className={`sm ${openDrawer === 'note_quick' ? 'primary' : 'ghost'}`}
-            onClick={() => setOpenDrawer(openDrawer === 'note_quick' ? '' : 'note_quick')}
-          >
-            ＋ Ghi chú
-          </button>
-          <button
-            className={`sm ${openDrawer === 'paste' ? 'primary' : 'amber'}`}
-            onClick={() => setOpenDrawer(openDrawer === 'paste' ? '' : 'paste')}
-          >
-            📋 Sheet/Doc
-          </button>
-          <button
-            className={`sm ${openDrawer === 'tutor' ? 'primary' : 'amber'}`}
-            title="AI ra bài, chấm bài viết & chụp ảnh vở theo buổi học"
+            type="button"
+            className={`sm ${openDrawer === 'tutor' ? 'primary' : 'cyan'}`}
+            style={{ padding: '8px 4px', fontSize: 12, justifyContent: 'center', whiteSpace: 'nowrap' }}
+            title="AI ra bài, chấm bài viết, chụp/chọn ảnh vở & luyện nghe nói"
             onClick={() => setOpenDrawer(openDrawer === 'tutor' ? '' : 'tutor')}
           >
             🧠 Chấm AI
           </button>
           <button
-            className={`sm ${openDrawer === 'kid_hub' ? 'primary' : 'cyan'}`}
-            title="Tạo link hoặc mở trang Góc Học Tập độc lập cho Tablet/iPad của con"
-            onClick={() => {
-              setKidPinDraft(extraStudy?.kidExitPin || '');
-              setOpenDrawer(openDrawer === 'kid_hub' ? '' : 'kid_hub');
-            }}
+            type="button"
+            className={`sm ${['add_hub', 'zalo_quick', 'note_quick', 'paste', 'add_lesson'].includes(openDrawer) ? 'primary' : 'amber'}`}
+            style={{ padding: '8px 4px', fontSize: 12, justifyContent: 'center', whiteSpace: 'nowrap' }}
+            onClick={() => setOpenDrawer(openDrawer === 'add_hub' ? '' : 'add_hub')}
           >
-            🎓 Trang trẻ
+            ＋ Thêm bài ▾
           </button>
           <button
-            className={`sm ${openDrawer === 'script' ? 'primary' : 'ghost'}`}
-            title="Cài đồng bộ tự động Google Sheet/Doc 24/7 (0đ)"
-            onClick={() => {
-              setWebAppUrlDraft(extraStudy?.appsScriptWebAppUrl || '');
-              setOpenDrawer(openDrawer === 'script' ? '' : 'script');
-            }}
+            type="button"
+            className={`sm ${['more_menu', 'kid_hub', 'manage', 'script'].includes(openDrawer) ? 'primary' : 'ghost'}`}
+            style={{ padding: '8px 4px', fontSize: 12, justifyContent: 'center', whiteSpace: 'nowrap' }}
+            onClick={() => setOpenDrawer(openDrawer === 'more_menu' ? '' : 'more_menu')}
           >
-            🔗 Auto
+            ⋯ Khác ▾
           </button>
-          {onSendCommand && (
+        </div>
+
+        {/* Compact Add Hub Drawer */}
+        {openDrawer === 'add_hub' && (
+          <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 6, marginBottom: 8, padding: 8, borderRadius: 10, background: 'rgba(245,158,11,.08)', border: '1px solid rgba(245,158,11,.35)' }}>
+            <button type="button" className="sm ok" style={{ justifyContent: 'flex-start', padding: '9px 10px' }} onClick={() => setOpenDrawer('zalo_quick')}>
+              💬 Dán Zalo cô
+            </button>
+            <button type="button" className="sm ghost" style={{ justifyContent: 'flex-start', padding: '9px 10px' }} onClick={() => setOpenDrawer('note_quick')}>
+              ＋ Ghi chú nhanh
+            </button>
+            <button type="button" className="sm amber" style={{ justifyContent: 'flex-start', padding: '9px 10px' }} onClick={() => setOpenDrawer('paste')}>
+              📋 Dán Sheet / Doc
+            </button>
+            <button type="button" className="sm cyan" style={{ justifyContent: 'flex-start', padding: '9px 10px' }} onClick={() => setOpenDrawer('add_lesson')}>
+              📝 Tạo buổi mới
+            </button>
+          </div>
+        )}
+
+        {/* Compact Overflow Menu Drawer */}
+        {openDrawer === 'more_menu' && (
+          <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 6, marginBottom: 8, padding: 8, borderRadius: 10, background: 'rgba(56,189,248,.07)', border: '1px solid rgba(56,189,248,.3)' }}>
             <button
-              className="sm ok"
+              type="button"
+              className="sm cyan"
+              style={{ justifyContent: 'flex-start', padding: '9px 10px' }}
               onClick={() => {
-                onSendCommand({ type: 'SHOW_STUDY_BOARD' });
-                notify(`📺 Đang chiếu bảng học tập lên ${selectedTypeLabel}!`);
+                setKidPinDraft(extraStudy?.kidExitPin || '');
+                setOpenDrawer('kid_hub');
               }}
             >
-              📺 Chiếu TV
+              🎓 Trang trẻ (Tablet)
             </button>
-          )}
-        </div>
+            {onSendCommand && (
+              <button
+                type="button"
+                className="sm ok"
+                style={{ justifyContent: 'flex-start', padding: '9px 10px' }}
+                onClick={() => {
+                  onSendCommand({ type: 'SHOW_STUDY_BOARD' });
+                  setOpenDrawer('');
+                  notify(`📺 Đang chiếu bảng học tập lên ${selectedTypeLabel}!`);
+                }}
+              >
+                📺 Chiếu TV
+              </button>
+            )}
+            <button type="button" className="sm ghost" style={{ justifyContent: 'flex-start', padding: '9px 10px' }} onClick={() => setOpenDrawer('manage')}>
+              ⚙️ Lớp &amp; Link Sheet
+            </button>
+            <button
+              type="button"
+              className="sm ghost"
+              style={{ justifyContent: 'flex-start', padding: '9px 10px' }}
+              onClick={() => {
+                setWebAppUrlDraft(extraStudy?.appsScriptWebAppUrl || '');
+                setOpenDrawer('script');
+              }}
+            >
+              🔗 Auto Sheet 24/7
+            </button>
+          </div>
+        )}
 
         {/* Live sync feedback banner */}
         {syncNotice && (
@@ -888,6 +920,10 @@ export default function ExtraStudyPanel({
           <KidTutorPanel
             extraChild={activeChild}
             studyChild={linkedStudyChild}
+            allExtraChildren={children}
+            allStudyChildren={studyChildren}
+            incomingSharedPhoto={incomingSharedPhoto}
+            onClearIncomingSharedPhoto={onClearIncomingSharedPhoto}
             tutorProgress={tutorProgress}
             onRecordAttempt={onRecordTutorAttempt}
             effectiveKeyPool={effectiveKeyPool}

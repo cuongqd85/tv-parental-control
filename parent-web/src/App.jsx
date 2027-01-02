@@ -148,6 +148,7 @@ export default function App() {
   const [kidHubData, setKidHubData] = useState(null);
   const [kidDoneMap, setKidDoneMap] = useState({});
   const [tutorProgress, setTutorProgress] = useState(() => normalizeTutorProgress(null));
+  const [incomingSharedPhoto, setIncomingSharedPhoto] = useState(null);
   const [autoContext, setAutoContext] = useState(() => structuredClone(DEFAULT_AUTO_CONTEXT));
   const [allDeviceStates, setAllDeviceStates] = useState({});
   const [allDevicePresences, setAllDevicePresences] = useState({});
@@ -284,6 +285,44 @@ export default function App() {
     document.body.classList.toggle('theme-light', uiTheme === 'light');
     try { localStorage.setItem('tvguard_ui_theme', uiTheme); } catch {}
   }, [uiTheme]);
+
+  // Receive image shared from Zalo / Google Photos / Gallery via Web Share Target
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    const params = new URLSearchParams(window.location.search);
+    if (params.get('shared_photo') !== '1') return;
+    let cancelled = false;
+    (async () => {
+      try {
+        if ('caches' in window) {
+          const cache = await caches.open('tvguard-shared-inbox');
+          const resp = await cache.match('/shared-photo-latest');
+          if (resp) {
+            const blob = await resp.blob();
+            const rawName = resp.headers.get('X-Shared-Filename') || 'shared-homework.jpg';
+            const rawNote = resp.headers.get('X-Shared-Note') || '';
+            const filename = decodeURIComponent(rawName);
+            const note = decodeURIComponent(rawNote);
+            await cache.delete('/shared-photo-latest');
+            if (!cancelled && blob.size > 0) {
+              const file = new File([blob], filename, { type: blob.type || 'image/jpeg' });
+              setIncomingSharedPhoto({ file, note, receivedAt: Date.now() });
+              setTab('study');
+              setStudySubTab('extra');
+              notify('📷 Đã nhận ảnh chia sẻ — sẵn sàng chấm AI!');
+            }
+          }
+        }
+      } catch {
+        // Ignore cache read failures
+      } finally {
+        try {
+          window.history.replaceState({}, '', window.location.pathname);
+        } catch {}
+      }
+    })();
+    return () => { cancelled = true; };
+  }, []);
 
   const syncKidHubSnapshot = async (nextBoard, nextExtra) => {
     if (!services || !user || !nextExtra?.kidHubToken) return;
@@ -1762,6 +1801,8 @@ export default function App() {
               kidDoneMap={kidDoneMap}
               tutorProgress={tutorProgress}
               onRecordTutorAttempt={handleRecordTutorAttempt}
+              incomingSharedPhoto={incomingSharedPhoto}
+              onClearIncomingSharedPhoto={() => setIncomingSharedPhoto(null)}
               onOpenKidMode={() => setKidModeOpen(true)}
               onEnsureKidShareLink={handleEnsureKidShareLink}
               kidShareUrl={extraStudy?.kidHubToken ? `${window.location.origin}/?kid=${extraStudy.kidHubToken}` : ''}

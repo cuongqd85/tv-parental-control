@@ -1,8 +1,11 @@
 package com.tvguard.parental.ui
 
+import android.Manifest
 import android.annotation.SuppressLint
+import android.app.Activity
 import android.content.Context
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.content.pm.ShortcutInfo
 import android.content.pm.ShortcutManager
 import android.graphics.Color
@@ -10,10 +13,14 @@ import android.graphics.Typeface
 import android.graphics.drawable.Icon
 import android.net.Uri
 import android.os.Bundle
+import android.os.SystemClock
+import android.provider.MediaStore
 import android.text.TextUtils
 import android.util.TypedValue
 import android.view.Gravity
 import android.view.ViewGroup
+import android.webkit.PermissionRequest
+import android.webkit.ValueCallback
 import android.webkit.WebChromeClient
 import android.webkit.WebResourceRequest
 import android.webkit.WebSettings
@@ -22,24 +29,71 @@ import android.webkit.WebViewClient
 import android.widget.Button
 import android.widget.LinearLayout
 import android.widget.TextView
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.app.AppCompatActivity
+import androidx.core.content.ContextCompat
+import androidx.core.content.FileProvider
 import com.tvguard.parental.R
 import com.tvguard.parental.data.PolicyRepository
 import com.tvguard.parental.service.AppMonitorAccessibilityService
 import org.json.JSONObject
+import java.io.File
 import java.util.Calendar
 import java.util.Locale
 
 /**
- * Sandboxed in-app study media & Kid Study Hub viewer (v11.2.1).
+ * Sandboxed in-app study media & Kid Study Hub viewer (v11.3.0).
  * Plays Google Drive /preview videos, youtube-nocookie embeds, worksheets,
- * and the independent Kid Study Hub directly inside TV Guard so children can
- * study safely even while YouTube, Chrome, Facebook, and games remain hard-locked.
+ * and the independent Kid Study Hub directly inside TV Guard — now with safe
+ * microphone access for AI speaking practice and camera/gallery file chooser
+ * for homework photo grading — while YouTube, Chrome, Facebook, and games remain hard-locked.
  */
 class StudyMediaPlayerActivity : AppCompatActivity() {
 
     private lateinit var webView: WebView
     private lateinit var tvTitle: TextView
+
+    private var pendingPermissionRequest: PermissionRequest? = null
+    private var pendingFilePathCallback: ValueCallback<Array<Uri>>? = null
+    private var pendingCameraUri: Uri? = null
+
+    private val audioPermLauncher = registerForActivityResult(
+        ActivityResultContracts.RequestPermission()
+    ) { granted ->
+        pickerGraceUntilMs = 0L
+        val req = pendingPermissionRequest
+        pendingPermissionRequest = null
+        if (req != null) {
+            if (granted) {
+                runCatching { req.grant(arrayOf(PermissionRequest.RESOURCE_AUDIO_CAPTURE)) }
+            } else {
+                runCatching { req.deny() }
+            }
+        }
+    }
+
+    private val fileChooserLauncher = registerForActivityResult(
+        ActivityResultContracts.StartActivityForResult()
+    ) { result ->
+        pickerGraceUntilMs = 0L
+        val cb = pendingFilePathCallback
+        val camUri = pendingCameraUri
+        pendingFilePathCallback = null
+        pendingCameraUri = null
+        if (cb == null) return@registerForActivityResult
+
+        val uris: Array<Uri>? = when {
+            result.resultCode != Activity.RESULT_OK -> null
+            result.data?.clipData != null -> {
+                val clip = result.data!!.clipData!!
+                Array(clip.itemCount) { i -> clip.getItemAt(i).uri }
+            }
+            result.data?.data != null -> arrayOf(result.data!!.data!!)
+            camUri != null -> arrayOf(camUri)
+            else -> null
+        }
+        runCatching { cb.onReceiveValue(uris) }
+    }
 
     companion object {
         const val ACTION_KID_STUDY = "com.tvguard.parental.ACTION_KID_STUDY"
@@ -50,7 +104,18 @@ class StudyMediaPlayerActivity : AppCompatActivity() {
         private const val SHORTCUT_ID_KID_HUB = "kid_study_hub"
 
         @Volatile
-        var isActive: Boolean = false
+        private var activityResumed: Boolean = false
+
+        @Volatile
+        private var pickerGraceUntilMs: Long = 0L
+
+        val isActive: Boolean
+            get() = activityResumed || SystemClock.elapsedRealtime() < pickerGraceUntilMs
+
+        private val TRUSTED_MEDIA_HOSTS = setOf(
+            "tv-control-e1d8e.web.app",
+            "tv-control-e1d8e.firebaseapp.com"
+        )
 
         private val SAFE_HOSTS = setOf(
             "tv-control-e1d8e.web.app",
@@ -214,7 +279,92 @@ class StudyMediaPlayerActivity : AppCompatActivity() {
             settings.displayZoomControls = false
             settings.mixedContentMode = WebSettings.MIXED_CONTENT_NEVER_ALLOW
             settings.setSupportMultipleWindows(false)
-            webChromeClient = WebChromeClient()
+            webChromeClient = object : WebChromeClient() {
+                override fun onPermissionRequest(request: PermissionRequest?) {
+                    val req = request ?: return
+                    val originHost = req.origin?.host?.lowercase(Locale.ROOT) ?: ""
+                    val wantsAudio = req.resources.contains(PermissionRequest.RESOURCE_AUDIO_CAPTURE)
+                    if (!wantsAudio || originHost !in TRUSTED_MEDIA_HOSTS) {
+                        runCatching { req.deny() }
+                        return
+                    }
+                    runOnUiThread {
+                        val granted = ContextCompat.checkSelfPermission(
+                            this@StudyMediaPlayerActivity,
+                            Manifest.permission.RECORD_AUDIO
+                        ) == PackageManager.PERMISSION_GRANTED
+                        if (granted) {
+                            runCatching { req.grant(arrayOf(PermissionRequest.RESOURCE_AUDIO_CAPTURE)) }
+                        } else {
+                            pendingPermissionRequest?.let { old -> runCatching { old.deny() } }
+                            pendingPermissionRequest = req
+                            pickerGraceUntilMs = SystemClock.elapsedRealtime() + 45_000L
+                            audioPermLauncher.launch(Manifest.permission.RECORD_AUDIO)
+                        }
+                    }
+                }
+
+                override fun onShowFileChooser(
+                    webView: WebView?,
+                    filePathCallback: ValueCallback<Array<Uri>>?,
+                    fileChooserParams: FileChooserParams?
+                ): Boolean {
+                    pendingFilePathCallback?.let { old -> runCatching { old.onReceiveValue(null) } }
+                    pendingFilePathCallback = filePathCallback
+                    pendingCameraUri = null
+
+                    val camFile = runCatching {
+                        File(cacheDir, "tutor_photo_${System.currentTimeMillis()}.jpg")
+                    }.getOrNull()
+                    val camUri = camFile?.let {
+                        runCatching {
+                            FileProvider.getUriForFile(
+                                this@StudyMediaPlayerActivity,
+                                "${packageName}.fileprovider",
+                                it
+                            )
+                        }.getOrNull()
+                    }
+
+                    val cameraIntent = if (camUri != null) {
+                        Intent(MediaStore.ACTION_IMAGE_CAPTURE).apply {
+                            putExtra(MediaStore.EXTRA_OUTPUT, camUri)
+                            addFlags(Intent.FLAG_GRANT_WRITE_URI_PERMISSION or Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                        }.takeIf { it.resolveActivity(packageManager) != null }
+                    } else null
+
+                    if (cameraIntent != null) {
+                        pendingCameraUri = camUri
+                    }
+
+                    val galleryIntent = Intent(Intent.ACTION_GET_CONTENT).apply {
+                        addCategory(Intent.CATEGORY_OPENABLE)
+                        type = "image/*"
+                    }
+
+                    val launchIntent = if (fileChooserParams?.isCaptureEnabled == true && cameraIntent != null) {
+                        cameraIntent
+                    } else {
+                        Intent.createChooser(galleryIntent, "Chọn ảnh bài làm").apply {
+                            if (cameraIntent != null) {
+                                putExtra(Intent.EXTRA_INITIAL_INTENTS, arrayOf(cameraIntent))
+                            }
+                        }
+                    }
+
+                    return try {
+                        pickerGraceUntilMs = SystemClock.elapsedRealtime() + 60_000L
+                        fileChooserLauncher.launch(launchIntent)
+                        true
+                    } catch (_: Exception) {
+                        pickerGraceUntilMs = 0L
+                        pendingCameraUri = null
+                        pendingFilePathCallback?.onReceiveValue(null)
+                        pendingFilePathCallback = null
+                        false
+                    }
+                }
+            }
             webViewClient = object : WebViewClient() {
                 override fun shouldOverrideUrlLoading(view: WebView?, request: WebResourceRequest?): Boolean {
                     val uri = request?.url ?: return true
@@ -253,12 +403,13 @@ class StudyMediaPlayerActivity : AppCompatActivity() {
 
     override fun onResume() {
         super.onResume()
-        isActive = true
+        activityResumed = true
+        pickerGraceUntilMs = 0L
         AppMonitorAccessibilityService.instance?.pauseTrackingForStudyHub()
     }
 
     override fun onPause() {
-        isActive = false
+        activityResumed = false
         super.onPause()
     }
 
@@ -473,7 +624,12 @@ class StudyMediaPlayerActivity : AppCompatActivity() {
     }
 
     override fun onDestroy() {
-        isActive = false
+        activityResumed = false
+        pickerGraceUntilMs = 0L
+        pendingFilePathCallback?.let { runCatching { it.onReceiveValue(null) } }
+        pendingFilePathCallback = null
+        pendingPermissionRequest?.let { runCatching { it.deny() } }
+        pendingPermissionRequest = null
         if (::webView.isInitialized) {
             webView.stopLoading()
             webView.destroy()

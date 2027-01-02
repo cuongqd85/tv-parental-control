@@ -1,13 +1,19 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
+  blobToBase64,
   buildLessonContextForTutor,
   generatePracticeQuizWithAI,
+  generateSpeakingPromptsWithAI,
   getChildRecentAttempts,
   getChildWeakPointsSummary,
   gradeHomeworkPhotoWithAI,
   gradeLocalQuizDeterministic,
-  gradeWrittenAnswersWithAI
+  gradeSpeakingAudioWithAI,
+  gradeWrittenAnswersWithAI,
+  speakEnglishText,
+  TUTOR_SUBJECT_OPTIONS
 } from '../utils/studyTutorHelper';
+import { findLinkedStudyChild } from '../utils/extraStudyHelper';
 import { formatYmd } from '../utils/studyHelper';
 
 function renderStars(count) {
@@ -16,14 +22,19 @@ function renderStars(count) {
 }
 
 function modeLabel(mode) {
-  if (mode === 'photo') return '📷 Chụp vở';
+  if (mode === 'photo') return '📷 Ảnh vở';
   if (mode === 'write') return '✍️ Viết';
+  if (mode === 'speaking') return '🎙️ Nghe & Nói';
   return '📝 Trắc nghiệm';
 }
 
 export default function KidTutorPanel({
   extraChild = null,
   studyChild = null,
+  allExtraChildren = [],
+  allStudyChildren = [],
+  incomingSharedPhoto = null,
+  onClearIncomingSharedPhoto,
   tutorProgress = null,
   onRecordAttempt,
   effectiveKeyPool = [],
@@ -36,8 +47,39 @@ export default function KidTutorPanel({
   const grade = studyChild?.grade || '';
   const todayYmd = formatYmd();
 
+  // Dynamic family child list for AI auto-classification (ZERO hardcoded names)
+  const childCandidates = useMemo(() => {
+    const sourceExtra = Array.isArray(allExtraChildren) && allExtraChildren.length > 0
+      ? allExtraChildren
+      : (extraChild ? [extraChild] : []);
+    if (sourceExtra.length > 0) {
+      return sourceExtra.filter((c) => c && c.id).map((ec) => {
+        const linked = findLinkedStudyChild(ec, allStudyChildren) || (ec.id === extraChild?.id ? studyChild : null);
+        return {
+          id: ec.id,
+          name: ec.name || linked?.name || 'Bé',
+          avatar: ec.avatar || linked?.avatar || '👶',
+          grade: linked?.grade || '',
+          keywords: ec.commentKeyword || ec.name || '',
+          classNames: (ec.classes || []).map((cl) => cl.name).filter(Boolean)
+        };
+      });
+    }
+    const sourceStudy = Array.isArray(allStudyChildren) && allStudyChildren.length > 0
+      ? allStudyChildren
+      : (studyChild ? [studyChild] : []);
+    return sourceStudy.filter((c) => c && c.id).map((sc) => ({
+      id: sc.id,
+      name: sc.name || 'Bé',
+      avatar: sc.avatar || '👶',
+      grade: sc.grade || '',
+      keywords: sc.name || '',
+      classNames: (sc.extraClasses || []).map((cl) => cl.name).filter(Boolean)
+    }));
+  }, [allExtraChildren, allStudyChildren, extraChild, studyChild]);
+
   const [selectedLessonKey, setSelectedLessonKey] = useState('');
-  const [tutorMode, setTutorMode] = useState('quiz'); // 'quiz' | 'write' | 'photo'
+  const [tutorMode, setTutorMode] = useState('quiz'); // 'quiz' | 'write' | 'photo' | 'speaking'
   const [focusMode, setFocusMode] = useState('lesson'); // 'lesson' | 'teacher_feedback' | 'vocab_spelling' | 'weak_points'
 
   // Loading & error
@@ -56,11 +98,31 @@ export default function KidTutorPanel({
   const [writeAnswer, setWriteAnswer] = useState('');
   const [writeResult, setWriteResult] = useState(null);
 
-  // Mode 3: Photo state
+  // Mode 3: Photo state (Camera + Gallery + Share Target + Paste + Auto-classify)
+  const cameraInputRef = useRef(null);
+  const galleryInputRef = useRef(null);
   const [photoFile, setPhotoFile] = useState(null);
   const [photoPreview, setPhotoPreview] = useState('');
   const [photoNote, setPhotoNote] = useState('');
+  const [photoChildMode, setPhotoChildMode] = useState(() => (childCandidates.length > 1 ? 'auto' : childId));
+  const [photoSubject, setPhotoSubject] = useState('auto');
   const [photoResult, setPhotoResult] = useState(null);
+
+  // Mode 4: Speaking & Real Audio Pronunciation state
+  const [speakingSet, setSpeakingSet] = useState(null);
+  const [activeSpeakIdx, setActiveSpeakIdx] = useState(0);
+  const [customSpeakText, setCustomSpeakText] = useState('');
+  const [isRecording, setIsRecording] = useState(false);
+  const [recordSeconds, setRecordSeconds] = useState(0);
+  const [audioBlob, setAudioBlob] = useState(null);
+  const [audioUrl, setAudioUrl] = useState('');
+  const [liveTranscript, setLiveTranscript] = useState('');
+  const [speakingResult, setSpeakingResult] = useState(null);
+  const mediaRecorderRef = useRef(null);
+  const audioChunksRef = useRef([]);
+  const streamRef = useRef(null);
+  const speechRecRef = useRef(null);
+  const recordTimerRef = useRef(null);
 
   // Reinforcement drill answers
   const [drillAnswers, setDrillAnswers] = useState({});
@@ -81,15 +143,60 @@ export default function KidTutorPanel({
     [tutorProgress, childId]
   );
 
-  const emitAttempt = async (attempt) => {
+  // Cleanup audio streams & object URLs on unmount
+  useEffect(() => {
+    return () => {
+      if (recordTimerRef.current) clearInterval(recordTimerRef.current);
+      try { speechRecRef.current?.stop(); } catch {}
+      try { streamRef.current?.getTracks().forEach((t) => t.stop()); } catch {}
+    };
+  }, []);
+
+  useEffect(() => {
+    return () => {
+      if (photoPreview && photoPreview.startsWith('blob:')) {
+        try { URL.revokeObjectURL(photoPreview); } catch {}
+      }
+    };
+  }, [photoPreview]);
+
+  useEffect(() => {
+    return () => {
+      if (audioUrl && audioUrl.startsWith('blob:')) {
+        try { URL.revokeObjectURL(audioUrl); } catch {}
+      }
+    };
+  }, [audioUrl]);
+
+  // Receive photo shared from Zalo / Gallery / Google Photos via Web Share Target
+  useEffect(() => {
+    if (!incomingSharedPhoto?.file) return;
+    const f = incomingSharedPhoto.file;
+    setTutorMode('photo');
+    setPhotoFile(f);
+    setPhotoResult(null);
+    setErrorMsg('');
+    if (incomingSharedPhoto.note) setPhotoNote(incomingSharedPhoto.note);
+    setPhotoChildMode(childCandidates.length > 1 ? 'auto' : childId);
+    setPhotoSubject('auto');
+    try {
+      setPhotoPreview(URL.createObjectURL(f));
+    } catch {
+      setPhotoPreview('');
+    }
+    onClearIncomingSharedPhoto?.();
+  }, [incomingSharedPhoto, childCandidates.length, childId, onClearIncomingSharedPhoto]);
+
+  const emitAttempt = async (attempt, targetChildId = childId) => {
     if (!onRecordAttempt) return;
     try {
-      await onRecordAttempt(childId, attempt);
+      await onRecordAttempt(targetChildId || childId, attempt);
     } catch {
       // Keep UI smooth even if offline
     }
   };
 
+  // ==================== MODE 1: QUIZ ====================
   const handleGenerateQuiz = async (overrideFocus) => {
     const modeToUse = overrideFocus || focusMode;
     if (overrideFocus) setFocusMode(overrideFocus);
@@ -126,6 +233,7 @@ export default function KidTutorPanel({
     setQuizResult(res);
     await emitAttempt({
       mode: 'quiz',
+      subject: 'Tiếng Anh',
       title: quizData.title || lessonCtx.lessonTitle,
       score10: res.score10,
       stars: res.stars,
@@ -149,6 +257,7 @@ export default function KidTutorPanel({
     setQuizResult(null);
   };
 
+  // ==================== MODE 2: WRITE ====================
   const handleGradeWriting = async () => {
     setErrorMsg('');
     setBusy(true);
@@ -159,16 +268,21 @@ export default function KidTutorPanel({
     try {
       const res = await gradeWrittenAnswersWithAI({
         childName,
+        childId,
         grade,
         contextPrompt: lessonCtx.contextPrompt,
         taskPrompt: writeTask.trim() || lessonCtx.selectedLesson?.viHomework || 'Viết câu theo bài học',
         studentAnswer: writeAnswer,
+        childCandidates,
+        selectedChildMode: childId,
+        selectedSubject: 'auto',
         keyPool: effectiveKeyPool,
         onStatus: setStatusText
       });
       setWriteResult(res);
       await emitAttempt({
         mode: 'write',
+        subject: res.detectedSubject || 'Tiếng Anh',
         title: (writeTask.trim() || lessonCtx.lessonTitle).slice(0, 70),
         score10: res.score10,
         stars: res.stars,
@@ -185,8 +299,8 @@ export default function KidTutorPanel({
     }
   };
 
-  const handlePhotoSelected = (e) => {
-    const f = e.target.files?.[0];
+  // ==================== MODE 3: PHOTO ====================
+  const applyPhotoFile = (f) => {
     if (!f) return;
     setPhotoFile(f);
     setPhotoResult(null);
@@ -198,9 +312,30 @@ export default function KidTutorPanel({
     }
   };
 
+  const handlePhotoSelected = (e) => {
+    const f = e.target.files?.[0];
+    e.target.value = '';
+    if (f) applyPhotoFile(f);
+  };
+
+  const handlePhotoPaste = (e) => {
+    const items = e.clipboardData?.items || [];
+    for (const it of items) {
+      if (it.type && it.type.startsWith('image/')) {
+        const f = it.getAsFile();
+        if (f) {
+          e.preventDefault();
+          applyPhotoFile(f);
+          notify?.('📋 Đã dán ảnh bài làm từ khay nhớ tạm!');
+          return;
+        }
+      }
+    }
+  };
+
   const handleGradePhoto = async () => {
     if (!photoFile) {
-      setErrorMsg('Hãy chụp hoặc chọn ảnh bài làm trong vở trước nhé!');
+      setErrorMsg('Hãy chụp ảnh mới hoặc chọn ảnh bài làm có sẵn trước nhé!');
       return;
     }
     setErrorMsg('');
@@ -208,30 +343,236 @@ export default function KidTutorPanel({
     setPhotoResult(null);
     setDrillAnswers({});
     setDrillChecked({});
-    setStatusText('AI đang đọc chữ viết tay & chấm bài...');
+    setStatusText('AI đang đọc chữ viết tay & phân loại bài làm...');
     try {
+      const selectedTarget = photoChildMode === 'auto'
+        ? null
+        : childCandidates.find((c) => c.id === photoChildMode);
       const res = await gradeHomeworkPhotoWithAI({
         file: photoFile,
-        childName,
-        grade,
+        childName: selectedTarget?.name || childName,
+        childId: selectedTarget?.id || childId,
+        grade: selectedTarget?.grade || grade,
         contextPrompt: lessonCtx.contextPrompt,
         extraNote: photoNote.trim(),
+        childCandidates,
+        selectedChildMode: photoChildMode,
+        selectedSubject: photoSubject,
         keyPool: effectiveKeyPool,
         onStatus: setStatusText
       });
       setPhotoResult(res);
+      const saveChildId = res.detectedChildId || selectedTarget?.id || childId;
+      const saveChildName = res.detectedChildName || selectedTarget?.name || childName;
+      await emitAttempt(
+        {
+          mode: 'photo',
+          subject: res.detectedSubject || 'Khác',
+          title: photoNote.trim() || `${res.detectedSubject || 'Bài vở'} • ${saveChildName}`,
+          score10: res.score10,
+          stars: res.stars,
+          weakPoints: res.weakPoints,
+          summaryVi: res.summaryVi,
+          providerUsed: res.providerUsed
+        },
+        saveChildId
+      );
+      notify?.(`📷 Đã lưu cho ${saveChildName} (${res.detectedSubject}): ${res.score10}/10`);
+    } catch (err) {
+      setErrorMsg(err?.message || 'Không chấm được ảnh bài làm.');
+    } finally {
+      setBusy(false);
+      setStatusText('');
+    }
+  };
+
+  // ==================== MODE 4: SPEAKING & PRONUNCIATION ====================
+  const activeSpeakPrompt = useMemo(() => {
+    if (customSpeakText.trim()) {
+      return {
+        id: 'custom',
+        englishText: customSpeakText.trim(),
+        ipa: '',
+        vietnameseMeaning: 'Câu tự chọn để luyện phát âm',
+        focusSound: '',
+        tipVi: ''
+      };
+    }
+    const list = speakingSet?.prompts || [];
+    return list[activeSpeakIdx] || list[0] || null;
+  }, [customSpeakText, speakingSet, activeSpeakIdx]);
+
+  const handleGenerateSpeaking = async () => {
+    setErrorMsg('');
+    setBusy(true);
+    setSpeakingResult(null);
+    setCustomSpeakText('');
+    setActiveSpeakIdx(0);
+    setStatusText('AI đang soạn 4 câu luyện nói sát bài học...');
+    try {
+      const data = await generateSpeakingPromptsWithAI({
+        childName,
+        grade,
+        contextPrompt: lessonCtx.contextPrompt,
+        weakPoints: weakPointsList.map((w) => w.tag),
+        keyPool: effectiveKeyPool,
+        onStatus: setStatusText
+      });
+      setSpeakingSet(data);
+      notify?.(`🎙️ Đã tạo ${data.prompts.length} câu luyện nói cho ${childName}!`);
+    } catch (err) {
+      setErrorMsg(err?.message || 'Chưa tạo được câu luyện nói.');
+    } finally {
+      setBusy(false);
+      setStatusText('');
+    }
+  };
+
+  const stopRecordingHardware = () => {
+    if (recordTimerRef.current) {
+      clearInterval(recordTimerRef.current);
+      recordTimerRef.current = null;
+    }
+    try { speechRecRef.current?.stop(); } catch {}
+    speechRecRef.current = null;
+    try {
+      streamRef.current?.getTracks().forEach((t) => t.stop());
+    } catch {}
+    streamRef.current = null;
+  };
+
+  const handleStartRecording = async () => {
+    setErrorMsg('');
+    setSpeakingResult(null);
+    setLiveTranscript('');
+    setAudioBlob(null);
+    setAudioUrl('');
+    audioChunksRef.current = [];
+
+    if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
+      setErrorMsg('Thiết bị này chưa hỗ trợ ghi âm trong trình duyệt (hãy dùng Chrome hoặc ứng dụng TV Guard mới nhất).');
+      return;
+    }
+
+    try {
+      const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+      streamRef.current = stream;
+
+      const mimeCandidates = ['audio/webm;codecs=opus', 'audio/webm', 'audio/mp4', 'audio/ogg;codecs=opus'];
+      const chosenMime = typeof MediaRecorder !== 'undefined' && MediaRecorder.isTypeSupported
+        ? mimeCandidates.find((m) => MediaRecorder.isTypeSupported(m)) || ''
+        : '';
+      const recorder = chosenMime ? new MediaRecorder(stream, { mimeType: chosenMime }) : new MediaRecorder(stream);
+      mediaRecorderRef.current = recorder;
+
+      let transcriptCaptured = '';
+      recorder.ondataavailable = (ev) => {
+        if (ev.data && ev.data.size > 0) audioChunksRef.current.push(ev.data);
+      };
+
+      recorder.onstop = async () => {
+        stopRecordingHardware();
+        setIsRecording(false);
+        const blob = new Blob(audioChunksRef.current, { type: recorder.mimeType || chosenMime || 'audio/webm' });
+        if (blob.size < 400) {
+          setErrorMsg('Đoạn ghi âm hơi ngắn hoặc chưa có tiếng — con bấm lại và nói rõ hơn nhé!');
+          return;
+        }
+        setAudioBlob(blob);
+        try {
+          setAudioUrl(URL.createObjectURL(blob));
+        } catch {}
+        await evaluateSpeakingBlob(blob, transcriptCaptured);
+      };
+
+      // Opportunistic SpeechRecognition for live preview + Groq/OpenRouter fallback
+      const SpeechRec = window.SpeechRecognition || window.webkitSpeechRecognition;
+      if (SpeechRec) {
+        try {
+          const rec = new SpeechRec();
+          rec.lang = 'en-US';
+          rec.continuous = true;
+          rec.interimResults = true;
+          rec.onresult = (event) => {
+            let finalText = '';
+            for (let i = 0; i < event.results.length; i += 1) {
+              finalText += `${event.results[i][0]?.transcript || ''} `;
+            }
+            const clean = finalText.trim();
+            transcriptCaptured = clean;
+            setLiveTranscript(clean);
+          };
+          rec.onerror = () => {};
+          rec.start();
+          speechRecRef.current = rec;
+        } catch {}
+      }
+
+      recorder.start();
+      setIsRecording(true);
+      setRecordSeconds(0);
+      recordTimerRef.current = setInterval(() => {
+        setRecordSeconds((s) => {
+          if (s >= 29) {
+            try { recorder.stop(); } catch {}
+            return 30;
+          }
+          return s + 1;
+        });
+      }, 1000);
+    } catch (err) {
+      stopRecordingHardware();
+      setIsRecording(false);
+      setErrorMsg(
+        err?.name === 'NotAllowedError'
+          ? 'Chưa được cấp quyền Micro. Hãy bấm "Cho phép" khi thiết bị hỏi quyền ghi âm nhé!'
+          : `Không mở được Micro: ${err?.message || 'kiểm tra quyền ghi âm'}`
+      );
+    }
+  };
+
+  const handleStopAndGradeRecording = () => {
+    try {
+      if (mediaRecorderRef.current && mediaRecorderRef.current.state !== 'inactive') {
+        mediaRecorderRef.current.stop();
+      }
+    } catch {
+      stopRecordingHardware();
+      setIsRecording(false);
+    }
+  };
+
+  const evaluateSpeakingBlob = async (blob, fallbackText) => {
+    setBusy(true);
+    setErrorMsg('');
+    setStatusText('AI đang nghe & phân tích phát âm...');
+    try {
+      const { base64, mimeType } = await blobToBase64(blob);
+      const res = await gradeSpeakingAudioWithAI({
+        audioBase64: base64,
+        audioMimeType: mimeType,
+        transcriptFallback: fallbackText || liveTranscript,
+        targetText: activeSpeakPrompt?.englishText || '',
+        childName,
+        grade,
+        contextPrompt: lessonCtx.contextPrompt,
+        keyPool: effectiveKeyPool,
+        onStatus: setStatusText
+      });
+      setSpeakingResult(res);
       await emitAttempt({
-        mode: 'photo',
-        title: photoNote.trim() || `Chấm vở • ${lessonCtx.lessonTitle}`,
+        mode: 'speaking',
+        subject: 'Tiếng Anh',
+        title: (activeSpeakPrompt?.englishText || 'Luyện nói tiếng Anh').slice(0, 70),
         score10: res.score10,
         stars: res.stars,
         weakPoints: res.weakPoints,
         summaryVi: res.summaryVi,
         providerUsed: res.providerUsed
       });
-      notify?.(`📷 Đã chấm bài chụp: ${res.score10}/10 (${renderStars(res.stars)})`);
+      notify?.(`🎙️ Điểm nói của ${childName}: ${res.score10}/10 (${renderStars(res.stars)})`);
     } catch (err) {
-      setErrorMsg(err?.message || 'Không chấm được ảnh bài làm.');
+      setErrorMsg(err?.message || 'Chưa chấm được phát âm — thử lại nhé!');
     } finally {
       setBusy(false);
       setStatusText('');
@@ -242,7 +583,7 @@ export default function KidTutorPanel({
     if (!res) return null;
     return (
       <div className="card compact-card" style={{ borderColor: 'rgba(56,189,248,.6)', marginTop: 10 }}>
-        <div className="row" style={{ justifyContent: 'space-between', alignItems: 'center', marginBottom: 8 }}>
+        <div className="row" style={{ justifyContent: 'space-between', alignItems: 'center', marginBottom: 6 }}>
           <div>
             <div style={{ fontSize: 22, fontWeight: 800, color: res.score10 >= 7.5 ? '#4ade80' : '#fbbf24' }}>
               {res.score10}/10 <span style={{ fontSize: 16 }}>{renderStars(res.stars)}</span>
@@ -251,6 +592,13 @@ export default function KidTutorPanel({
           </div>
           <span className="badge live" style={{ fontSize: 11.5 }}>Đã lưu sổ điểm</span>
         </div>
+
+        {(res.detectedChildName || res.detectedSubject) && (
+          <div style={{ marginBottom: 8, padding: '6px 9px', borderRadius: 9, background: 'rgba(139,92,246,.14)', border: '1px solid rgba(139,92,246,.4)', fontSize: 12 }}>
+            <b>🏷️ Phân loại:</b> {res.detectedChildName || childName} • <b>{res.detectedSubject || 'Tiếng Anh'}</b>
+            {res.detectionReasonVi && <div style={{ fontSize: 11, color: 'var(--muted)', marginTop: 2 }}>{res.detectionReasonVi}</div>}
+          </div>
+        )}
 
         {res.transcribedText && (
           <div style={{ padding: '7px 9px', borderRadius: 9, background: 'rgba(148,163,184,.09)', fontSize: 12.5, marginBottom: 8 }}>
@@ -283,7 +631,7 @@ export default function KidTutorPanel({
           </div>
         ) : (
           <div style={{ fontSize: 13, color: '#86efac', fontWeight: 700, marginBottom: 8 }}>
-            🎉 Tuyệt vời! Không phát hiện lỗi chính tả hay ngữ pháp đáng kể.
+            🎉 Tuyệt vời! Không phát hiện lỗi đáng kể.
           </div>
         )}
 
@@ -371,7 +719,7 @@ export default function KidTutorPanel({
               ? 'Nhờ Bố/Mẹ thêm 1 Key AI miễn phí (Google Gemini / Groq) trong trang Quản lý để bật chấm bài nhé!'
               : (
                 <div className="row" style={{ justifyContent: 'space-between', alignItems: 'center', gap: 6 }}>
-                  <span>Chưa có Key AI miễn phí (khuyên Google AI Studio <code>AIza...</code> để chấm ảnh &amp; viết mượt nhất).</span>
+                  <span>Chưa có Key AI miễn phí (khuyên Google AI Studio <code>AIza...</code> để chấm ảnh &amp; nghe phát âm thật).</span>
                   {onOpenAiKeySettings && (
                     <button type="button" className="sm amber" onClick={onOpenAiKeySettings}>🔑 Cài Key</button>
                   )}
@@ -381,17 +729,33 @@ export default function KidTutorPanel({
         )}
       </div>
 
-      {/* 3 Mode Switch */}
-      <div className="seg-3">
-        <button type="button" className={`seg-btn ${tutorMode === 'quiz' ? 'active' : ''}`} style={{ fontSize: isKidView ? 13.5 : 12.5, padding: '10px 6px' }} onClick={() => { setTutorMode('quiz'); setErrorMsg(''); }}>
-          📝 Làm bài AI
-        </button>
-        <button type="button" className={`seg-btn ${tutorMode === 'write' ? 'active' : ''}`} style={{ fontSize: isKidView ? 13.5 : 12.5, padding: '10px 6px' }} onClick={() => { setTutorMode('write'); setErrorMsg(''); }}>
-          ✍️ Viết &amp; Chấm
-        </button>
-        <button type="button" className={`seg-btn ${tutorMode === 'photo' ? 'active' : ''}`} style={{ fontSize: isKidView ? 13.5 : 12.5, padding: '10px 6px' }} onClick={() => { setTutorMode('photo'); setErrorMsg(''); }}>
-          📷 Chụp ảnh vở
-        </button>
+      {/* 4 Mode Switch */}
+      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(4, minmax(0, 1fr))', gap: 4 }}>
+        {[
+          ['quiz', '📝', 'Trắc nghiệm'],
+          ['write', '✍️', 'Viết'],
+          ['photo', '📷', 'Ảnh vở'],
+          ['speaking', '🎙️', 'Nghe & Nói']
+        ].map(([key, icon, lbl]) => (
+          <button
+            key={key}
+            type="button"
+            className={`seg-btn ${tutorMode === key ? 'active' : ''}`}
+            style={{
+              fontSize: isKidView ? 12.5 : 11.5,
+              padding: '9px 4px',
+              borderRadius: 10,
+              border: tutorMode === key ? '1px solid rgba(56,189,248,.65)' : '1px solid var(--border)',
+              background: tutorMode === key ? 'rgba(14,165,233,.2)' : 'var(--card)',
+              fontWeight: 700,
+              lineHeight: 1.25
+            }}
+            onClick={() => { setTutorMode(key); setErrorMsg(''); }}
+          >
+            <div style={{ fontSize: 16 }}>{icon}</div>
+            <div>{lbl}</div>
+          </button>
+        ))}
       </div>
 
       {busy && (
@@ -569,23 +933,96 @@ export default function KidTutorPanel({
         </div>
       )}
 
-      {/* MODE 3: PHOTO HOMEWORK GRADING */}
+      {/* MODE 3: PHOTO HOMEWORK GRADING (Camera + Gallery + Share Target + Auto-classify) */}
       {tutorMode === 'photo' && (
-        <div className="card compact-card">
-          <label
-            className="btn-upload-chip primary"
-            style={{ width: '100%', justifyContent: 'center', padding: '12px 14px', fontSize: 14.5, marginBottom: 8, cursor: 'pointer' }}
-          >
-            📷 Chụp ảnh vở / Chọn ảnh bài làm
-            <input type="file" accept="image/*" capture="environment" onChange={handlePhotoSelected} style={{ display: 'none' }} />
-          </label>
-          {photoPreview && (
-            <img
-              src={photoPreview}
-              alt="Bài làm chụp"
-              style={{ width: '100%', maxHeight: 280, objectFit: 'contain', borderRadius: 12, marginBottom: 8, background: '#000' }}
-            />
+        <div className="card compact-card" onPaste={handlePhotoPaste}>
+          <input ref={cameraInputRef} type="file" accept="image/*" capture="environment" onChange={handlePhotoSelected} style={{ display: 'none' }} />
+          <input ref={galleryInputRef} type="file" accept="image/*" onChange={handlePhotoSelected} style={{ display: 'none' }} />
+
+          <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 8, marginBottom: 8 }}>
+            <button
+              type="button"
+              className="primary"
+              style={{ padding: '11px 10px', fontSize: 13.5, fontWeight: 700 }}
+              onClick={() => cameraInputRef.current?.click()}
+            >
+              📷 Chụp ảnh mới
+            </button>
+            <button
+              type="button"
+              className="cyan"
+              style={{ padding: '11px 10px', fontSize: 13.5, fontWeight: 700 }}
+              onClick={() => galleryInputRef.current?.click()}
+            >
+              🖼️ Chọn ảnh có sẵn
+            </button>
+          </div>
+
+          <div style={{ fontSize: 11, color: 'var(--muted)', marginBottom: 8, lineHeight: 1.4 }}>
+            💡 Mẹo: Có thể bấm <b>Chia sẻ ảnh</b> từ Zalo / Thư viện → chọn <b>TV Guard</b> (hoặc dán <code>Ctrl+V</code>) để mở thẳng vào đây.
+          </div>
+
+          {/* Child selector (Dynamic from family profile — zero hardcoded names) */}
+          {(childCandidates.length > 1 || !isKidView) && (
+            <div style={{ marginBottom: 8 }}>
+              <div style={{ fontSize: 11.5, color: 'var(--muted)', marginBottom: 4 }}><b>👧👦 Bài của bé nào?</b></div>
+              <div className="chips" style={{ gap: 5 }}>
+                <span
+                  className={`chip ${photoChildMode === 'auto' ? 'active' : ''}`}
+                  style={{ fontSize: 11.5, padding: '4px 9px' }}
+                  onClick={() => setPhotoChildMode('auto')}
+                >
+                  🤖 AI tự nhận
+                </span>
+                {childCandidates.map((c) => (
+                  <span
+                    key={c.id}
+                    className={`chip ${photoChildMode === c.id ? 'active' : ''}`}
+                    style={{ fontSize: 11.5, padding: '4px 9px' }}
+                    onClick={() => setPhotoChildMode(c.id)}
+                  >
+                    {c.avatar} {c.name}
+                  </span>
+                ))}
+              </div>
+            </div>
           )}
+
+          {/* Subject selector */}
+          <div style={{ marginBottom: 8 }}>
+            <div style={{ fontSize: 11.5, color: 'var(--muted)', marginBottom: 4 }}><b>📚 Môn học?</b></div>
+            <div className="chips" style={{ gap: 5 }}>
+              {TUTOR_SUBJECT_OPTIONS.map((opt) => (
+                <span
+                  key={opt.id}
+                  className={`chip ${photoSubject === opt.id ? 'active' : ''}`}
+                  style={{ fontSize: 11.5, padding: '4px 9px' }}
+                  onClick={() => setPhotoSubject(opt.id)}
+                >
+                  {opt.label}
+                </span>
+              ))}
+            </div>
+          </div>
+
+          {photoPreview && (
+            <div style={{ position: 'relative', marginBottom: 8 }}>
+              <img
+                src={photoPreview}
+                alt="Bài làm chụp"
+                style={{ width: '100%', maxHeight: 280, objectFit: 'contain', borderRadius: 12, background: '#000' }}
+              />
+              <button
+                type="button"
+                className="sm danger"
+                style={{ position: 'absolute', top: 6, right: 6, padding: '3px 8px', fontSize: 11 }}
+                onClick={() => { setPhotoFile(null); setPhotoPreview(''); setPhotoResult(null); }}
+              >
+                ✕ Gỡ ảnh
+              </button>
+            </div>
+          )}
+
           <input
             placeholder="Ghi chú thêm (tùy chọn, vd: Chấm bài tập trang 12)"
             value={photoNote}
@@ -599,9 +1036,237 @@ export default function KidTutorPanel({
             disabled={busy || !photoFile}
             onClick={handleGradePhoto}
           >
-            🤖 Chấm bài chụp ngay
+            🤖 Chấm bài &amp; Phân loại ngay
           </button>
           {renderGradingCard(photoResult, 'photo')}
+        </div>
+      )}
+
+      {/* MODE 4: SPEAKING & REAL AUDIO PRONUNCIATION */}
+      {tutorMode === 'speaking' && (
+        <div className="card compact-card">
+          <button
+            type="button"
+            className="primary"
+            style={{ width: '100%', padding: '11px 14px', fontSize: 14, fontWeight: 700, marginBottom: 8 }}
+            disabled={busy || isRecording}
+            onClick={handleGenerateSpeaking}
+          >
+            ✨ Tạo 4 câu luyện nói theo bài học
+          </button>
+
+          <input
+            placeholder="Hoặc gõ câu tiếng Anh bất kỳ con muốn tập nói..."
+            value={customSpeakText}
+            onChange={(e) => setCustomSpeakText(e.target.value)}
+            style={{ width: '100%', marginBottom: 8, fontSize: 13 }}
+          />
+
+          {(speakingSet?.prompts || []).length > 0 && !customSpeakText.trim() && (
+            <div className="chips" style={{ gap: 5, marginBottom: 8 }}>
+              {speakingSet.prompts.map((p, idx) => (
+                <span
+                  key={p.id}
+                  className={`chip ${activeSpeakIdx === idx ? 'active' : ''}`}
+                  style={{ fontSize: 11.5, padding: '4px 10px' }}
+                  onClick={() => { setActiveSpeakIdx(idx); setSpeakingResult(null); setAudioUrl(''); setLiveTranscript(''); }}
+                >
+                  Câu {idx + 1}
+                </span>
+              ))}
+            </div>
+          )}
+
+          {activeSpeakPrompt && (
+            <div style={{ padding: 12, borderRadius: 12, background: 'var(--card)', border: '1px solid rgba(56,189,248,.45)', marginBottom: 10 }}>
+              <div style={{ fontSize: isKidView ? 19 : 17, fontWeight: 800, color: '#e0f2fe', marginBottom: 4 }}>
+                “{activeSpeakPrompt.englishText}”
+              </div>
+              {activeSpeakPrompt.ipa && (
+                <div style={{ fontSize: 13.5, color: 'var(--cyan)', marginBottom: 3 }}>{activeSpeakPrompt.ipa}</div>
+              )}
+              {activeSpeakPrompt.vietnameseMeaning && (
+                <div style={{ fontSize: 12.5, color: 'var(--muted)', marginBottom: 4 }}>{activeSpeakPrompt.vietnameseMeaning}</div>
+              )}
+              {activeSpeakPrompt.focusSound && (
+                <div style={{ fontSize: 12, color: '#fcd34d', marginBottom: 6 }}>
+                  🎯 Trọng tâm: <b>{activeSpeakPrompt.focusSound}</b>
+                  {activeSpeakPrompt.tipVi ? ` — ${activeSpeakPrompt.tipVi}` : ''}
+                </div>
+              )}
+              <div className="row" style={{ gap: 6 }}>
+                <button
+                  type="button"
+                  className="sm cyan"
+                  style={{ flex: 1 }}
+                  onClick={() => speakEnglishText(activeSpeakPrompt.englishText, { rate: 1.0 })}
+                >
+                  🔊 Nghe mẫu (1x)
+                </button>
+                <button
+                  type="button"
+                  className="sm ghost"
+                  style={{ flex: 1 }}
+                  onClick={() => speakEnglishText(activeSpeakPrompt.englishText, { rate: 0.75 })}
+                >
+                  🐢 Nghe chậm (0.75x)
+                </button>
+              </div>
+            </div>
+          )}
+
+          {!isRecording ? (
+            <button
+              type="button"
+              className="ok"
+              style={{ width: '100%', padding: '12px 14px', fontSize: 14.5, fontWeight: 700 }}
+              disabled={busy}
+              onClick={handleStartRecording}
+            >
+              🎙️ Bấm để nói (Ghi âm &amp; Chấm phát âm)
+            </button>
+          ) : (
+            <button
+              type="button"
+              className="danger"
+              style={{ width: '100%', padding: '12px 14px', fontSize: 14.5, fontWeight: 700 }}
+              onClick={handleStopAndGradeRecording}
+            >
+              ⏹️ Dừng &amp; Chấm phát âm ({recordSeconds}s / 30s)
+            </button>
+          )}
+
+          {isRecording && (
+            <div style={{ marginTop: 8, fontSize: 12.5, color: '#fcd34d', textAlign: 'center' }}>
+              🔴 Đang lắng nghe giọng nói... {liveTranscript ? <i>“{liveTranscript}”</i> : '(nói to và rõ nhé!)'}
+            </div>
+          )}
+
+          {audioUrl && !isRecording && (
+            <div style={{ marginTop: 8 }}>
+              <div style={{ fontSize: 11.5, color: 'var(--muted)', marginBottom: 4 }}>🔁 Nghe lại giọng của con:</div>
+              <audio controls src={audioUrl} style={{ width: '100%', height: 36 }} />
+              {audioBlob && !speakingResult && !busy && (
+                <button
+                  type="button"
+                  className="sm cyan"
+                  style={{ width: '100%', marginTop: 6 }}
+                  onClick={() => evaluateSpeakingBlob(audioBlob, liveTranscript)}
+                >
+                  🔄 Chấm lại đoạn ghi âm này
+                </button>
+              )}
+            </div>
+          )}
+
+          {speakingResult && (
+            <div className="card compact-card" style={{ borderColor: 'rgba(56,189,248,.6)', marginTop: 10 }}>
+              <div className="row" style={{ justifyContent: 'space-between', alignItems: 'center', marginBottom: 6 }}>
+                <div>
+                  <div style={{ fontSize: 22, fontWeight: 800, color: speakingResult.score10 >= 7.5 ? '#4ade80' : '#fbbf24' }}>
+                    {speakingResult.score10}/10 <span style={{ fontSize: 16 }}>{renderStars(speakingResult.stars)}</span>
+                  </div>
+                  <div style={{ fontSize: 11, color: 'var(--muted)' }}>
+                    {speakingResult.usedRealAudio ? '🎧 Nghe âm thanh thật' : '📝 Chấm qua nhận dạng chữ'} • {speakingResult.providerUsed}
+                  </div>
+                </div>
+                <span className="badge live" style={{ fontSize: 11 }}>Đã lưu</span>
+              </div>
+
+              <div className="row" style={{ gap: 6, marginBottom: 8 }}>
+                <span className="badge cyan" style={{ flex: 1, justifyContent: 'center', padding: '5px 8px' }}>
+                  🗣️ Phát âm: {speakingResult.pronunciationScore}/10
+                </span>
+                <span className="badge amber" style={{ flex: 1, justifyContent: 'center', padding: '5px 8px' }}>
+                  📘 Ngữ pháp: {speakingResult.grammarScore}/10
+                </span>
+              </div>
+
+              {speakingResult.heardText && (
+                <div style={{ padding: '7px 9px', borderRadius: 9, background: 'rgba(148,163,184,.09)', fontSize: 12.5, marginBottom: 8 }}>
+                  <b>👂 AI nghe được:</b> “{speakingResult.heardText}”
+                </div>
+              )}
+
+              <div style={{ padding: '8px 10px', borderRadius: 10, background: 'rgba(34,197,94,.12)', border: '1px solid rgba(34,197,94,.4)', fontSize: 13, marginBottom: 8 }}>
+                <b>🌟 Lời khen:</b> {speakingResult.praiseVi}
+                {speakingResult.summaryVi && <div style={{ marginTop: 4 }}>{speakingResult.summaryVi}</div>}
+              </div>
+
+              {(speakingResult.soundFeedback || []).length > 0 && (
+                <div style={{ marginBottom: 8 }}>
+                  <b style={{ fontSize: 13, display: 'block', marginBottom: 5 }}>🔤 Phân tích từng từ &amp; phiên âm IPA:</b>
+                  <div style={{ display: 'flex', flexDirection: 'column', gap: 5 }}>
+                    {speakingResult.soundFeedback.map((sf, idx) => {
+                      const isGood = sf.status !== 'fix';
+                      return (
+                        <div
+                          key={idx}
+                          style={{
+                            padding: '7px 10px',
+                            borderRadius: 10,
+                            background: isGood ? 'rgba(34,197,94,.08)' : 'rgba(245,158,11,.12)',
+                            border: `1px solid ${isGood ? 'rgba(34,197,94,.35)' : 'rgba(245,158,11,.45)'}`,
+                            fontSize: 12.5
+                          }}
+                        >
+                          <div className="row" style={{ justifyContent: 'space-between', alignItems: 'center' }}>
+                            <div>
+                              <b>{isGood ? '✅' : '🔧'} {sf.word}</b>{' '}
+                              {sf.ipa && <span style={{ color: 'var(--cyan)' }}>{sf.ipa}</span>}
+                            </div>
+                            <button
+                              type="button"
+                              className="sm ghost"
+                              style={{ padding: '2px 7px', fontSize: 11 }}
+                              onClick={() => speakEnglishText(sf.word, { rate: 0.75 })}
+                            >
+                              🔊 Nghe
+                            </button>
+                          </div>
+                          {!isGood && sf.issueVi && <div style={{ color: '#fcd34d', marginTop: 2 }}>⚠️ {sf.issueVi}</div>}
+                          {!isGood && sf.howToSayVi && <div style={{ color: 'var(--text)', marginTop: 2 }}>💡 {sf.howToSayVi}</div>}
+                        </div>
+                      );
+                    })}
+                  </div>
+                </div>
+              )}
+
+              {(speakingResult.grammarMistakes || []).length > 0 && (
+                <div style={{ marginBottom: 8 }}>
+                  <b style={{ fontSize: 13, display: 'block', marginBottom: 4 }}>📘 Góp ý ngữ pháp:</b>
+                  {speakingResult.grammarMistakes.map((gm, idx) => (
+                    <div key={idx} style={{ fontSize: 12, padding: '6px 9px', borderRadius: 8, background: 'var(--card)', border: '1px solid var(--border)', marginBottom: 4 }}>
+                      <span style={{ textDecoration: 'line-through', color: '#f87171' }}>{gm.wrong}</span> →{' '}
+                      <span style={{ color: '#4ade80', fontWeight: 700 }}>{gm.correction}</span>
+                      {gm.ruleVi && <div style={{ color: 'var(--muted)', marginTop: 2 }}>💡 {gm.ruleVi}</div>}
+                    </div>
+                  ))}
+                </div>
+              )}
+
+              {speakingResult.nextPracticeSentence && (
+                <div style={{ padding: '8px 10px', borderRadius: 10, background: 'rgba(14,165,233,.12)', border: '1px solid rgba(56,189,248,.45)' }}>
+                  <div style={{ fontSize: 12, marginBottom: 4 }}>
+                    <b>🎯 Câu luyện tiếp theo:</b> “{speakingResult.nextPracticeSentence}”
+                  </div>
+                  <button
+                    type="button"
+                    className="sm cyan"
+                    style={{ width: '100%' }}
+                    onClick={() => {
+                      setCustomSpeakText(speakingResult.nextPracticeSentence);
+                      setSpeakingResult(null);
+                      setAudioUrl('');
+                    }}
+                  >
+                    ▶️ Luyện câu này ngay
+                  </button>
+                </div>
+              )}
+            </div>
+          )}
         </div>
       )}
 
@@ -651,7 +1316,7 @@ export default function KidTutorPanel({
                   >
                     <div style={{ flex: 1, minWidth: 0 }}>
                       <div style={{ fontWeight: 700, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
-                        {modeLabel(a.mode)} • {a.title}
+                        {modeLabel(a.mode)}{a.subject ? ` • ${a.subject}` : ''} • {a.title}
                       </div>
                       <div style={{ fontSize: 11, color: 'var(--muted)' }}>
                         {new Date(a.createdAt).toLocaleString('vi-VN', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' })}

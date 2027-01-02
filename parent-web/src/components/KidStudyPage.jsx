@@ -201,6 +201,8 @@ export default function KidStudyPage({
         <KidTutorPanel
           extraChild={activeExtraChild}
           studyChild={activeStudyChild}
+          allExtraChildren={extraChildren}
+          allStudyChildren={studyChildren}
           tutorProgress={tutorProgress}
           onRecordAttempt={onRecordTutorAttempt}
           effectiveKeyPool={effectiveKeyPool}

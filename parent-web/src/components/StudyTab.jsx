@@ -43,6 +43,8 @@ export default function StudyTab({
   kidDoneMap = {},
   tutorProgress = null,
   onRecordTutorAttempt,
+  incomingSharedPhoto = null,
+  onClearIncomingSharedPhoto,
   onOpenKidMode,
   onEnsureKidShareLink,
   kidShareUrl = '',
@@ -644,6 +646,8 @@ export default function StudyTab({
           kidDoneMap={kidDoneMap}
           tutorProgress={tutorProgress}
           onRecordTutorAttempt={onRecordTutorAttempt}
+          incomingSharedPhoto={incomingSharedPhoto}
+          onClearIncomingSharedPhoto={onClearIncomingSharedPhoto}
           effectiveKeyPool={effectiveKeyPool}
           onOpenAiKeySettings={() => {
             changeSubTab('tkb');

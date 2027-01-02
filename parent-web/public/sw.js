@@ -1,4 +1,5 @@
-const CACHE_NAME = 'tvguard-pwa-v33';
+const CACHE_NAME = 'tvguard-pwa-v34';
+const SHARED_INBOX_CACHE = 'tvguard-shared-inbox';
 const SHELL_ASSETS = ['/', '/index.html', '/manifest.json', '/icon-192.png', '/icon.svg'];
 
 self.addEventListener('install', (event) => {
@@ -11,14 +12,56 @@ self.addEventListener('install', (event) => {
 self.addEventListener('activate', (event) => {
   event.waitUntil(
     caches.keys()
-      .then((keys) => Promise.all(keys.filter((k) => k !== CACHE_NAME).map((k) => caches.delete(k))))
+      .then((keys) =>
+        Promise.all(
+          keys
+            .filter((k) => k !== CACHE_NAME && k !== SHARED_INBOX_CACHE)
+            .map((k) => caches.delete(k))
+        )
+      )
       .then(() => self.clients.claim())
   );
 });
 
 self.addEventListener('fetch', (event) => {
-  if (event.request.method !== 'GET') return;
   const url = new URL(event.request.url);
+  if (
+    event.request.method === 'POST' &&
+    url.origin === self.location.origin &&
+    url.pathname === '/share-target'
+  ) {
+    event.respondWith(
+      (async () => {
+        try {
+          const formData = await event.request.formData();
+          const media = formData.get('media');
+          const note = [formData.get('title'), formData.get('text')]
+            .map((x) => (typeof x === 'string' ? x.trim() : ''))
+            .filter(Boolean)
+            .join(' — ');
+          if (media && typeof media === 'object' && 'size' in media && media.size > 0) {
+            const cache = await caches.open(SHARED_INBOX_CACHE);
+            await cache.put(
+              '/shared-photo-latest',
+              new Response(media, {
+                headers: {
+                  'Content-Type': media.type || 'image/jpeg',
+                  'X-Shared-Filename': encodeURIComponent(media.name || 'shared-homework.jpg'),
+                  'X-Shared-Note': encodeURIComponent(note || '')
+                }
+              })
+            );
+          }
+        } catch {
+          // Always redirect back into app cleanly even if shared payload is unexpected
+        }
+        return Response.redirect('/?shared_photo=1', 303);
+      })()
+    );
+    return;
+  }
+
+  if (event.request.method !== 'GET') return;
   if (url.origin !== self.location.origin) return;
   event.respondWith(
     fetch(event.request)

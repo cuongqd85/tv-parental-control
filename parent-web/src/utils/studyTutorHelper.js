@@ -1,13 +1,115 @@
-// Standalone AI Study Tutor & Grading Engine (Phase 1 — v11.2.1)
+// Standalone AI Study Tutor & Grading Engine (Phase 2 — v11.3.0)
 // Fully isolated module so existing TV Guard features stay untouched.
 // Supports:
 //   1. Context-aware quiz generation from Google Sheet/Doc lessons + teacher comments + Zalo tasks
 //   2. Deterministic local quiz grading (NEVER lets LLM guess math scores!)
 //   3. Written answer grading (grammar, spelling, IPA hints, weak points & reinforcement drills)
-//   4. Handwritten notebook/worksheet photo grading via multi-provider free Vision AI
-//   5. Per-child progress & weak-point accumulation tracker
+//   4. Handwritten notebook/worksheet photo grading + dynamic child/subject auto-classification
+//   5. Speaking & Real Audio pronunciation grading (Gemini Native Audio + transcript fallback)
+//   6. Per-child progress & weak-point accumulation tracker
 
 import { compressImageToBase64, getProviderLabel } from './studyHelper.js';
+
+export const TUTOR_SUBJECT_OPTIONS = [
+  { id: 'auto', label: '🤖 AI tự phân loại' },
+  { id: 'Tiếng Anh', label: '🇬🇧 Tiếng Anh' },
+  { id: 'Toán', label: '🔢 Toán' },
+  { id: 'Tiếng Việt', label: '📖 Tiếng Việt' },
+  { id: 'Khác', label: '📚 Môn khác' }
+];
+
+function stripDiacritics(str) {
+  return String(str || '')
+    .toLowerCase()
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .replace(/đ/g, 'd')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+export function resolveDetectedChild(detectedName, childCandidates = [], fallbackChildId = '') {
+  const list = Array.isArray(childCandidates) ? childCandidates.filter((c) => c && c.id) : [];
+  if (list.length === 0) {
+    return { childId: fallbackChildId || 'default', childName: String(detectedName || '').trim(), matched: false };
+  }
+  const needle = stripDiacritics(detectedName);
+  if (needle) {
+    // 1. Exact name match (accent-insensitive)
+    for (const c of list) {
+      if (stripDiacritics(c.name) === needle) {
+        return { childId: c.id, childName: c.name, matched: true };
+      }
+    }
+    // 2. Keyword or substring match against name, keywords, classNames, grade
+    for (const c of list) {
+      const tokens = [
+        c.name,
+        ...(Array.isArray(c.keywords) ? c.keywords : String(c.keywords || '').split(/[,;|/]+/)),
+        ...(Array.isArray(c.classNames) ? c.classNames : [])
+      ]
+        .map((t) => stripDiacritics(t))
+        .filter((t) => t.length >= 2);
+      if (tokens.some((tok) => needle === tok || needle.includes(tok) || (tok.includes(needle) && needle.length >= 2))) {
+        return { childId: c.id, childName: c.name, matched: true };
+      }
+    }
+    // 3. Grade token match (e.g. "lớp 4", "4a", "2a")
+    for (const c of list) {
+      const g = stripDiacritics(c.grade);
+      if (g && g.length >= 2 && needle.includes(g)) {
+        return { childId: c.id, childName: c.name, matched: true };
+      }
+    }
+  }
+  const fallback = list.find((c) => c.id === fallbackChildId) || list[0];
+  return { childId: fallback.id, childName: fallback.name, matched: false };
+}
+
+export function speakEnglishText(text, { rate = 0.95, lang = 'en-US' } = {}) {
+  if (typeof window === 'undefined' || !('speechSynthesis' in window)) return false;
+  const clean = String(text || '').trim();
+  if (!clean) return false;
+  try {
+    window.speechSynthesis.cancel();
+    const utter = new SpeechSynthesisUtterance(clean);
+    utter.lang = lang;
+    utter.rate = Math.max(0.5, Math.min(1.5, Number(rate) || 0.95));
+    const voices = window.speechSynthesis.getVoices ? window.speechSynthesis.getVoices() : [];
+    const targetPrefix = String(lang || 'en').slice(0, 2).toLowerCase();
+    const matchedVoice =
+      voices.find((v) => String(v.lang || '').toLowerCase() === String(lang).toLowerCase()) ||
+      voices.find((v) => String(v.lang || '').toLowerCase().startsWith(targetPrefix));
+    if (matchedVoice) utter.voice = matchedVoice;
+    window.speechSynthesis.speak(utter);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+export function blobToBase64(blob) {
+  return new Promise((resolve, reject) => {
+    if (!blob) {
+      reject(new Error('Không có dữ liệu âm thanh để xử lý.'));
+      return;
+    }
+    const cleanMime = String(blob.type || 'audio/webm').split(';')[0].trim() || 'audio/webm';
+    const reader = new FileReader();
+    reader.onloadend = () => {
+      const result = String(reader.result || '');
+      const commaIdx = result.indexOf(',');
+      const base64 = commaIdx >= 0 ? result.slice(commaIdx + 1) : result;
+      if (!base64) {
+        reject(new Error('Không đọc được dữ liệu âm thanh base64.'));
+        return;
+      }
+      resolve({ base64, mimeType: cleanMime });
+    };
+    reader.onerror = () => reject(new Error('Lỗi đọc file âm thanh ghi âm.'));
+    reader.readAsDataURL(blob);
+  });
+}
 
 export function extractJsonFromAiText(rawText) {
   const s = String(rawText || '').trim();
@@ -228,18 +330,26 @@ async function discoverTutorGeminiModels(apiKey) {
   }
 }
 
-async function callGeminiTutor(apiKey, prompt, imgObj, onStatus) {
+async function callGeminiTutor(apiKey, prompt, mediaObj, onStatus) {
   const models = await discoverTutorGeminiModels(apiKey);
+  const isAudio = mediaObj?.kind === 'audio' || String(mediaObj?.mimeType || '').startsWith('audio/');
   let lastErr = null;
   let quotaHit = false;
   for (const modelId of models) {
     const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), 28_000);
+    const timer = setTimeout(() => controller.abort(), isAudio ? 35_000 : 28_000);
     try {
-      onStatus?.(`Google Gemini (${modelId}) đang chấm & phân tích...`);
+      onStatus?.(
+        isAudio
+          ? `Google Gemini (${modelId}) đang nghe âm thanh & chấm phát âm...`
+          : `Google Gemini (${modelId}) đang chấm & phân tích...`
+      );
       const parts = [{ text: prompt }];
-      if (imgObj?.base64) {
-        parts.push({ inline_data: { mime_type: imgObj.mimeType || 'image/jpeg', data: imgObj.base64 } });
+      if (mediaObj?.base64) {
+        const cleanMime = String(mediaObj.mimeType || (isAudio ? 'audio/webm' : 'image/jpeg'))
+          .split(';')[0]
+          .trim();
+        parts.push({ inline_data: { mime_type: cleanMime, data: mediaObj.base64 } });
       }
       const url = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(modelId)}:generateContent?key=${encodeURIComponent(apiKey)}`;
       const resp = await fetch(url, {
@@ -503,7 +613,20 @@ Bắt buộc tạo đúng 5 câu: gồm 3 câu "mcq", 1 câu "fill" (options: []
   };
 }
 
-function normalizeGradingPayload(parsed, providerUsed) {
+function buildChildCandidatesPromptBlock(childCandidates = []) {
+  const list = Array.isArray(childCandidates) ? childCandidates.filter((c) => c && c.name) : [];
+  if (list.length === 0) return '';
+  const lines = list.map((c) => {
+    const extra = [];
+    if (c.grade) extra.push(`lớp ${c.grade}`);
+    if (Array.isArray(c.classNames) && c.classNames.length > 0) extra.push(`học: ${c.classNames.join(', ')}`);
+    if (c.keywords) extra.push(`tên gọi khác: ${Array.isArray(c.keywords) ? c.keywords.join(', ') : c.keywords}`);
+    return `- ${c.name}${extra.length > 0 ? ` (${extra.join('; ')})` : ''}`;
+  });
+  return `Danh sách các bé trong gia đình (để tự nhận diện tên học sinh nếu bài có ghi tên/lớp/nội dung khớp):\n${lines.join('\n')}`;
+}
+
+function normalizeGradingPayload(parsed, providerUsed, meta = {}) {
   const rawScore = Number(parsed?.score10);
   const score10 = Number.isFinite(rawScore) ? Math.max(0, Math.min(10, Math.round(rawScore * 10) / 10)) : 7;
   const rawStars = Number(parsed?.stars);
@@ -511,10 +634,43 @@ function normalizeGradingPayload(parsed, providerUsed) {
     ? Math.max(1, Math.min(5, Math.round(rawStars)))
     : score10 >= 9 ? 5 : score10 >= 7.5 ? 4 : score10 >= 5.5 ? 3 : score10 >= 3.5 ? 2 : 1;
 
+  const {
+    childCandidates = [],
+    fallbackChildId = '',
+    fallbackChildName = '',
+    selectedChildMode = 'auto',
+    requestedSubject = 'auto'
+  } = meta || {};
+
+  let detectedChildId = fallbackChildId || '';
+  let detectedChildName = fallbackChildName || '';
+  if (selectedChildMode && selectedChildMode !== 'auto') {
+    const chosen = childCandidates.find((c) => c.id === selectedChildMode);
+    if (chosen) {
+      detectedChildId = chosen.id;
+      detectedChildName = chosen.name;
+    }
+  } else if (childCandidates.length > 0) {
+    const resolved = resolveDetectedChild(parsed?.detectedChildName, childCandidates, fallbackChildId);
+    detectedChildId = resolved.childId;
+    detectedChildName = resolved.childName || String(parsed?.detectedChildName || '').trim();
+  } else if (parsed?.detectedChildName) {
+    detectedChildName = String(parsed.detectedChildName).trim();
+  }
+
+  const detectedSubject =
+    requestedSubject && requestedSubject !== 'auto'
+      ? requestedSubject
+      : String(parsed?.detectedSubject || 'Tiếng Anh').trim();
+
   return {
     transcribedText: String(parsed?.transcribedText || '').trim(),
     score10,
     stars,
+    detectedChildId,
+    detectedChildName,
+    detectedSubject,
+    detectionReasonVi: String(parsed?.detectionReasonVi || '').trim(),
     praiseVi: String(parsed?.praiseVi || 'Con đã rất cố gắng!').trim(),
     summaryVi: String(parsed?.summaryVi || '').trim(),
     mistakes: (Array.isArray(parsed?.mistakes) ? parsed.mistakes : [])
@@ -544,15 +700,30 @@ function normalizeGradingPayload(parsed, providerUsed) {
 
 export async function gradeWrittenAnswersWithAI({
   childName = 'con',
+  childId = '',
   grade = '',
   contextPrompt = '',
   taskPrompt = '',
   studentAnswer = '',
+  childCandidates = [],
+  selectedChildMode = 'auto',
+  selectedSubject = 'auto',
   keyPool = [],
   onStatus
 }) {
   if (!String(studentAnswer || '').trim()) throw new Error('Con hãy nhập câu trả lời trước khi chấm nhé!');
-  const prompt = `Bạn là giáo viên tiếng Anh tiểu học tận tâm, chấm bài viết của bé ${childName}${grade ? ` (lớp ${grade})` : ''}.
+  const subjectRule =
+    selectedSubject && selectedSubject !== 'auto'
+      ? `Môn học do phụ huynh chọn: ${selectedSubject}. Hãy chấm đúng chuyên môn của môn ${selectedSubject} (vd: Toán kiểm tra kỹ bước tính & đơn vị; Tiếng Việt kiểm tra chính tả & diễn đạt; Tiếng Anh kiểm tra ngữ pháp, chính tả & phiên âm).`
+      : 'Tự nhận diện môn học ("Tiếng Anh" / "Toán" / "Tiếng Việt" / "Khác") và chấm đúng chuyên môn môn đó.';
+  const childBlock = selectedChildMode === 'auto' ? buildChildCandidatesPromptBlock(childCandidates) : '';
+  const targetLabel = selectedChildMode === 'auto' && childCandidates.length > 1
+    ? 'học sinh (tự nhận diện bé phù hợp nhất nếu bài có manh mối)'
+    : `bé ${childName}${grade ? ` (lớp ${grade})` : ''}`;
+
+  const prompt = `Bạn là giáo viên tiểu học tận tâm tại Việt Nam, chấm bài viết của ${targetLabel}.
+${subjectRule}
+${childBlock ? `\n${childBlock}\n` : ''}
 Ngữ cảnh bài học hiện tại:
 ${contextPrompt}
 
@@ -562,9 +733,12 @@ Bài làm của con:
 ${studentAnswer.trim()}
 """
 
-Hãy chấm công bằng, khích lệ tinh thần, chỉ ra chính xác từng lỗi chính tả, ngữ pháp, thiếu âm/từ, và đề xuất 3 câu luyện lại tăng cường.
+Hãy chấm công bằng, khích lệ tinh thần, chỉ ra chính xác từng lỗi, và đề xuất 3 câu luyện lại tăng cường.
 Trả về DUY NHẤT 1 JSON hợp lệ:
 {
+  "detectedChildName": "Tên bé phù hợp nhất trong danh sách (hoặc tên bé hiện tại)",
+  "detectedSubject": "Tiếng Anh | Toán | Tiếng Việt | Khác",
+  "detectionReasonVi": "Lý do ngắn gọn nhận diện bé/môn (để trống nếu không cần)",
   "score10": 8.0,
   "stars": 4,
   "praiseVi": "1 câu khen cụ thể điểm con làm tốt",
@@ -574,10 +748,10 @@ Trả về DUY NHẤT 1 JSON hợp lệ:
       "wrong": "đoạn con viết sai",
       "correction": "đoạn sửa đúng",
       "ruleVi": "giải thích ngắn gọn bằng tiếng Việt",
-      "ipaHint": "phiên âm IPA + mẹo đọc nếu liên quan từ vựng/phát âm (hoặc để trống)"
+      "ipaHint": "phiên âm IPA + mẹo đọc nếu liên quan Tiếng Anh (hoặc để trống)"
     }
   ],
-  "weakPoints": ["tối đa 3 nhãn ngắn gọn, vd: Chính tả từ vựng, Ngữ pháp I'm"],
+  "weakPoints": ["tối đa 3 nhãn ngắn gọn"],
   "drills": [
     {
       "question": "Câu luyện tăng cường ngắn gọn",
@@ -588,15 +762,25 @@ Trả về DUY NHẤT 1 JSON hợp lệ:
 }`;
 
   const res = await runTutorAiRequest({ keyPool, prompt, imgObj: null, onStatus });
-  return normalizeGradingPayload(extractJsonFromAiText(res.text), res.providerUsed);
+  return normalizeGradingPayload(extractJsonFromAiText(res.text), res.providerUsed, {
+    childCandidates,
+    fallbackChildId: childId,
+    fallbackChildName: childName,
+    selectedChildMode,
+    requestedSubject: selectedSubject
+  });
 }
 
 export async function gradeHomeworkPhotoWithAI({
   file,
   childName = 'con',
+  childId = '',
   grade = '',
   contextPrompt = '',
   extraNote = '',
+  childCandidates = [],
+  selectedChildMode = 'auto',
+  selectedSubject = 'auto',
   keyPool = [],
   onStatus
 }) {
@@ -604,14 +788,28 @@ export async function gradeHomeworkPhotoWithAI({
   onStatus?.('Đang tối ưu độ nét ảnh vở bài làm...');
   const imgObj = await compressImageToBase64(file, 1280);
 
-  const prompt = `Bạn là giáo viên tiếng Anh tiểu học tận tâm, chấm bài làm chụp từ vở/phiếu bài tập của bé ${childName}${grade ? ` (lớp ${grade})` : ''}.
+  const subjectRule =
+    selectedSubject && selectedSubject !== 'auto'
+      ? `Môn học do phụ huynh chọn: ${selectedSubject}. Hãy chấm đúng chuyên môn môn ${selectedSubject} (vd: Toán kiểm tra từng phép tính, bước giải và đơn vị; Tiếng Việt kiểm tra chính tả, dấu thanh, diễn đạt; Tiếng Anh kiểm tra từ vựng, ngữ pháp và IPA).`
+      : 'Tự nhận diện môn học trong ảnh ("Tiếng Anh" / "Toán" / "Tiếng Việt" / "Khác") và chấm đúng chuyên môn môn đó.';
+  const childBlock = selectedChildMode === 'auto' ? buildChildCandidatesPromptBlock(childCandidates) : '';
+  const targetLabel = selectedChildMode === 'auto' && childCandidates.length > 1
+    ? 'học sinh (tự phân tích tên ở đầu trang, lớp học, dạng bài để nhận diện đúng bé)'
+    : `bé ${childName}${grade ? ` (lớp ${grade})` : ''}`;
+
+  const prompt = `Bạn là giáo viên tiểu học tận tâm tại Việt Nam, chấm bài làm chụp từ vở/phiếu bài tập của ${targetLabel}.
+${subjectRule}
+${childBlock ? `\n${childBlock}\n` : ''}
 Ngữ cảnh bài học hiện tại:
 ${contextPrompt}
 ${extraNote ? `Ghi chú phụ huynh/học sinh: ${extraNote}` : ''}
 
-Hãy đọc kỹ chữ viết tay trong ảnh (chỉ ghi những gì nhìn thấy rõ, nếu chữ mờ ghi "[khó đọc]"), chấm điểm thang 10, chỉ rõ từng lỗi chính tả/ngữ pháp/bỏ sót và đưa ra 3 câu luyện lại tăng cường.
+Hãy đọc kỹ chữ viết tay trong ảnh (chỉ ghi những gì nhìn thấy rõ, nếu chữ mờ ghi "[khó đọc]"), chấm điểm thang 10, chỉ rõ từng lỗi chính tả/ngữ pháp/tính toán/bỏ sót và đưa ra 3 câu luyện lại tăng cường.
 Trả về DUY NHẤT 1 JSON hợp lệ:
 {
+  "detectedChildName": "Tên bé phù hợp nhất trong danh sách (hoặc rỗng nếu không rõ)",
+  "detectedSubject": "Tiếng Anh | Toán | Tiếng Việt | Khác",
+  "detectionReasonVi": "Lý do ngắn gọn nhận diện bé và môn học (vd: Thấy chữ 'Unit 5' và tiêu đề tên)",
   "transcribedText": "Nội dung chữ đọc được từ bài làm của con",
   "score10": 8.0,
   "stars": 4,
@@ -637,9 +835,222 @@ Trả về DUY NHẤT 1 JSON hợp lệ:
 
   const res = await runTutorAiRequest({ keyPool, prompt, imgObj, onStatus });
   return {
-    ...normalizeGradingPayload(extractJsonFromAiText(res.text), res.providerUsed),
+    ...normalizeGradingPayload(extractJsonFromAiText(res.text), res.providerUsed, {
+      childCandidates,
+      fallbackChildId: childId,
+      fallbackChildName: childName,
+      selectedChildMode,
+      requestedSubject: selectedSubject
+    }),
     previewDataUrl: imgObj.dataUrl
   };
+}
+
+// ==================== PHASE 2: SPEAKING & REAL AUDIO PRONUNCIATION ====================
+
+export async function generateSpeakingPromptsWithAI({
+  childName = 'con',
+  grade = '',
+  contextPrompt = '',
+  weakPoints = [],
+  keyPool = [],
+  onStatus
+}) {
+  const weakHint = weakPoints.length > 0 ? `Ưu tiên âm/mẫu câu con đang yếu: ${weakPoints.join(', ')}.` : '';
+  const prompt = `Bạn là giáo viên phát âm tiếng Anh tiểu học thân thiện tại Việt Nam, soạn 4 câu luyện nói ngắn cho bé ${childName}${grade ? ` (lớp ${grade})` : ''}.
+Ngữ cảnh bài học hiện tại:
+${contextPrompt}
+${weakHint}
+
+Hãy trả về DUY NHẤT 1 JSON hợp lệ:
+{
+  "title": "Chủ đề luyện nói ngắn gọn (tiếng Việt)",
+  "prompts": [
+    {
+      "id": "sp1",
+      "englishText": "Câu tiếng Anh ngắn, tự nhiên, vừa sức tiểu học (5-12 từ)",
+      "ipa": "/phiên âm IPA đầy đủ/",
+      "vietnameseMeaning": "Nghĩa tiếng Việt ngắn gọn",
+      "focusSound": "Âm cần chú ý (vd: Âm cuối /s/, /v/, cặp s/sh, nối âm...)",
+      "tipVi": "Mẹo đặt lưỡi/hơi thật dễ hiểu cho trẻ"
+    }
+  ]
+}
+Bắt buộc tạo đúng 4 câu đa dạng.`;
+
+  const res = await runTutorAiRequest({ keyPool, prompt, imgObj: null, onStatus });
+  const parsed = extractJsonFromAiText(res.text);
+  const prompts = (Array.isArray(parsed?.prompts) ? parsed.prompts : [])
+    .slice(0, 5)
+    .map((p, idx) => ({
+      id: String(p.id || `sp${idx + 1}`),
+      englishText: String(p.englishText || '').trim(),
+      ipa: String(p.ipa || '').trim(),
+      vietnameseMeaning: String(p.vietnameseMeaning || '').trim(),
+      focusSound: String(p.focusSound || '').trim(),
+      tipVi: String(p.tipVi || '').trim()
+    }))
+    .filter((p) => p.englishText);
+
+  if (prompts.length === 0) {
+    throw new Error('AI chưa tạo được câu luyện nói — hãy thử bấm lại nhé!');
+  }
+  return {
+    title: String(parsed?.title || 'Luyện nói theo bài học').trim(),
+    prompts,
+    providerUsed: res.providerUsed
+  };
+}
+
+function normalizeSpeakingPayload(parsed, providerUsed, usedRealAudio, fallbackNote = '') {
+  const clamp10 = (v, defVal = 7) => {
+    const n = Number(v);
+    return Number.isFinite(n) ? Math.max(0, Math.min(10, Math.round(n * 10) / 10)) : defVal;
+  };
+  const pronunciationScore = clamp10(parsed?.pronunciationScore, clamp10(parsed?.score10, 7));
+  const grammarScore = clamp10(parsed?.grammarScore, clamp10(parsed?.score10, 8));
+  const rawScore = Number(parsed?.score10);
+  const score10 = Number.isFinite(rawScore)
+    ? clamp10(rawScore, 7)
+    : Math.round(((pronunciationScore * 0.65) + (grammarScore * 0.35)) * 10) / 10;
+  const rawStars = Number(parsed?.stars);
+  const stars = Number.isFinite(rawStars)
+    ? Math.max(1, Math.min(5, Math.round(rawStars)))
+    : score10 >= 9 ? 5 : score10 >= 7.5 ? 4 : score10 >= 5.5 ? 3 : score10 >= 3.5 ? 2 : 1;
+
+  return {
+    heardText: String(parsed?.heardText || '').trim(),
+    pronunciationScore,
+    grammarScore,
+    score10,
+    stars,
+    praiseVi: String(parsed?.praiseVi || 'Con nói rất tự tin!').trim(),
+    summaryVi: [String(parsed?.summaryVi || '').trim(), fallbackNote].filter(Boolean).join(' '),
+    soundFeedback: (Array.isArray(parsed?.soundFeedback) ? parsed.soundFeedback : [])
+      .filter((s) => s && s.word)
+      .slice(0, 10)
+      .map((s) => ({
+        word: String(s.word || '').trim(),
+        ipa: String(s.ipa || '').trim(),
+        status: String(s.status || '').toLowerCase() === 'fix' ? 'fix' : 'good',
+        issueVi: String(s.issueVi || '').trim(),
+        howToSayVi: String(s.howToSayVi || '').trim()
+      })),
+    grammarMistakes: (Array.isArray(parsed?.grammarMistakes) ? parsed.grammarMistakes : [])
+      .filter((m) => m && (m.wrong || m.correction))
+      .slice(0, 6)
+      .map((m) => ({
+        wrong: String(m.wrong || '').trim(),
+        correction: String(m.correction || '').trim(),
+        ruleVi: String(m.ruleVi || '').trim()
+      })),
+    weakPoints: (Array.isArray(parsed?.weakPoints) ? parsed.weakPoints : [])
+      .map((w) => String(w || '').trim())
+      .filter(Boolean)
+      .slice(0, 4),
+    nextPracticeSentence: String(parsed?.nextPracticeSentence || '').trim(),
+    usedRealAudio: Boolean(usedRealAudio),
+    providerUsed
+  };
+}
+
+export async function gradeSpeakingAudioWithAI({
+  audioBase64 = '',
+  audioMimeType = 'audio/webm',
+  transcriptFallback = '',
+  targetText = '',
+  childName = 'con',
+  grade = '',
+  contextPrompt = '',
+  keyPool = [],
+  onStatus
+}) {
+  if (!Array.isArray(keyPool) || keyPool.length === 0) {
+    const err = new Error('Chưa có Key AI miễn phí. Vào tab Học tập → TKB & Bảng TV → 🔑 Cài Key AI (khuyên Google AI Studio AIza... để AI nghe âm thanh thật).');
+    err.code = 'NO_KEY';
+    throw err;
+  }
+
+  const cleanTarget = String(targetText || '').trim();
+  const cleanTranscript = String(transcriptFallback || '').trim();
+  const geminiKeys = keyPool.filter((k) => k?.provider === 'gemini' && k?.key);
+
+  const schemaBlock = `{
+  "heardText": "Câu bạn nghe được chính xác từ học sinh",
+  "pronunciationScore": 8.0,
+  "grammarScore": 9.0,
+  "score10": 8.3,
+  "stars": 4,
+  "praiseVi": "1 câu khen cụ thể",
+  "summaryVi": "Nhận xét tổng quan ngắn gọn, khích lệ (2-3 câu)",
+  "soundFeedback": [
+    {
+      "word": "từ cụ thể",
+      "ipa": "/phiên âm IPA chuẩn/",
+      "status": "good hoặc fix",
+      "issueVi": "Lỗi nghe thấy (vd: thiếu âm cuối /s/, đọc nhầm /ʃ/ thành /s/) — để trống nếu good",
+      "howToSayVi": "Mẹo đặt lưỡi/môi để đọc chuẩn — để trống nếu good"
+    }
+  ],
+  "grammarMistakes": [
+    {
+      "wrong": "đoạn nói sai ngữ pháp/thiếu từ",
+      "correction": "câu chuẩn",
+      "ruleVi": "giải thích ngắn gọn bằng tiếng Việt"
+    }
+  ],
+  "weakPoints": ["tối đa 3 nhãn ngắn gọn, vd: Âm cuối /s/, Trọng âm"],
+  "nextPracticeSentence": "1 câu tiếng Anh ngắn để con đọc lại ngay nhằm khắc phục lỗi yếu nhất"
+}`;
+
+  // Path A: REAL Audio Pronunciation Evaluation via Gemini Native Audio
+  if (audioBase64 && geminiKeys.length > 0) {
+    const audioPrompt = `Bạn là giáo viên phát âm tiếng Anh tiểu học chuyên nghiệp tại Việt Nam đang NGHE TRỰC TIẾP file ghi âm giọng nói của bé ${childName}${grade ? ` (lớp ${grade})` : ''}.
+Câu mẫu cần đọc (có thể để trống nếu bé nói tự do): "${cleanTarget || '(Nói tự do theo bài học)'}"
+Ngữ cảnh bài học: ${contextPrompt}
+
+Hãy nghe kỹ âm thanh thực tế và chấm:
+- Đặc biệt kiểm tra âm cuối (/s/, /z/, /t/, /d/, /v/, /k/), cặp âm hay nhầm của trẻ Việt (s/sh, b/p, t/d, th, l/n), độ dài nguyên âm, trọng âm và ngữ điệu tự nhiên.
+- Không bịa lỗi nếu không nghe thấy; nếu bản ghi quá ồn/im lặng thì báo rõ trong summaryVi.
+Trả về DUY NHẤT 1 JSON hợp lệ:
+${schemaBlock}`;
+
+    let lastAudioErr = null;
+    for (const entry of geminiKeys) {
+      try {
+        const res = await callGeminiTutor(
+          entry.key,
+          audioPrompt,
+          { base64: audioBase64, mimeType: audioMimeType, kind: 'audio' },
+          onStatus
+        );
+        return normalizeSpeakingPayload(extractJsonFromAiText(res.text), res.providerUsed, true);
+      } catch (e) {
+        lastAudioErr = e;
+      }
+    }
+    if (!cleanTranscript) {
+      throw lastAudioErr || new Error('Gemini chưa chấm được đoạn ghi âm này.');
+    }
+  }
+
+  // Path B: Transcript Fallback (when only Groq/OpenRouter text keys exist or audio failed)
+  if (!cleanTranscript) {
+    throw new Error('Chưa có Key Google Gemini (AIza...) để nghe âm thanh trực tiếp và trình duyệt chưa bắt được chữ. Hãy thử nói rõ hơn hoặc thêm 1 Key Google AI Studio miễn phí nhé!');
+  }
+
+  const fallbackPrompt = `Bạn là giáo viên tiếng Anh tiểu học tại Việt Nam đang nhận xét phần nói của bé ${childName}${grade ? ` (lớp ${grade})` : ''} qua bản ghi nhận dạng giọng nói (không có file âm thanh gốc).
+Câu mẫu: "${cleanTarget || '(Nói tự do theo bài học)'}"
+Nội dung máy nhận dạng được: "${cleanTranscript}"
+Ngữ cảnh bài học: ${contextPrompt}
+
+Hãy so sánh từ ngữ/ngữ pháp giữa câu mẫu và bản nhận dạng, đưa phiên âm IPA các từ quan trọng cần chú ý và câu luyện tiếp theo. Không tự đoán lỗi phát âm tinh tế nếu không có audio gốc.
+Trả về DUY NHẤT 1 JSON hợp lệ:
+${schemaBlock}`;
+
+  const res = await runTutorAiRequest({ keyPool, prompt: fallbackPrompt, imgObj: null, onStatus });
+  const note = '(Lưu ý: đang chấm qua chữ nhận dạng giọng nói. Thêm 1 Key Google Gemini AIza... miễn phí để AI nghe âm thanh & bắt âm cuối chính xác hơn!)';
+  return normalizeSpeakingPayload(extractJsonFromAiText(res.text), res.providerUsed, false, note);
 }
 
 // ==================== PROGRESS & WEAK POINTS TRACKER ====================
@@ -685,7 +1096,8 @@ export function appendTutorAttempt(progress, childId, attempt) {
   const cleanAttempt = {
     id: attempt.id || `tut_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
     childId: cid,
-    mode: attempt.mode || 'quiz', // 'quiz' | 'write' | 'photo'
+    mode: attempt.mode || 'quiz', // 'quiz' | 'write' | 'photo' | 'speaking'
+    subject: String(attempt.subject || '').trim().slice(0, 40),
     title: String(attempt.title || 'Luyện tập').trim().slice(0, 90),
     score10: Math.max(0, Math.min(10, Number(attempt.score10 || 0))),
     stars: Math.max(1, Math.min(5, Number(attempt.stars || 1))),

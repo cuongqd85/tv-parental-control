@@ -7,10 +7,16 @@ import { fileURLToPath } from 'node:url';
 import { summarizeDeviceLockState } from '../src/utils/helpers.js';
 import {
   appendTutorAttempt,
+  blobToBase64,
   buildLessonContextForTutor,
   extractJsonFromAiText,
+  generateSpeakingPromptsWithAI,
   getChildWeakPointsSummary,
-  gradeLocalQuizDeterministic
+  gradeLocalQuizDeterministic,
+  gradeSpeakingAudioWithAI,
+  resolveDetectedChild,
+  speakEnglishText,
+  TUTOR_SUBJECT_OPTIONS
 } from '../src/utils/studyTutorHelper.js';
 import {
   DEFAULT_AUTO_CONTEXT,
@@ -624,9 +630,10 @@ test('Phase 1 Tutor: JSON extraction, lesson context, deterministic quiz grading
   assert.equal(wps[0].count, 2);
 
   const panel = readRepoFile('parent-web/src/components/KidTutorPanel.jsx');
-  assert.match(panel, /Làm bài AI/);
-  assert.match(panel, /Viết &amp; Chấm/);
-  assert.match(panel, /Chụp ảnh vở/);
+  assert.match(panel, /Trắc nghiệm/);
+  assert.match(panel, /Chụp ảnh mới/);
+  assert.match(panel, /Chọn ảnh có sẵn/);
+  assert.match(panel, /Nghe & Nói/);
 
   const kidPage = readRepoFile('parent-web/src/components/KidStudyPage.jsx');
   assert.match(kidPage, /KidTutorPanel/);
@@ -634,4 +641,80 @@ test('Phase 1 Tutor: JSON extraction, lesson context, deterministic quiz grading
 
   const rules = JSON.parse(readRepoFile('firebase/database.rules.json'));
   assert.ok(rules.rules.kid_study_hubs.$token.kidTutorLogs, 'kidTutorLogs rule must exist');
+});
+
+test('v11.3.0 Web Share Target, auto-classify child/subject, speaking tutor, decluttered toolbar & Android sandbox contracts', () => {
+  // 1. Web Share Target in manifest.json + sw.js
+  const manifest = JSON.parse(readRepoFile('parent-web/public/manifest.json'));
+  assert.equal(manifest.share_target?.action, '/share-target');
+  assert.equal(manifest.share_target?.method, 'POST');
+  assert.equal(manifest.share_target?.enctype, 'multipart/form-data');
+  assert.equal(manifest.share_target?.params?.files?.[0]?.name, 'media');
+
+  const sw = readRepoFile('parent-web/public/sw.js');
+  assert.match(sw, /tvguard-shared-inbox/);
+  assert.match(sw, /\/share-target/);
+  assert.match(sw, /shared_photo=1/);
+  assert.match(sw, /k !== CACHE_NAME && k !== SHARED_INBOX_CACHE/);
+
+  // 2. Dynamic child/subject auto-classification helpers (zero hardcoded names)
+  assert.ok(TUTOR_SUBJECT_OPTIONS.some((x) => x.id === 'auto'));
+  assert.ok(TUTOR_SUBJECT_OPTIONS.some((x) => x.id === 'Toán'));
+  assert.ok(TUTOR_SUBJECT_OPTIONS.some((x) => x.id === 'Tiếng Anh'));
+  assert.ok(TUTOR_SUBJECT_OPTIONS.some((x) => x.id === 'Tiếng Việt'));
+
+  const demoCandidates = [
+    { id: 'c_a', name: 'Hoàng An', grade: '5A', keywords: 'Hoàng An, An', classNames: ['Alpha 5'] },
+    { id: 'c_b', name: 'Bảo Lan', grade: '2B', keywords: 'Bảo Lan, Lan', classNames: ['Beta 2'] }
+  ];
+  assert.equal(resolveDetectedChild('hoang an', demoCandidates, 'c_b').childId, 'c_a');
+  assert.equal(resolveDetectedChild('Beta 2 Unit 3', demoCandidates, 'c_a').childId, 'c_b');
+  assert.equal(resolveDetectedChild('Lớp 5A Toán', demoCandidates, 'c_b').childId, 'c_a');
+  assert.equal(resolveDetectedChild('Không rõ', demoCandidates, 'c_b').childId, 'c_b');
+
+  // 3. Speaking tutor exports & attempt tracker support
+  assert.equal(typeof speakEnglishText, 'function');
+  assert.equal(typeof blobToBase64, 'function');
+  assert.equal(typeof generateSpeakingPromptsWithAI, 'function');
+  assert.equal(typeof gradeSpeakingAudioWithAI, 'function');
+
+  const prog = appendTutorAttempt(null, 'c_a', {
+    mode: 'speaking',
+    subject: 'Tiếng Anh',
+    title: 'Practice sentence',
+    score10: 8.5,
+    stars: 4,
+    weakPoints: ['Âm cuối /s/']
+  });
+  assert.equal(prog.byChild.c_a.attempts[0].mode, 'speaking');
+  assert.equal(prog.byChild.c_a.attempts[0].subject, 'Tiếng Anh');
+
+  // 4. KidTutorPanel splits camera vs gallery and exposes speaking mode
+  const panel = readRepoFile('parent-web/src/components/KidTutorPanel.jsx');
+  assert.match(panel, /capture="environment"/);
+  assert.match(panel, /galleryInputRef/);
+  assert.match(panel, /Chọn ảnh có sẵn/);
+  assert.match(panel, /TUTOR_SUBJECT_OPTIONS/);
+  assert.match(panel, /MediaRecorder/);
+  assert.match(panel, /gradeSpeakingAudioWithAI/);
+
+  // 5. Decluttered 4-button ExtraStudyPanel toolbar
+  const extraPanel = readRepoFile('parent-web/src/components/ExtraStudyPanel.jsx');
+  assert.match(extraPanel, /gridTemplateColumns: 'repeat\(4, minmax\(0, 1fr\)\)'/);
+  assert.match(extraPanel, /＋ Thêm bài ▾/);
+  assert.match(extraPanel, /⋯ Khác ▾/);
+  assert.match(extraPanel, /add_hub/);
+  assert.match(extraPanel, /more_menu/);
+
+  // 6. Android sandbox permissions & file chooser (no CAMERA permission!)
+  const androidManifest = readRepoFile('tv-agent/app/src/main/AndroidManifest.xml');
+  assert.match(androidManifest, /android\.permission\.RECORD_AUDIO/);
+  assert.doesNotMatch(androidManifest, /android\.permission\.CAMERA/);
+
+  const mediaActivity = readRepoFile('tv-agent/app/src/main/java/com/tvguard/parental/ui/StudyMediaPlayerActivity.kt');
+  assert.match(mediaActivity, /override fun onPermissionRequest/);
+  assert.match(mediaActivity, /override fun onShowFileChooser/);
+  assert.match(mediaActivity, /pickerGraceUntilMs/);
+  assert.match(mediaActivity, /RESOURCE_AUDIO_CAPTURE/);
+  assert.match(mediaActivity, /ACTION_IMAGE_CAPTURE/);
 });
