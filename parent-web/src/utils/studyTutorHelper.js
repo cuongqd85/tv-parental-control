@@ -296,7 +296,8 @@ async function discoverTutorGeminiModels(apiKey) {
   const fallback = ['gemini-2.5-flash-lite', 'gemini-2.5-flash', 'gemini-3.1-flash-lite'];
   try {
     const resp = await fetch(
-      `https://generativelanguage.googleapis.com/v1beta/models?key=${encodeURIComponent(apiKey)}`
+      'https://generativelanguage.googleapis.com/v1beta/models',
+      { headers: { 'x-goog-api-key': apiKey } }
     );
     if (!resp.ok) return fallback;
     const data = await resp.json();
@@ -498,10 +499,13 @@ async function callGeminiTutor(apiKey, prompt, mediaObj, onStatus) {
           .trim();
         parts.push({ inline_data: { mime_type: cleanMime, data: mediaObj.base64 } });
       }
-      const url = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(modelId)}:generateContent?key=${encodeURIComponent(apiKey)}`;
+      const url = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(modelId)}:generateContent`;
       const resp = await fetch(url, {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: {
+          'Content-Type': 'application/json',
+          'x-goog-api-key': apiKey
+        },
         signal: controller.signal,
         body: JSON.stringify({
           contents: [{ parts }],
@@ -681,7 +685,7 @@ async function callOpenRouterTutor(apiKey, prompt, imgObj, onStatus) {
 
 export async function runTutorAiRequest({ keyPool = [], prompt, imgObj = null, onStatus }) {
   if (!Array.isArray(keyPool) || keyPool.length === 0) {
-    const err = new Error('Chưa có Key AI miễn phí. Vào tab Học tập → TKB & Bảng TV → 🔑 Cài Key AI (Groq gsk_... / OpenRouter sk-or-... / Gemini AIza...).');
+    const err = new Error('Chưa có Key AI miễn phí. Vào tab Học tập → TKB & Bảng TV → 🔑 Cài Key AI (Groq gsk_... / OpenRouter sk-or-... / Gemini AQ....).');
     err.code = 'NO_KEY';
     throw err;
   }
@@ -1144,7 +1148,7 @@ export async function gradeSpeakingAudioWithAI({
   onStatus
 }) {
   if (!Array.isArray(keyPool) || keyPool.length === 0) {
-    const err = new Error('Chưa có Key AI miễn phí. Vào tab Học tập → TKB & Bảng TV → 🔑 Cài Key AI (Groq gsk_... / Gemini AIza... / OpenRouter sk-or-...).');
+    const err = new Error('Chưa có Key AI miễn phí. Vào tab Học tập → TKB & Bảng TV → 🔑 Cài Key AI (Groq gsk_... / Gemini AQ.... / OpenRouter sk-or-...).');
     err.code = 'NO_KEY';
     throw err;
   }

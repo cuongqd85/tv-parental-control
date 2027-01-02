@@ -1,5 +1,5 @@
 // Study Board & Multi-Provider Free AI Engine (v9.9.0):
-// 1. Multi-Provider Vision AI: Groq (gsk_...), Google Gemini (AIza..., auto live model discovery!), OpenRouter (sk-or-...)
+// 1. Multi-Provider Vision AI: Groq (gsk_...), Google Gemini (AQ. / legacy AIza, auto live model discovery!), OpenRouter (sk-or-...)
 // 2. Shared community key pool + personal key fallback + quota exhaustion detection & setup guide
 // 3. Bulletproof mobile image decoder/compressor (createImageBitmap + FileReader fallback)
 // 4. Smart Zalo Homework Lifecycle:
@@ -34,12 +34,12 @@ export const AI_PROVIDER_GUIDES = [
   {
     id: 'gemini',
     name: 'Google AI Studio (Gemini)',
-    prefix: 'AIza',
+    prefix: 'AQ.',
     freeQuota: 'Miễn phí ~250–1.000 lượt/ngày • Hiểu tiếng Việt tốt',
     url: 'https://aistudio.google.com/apikey',
     steps: [
       'Bấm link aistudio.google.com/apikey và đăng nhập Gmail.',
-      'Bấm "Create API key" → Copy chuỗi bắt đầu bằng AIza...',
+      'Bấm "Create API key" → Copy chuỗi bắt đầu bằng AQ....',
       'Dán vào ô bên dưới (App tự dò đúng model hoạt động trên key của bạn).'
     ]
   },
@@ -332,7 +332,7 @@ export function detectAiProvider(key) {
   if (!k) return null;
   if (k.startsWith('gsk_')) return 'groq';
   if (k.startsWith('sk-or-')) return 'openrouter';
-  if (k.startsWith('AIza') || k.startsWith('AQ.')) return 'gemini';
+  if (k.startsWith('AQ.') || k.startsWith('AIza')) return 'gemini';
   return 'gemini';
 }
 

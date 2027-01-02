@@ -549,12 +549,12 @@ export default function StudyTab({
 
       {/* Personal Primary + Backup Key */}
       <div style={{ fontSize: 11.5, fontWeight: 700, marginBottom: 4 }}>
-        Key cá nhân (tự nhận diện Groq `gsk_` / Gemini `AIza` / OpenRouter `sk-or-`):
+        Key cá nhân (tự nhận diện Groq `gsk_` / Gemini `AQ.` / OpenRouter `sk-or-`):
       </div>
       <div className="row" style={{ gap: 5, marginBottom: 6 }}>
         <input
           type="password"
-          placeholder="Key chính (gsk_... / AIza... / sk-or-...)"
+          placeholder="Key chính (gsk_... / AQ.... / sk-or-...)"
           value={key1}
           onChange={(e) => setKey1(e.target.value)}
           style={{ flex: 1, fontFamily: 'monospace', fontSize: 12 }}
@@ -684,7 +684,7 @@ export default function StudyTab({
           />
           <input
             type="password"
-            placeholder="Key dùng chung 2 (Dự phòng Gemini AIza...)"
+            placeholder="Key dùng chung 2 (Dự phòng Gemini AQ....)"
             value={sharedKeyInput2}
             onChange={(e) => setSharedKeyInput2(e.target.value)}
             style={{ width: '100%', fontFamily: 'monospace', fontSize: 12, marginBottom: 5 }}

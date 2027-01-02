@@ -797,7 +797,7 @@ export default function KidTutorPanel({
               ? 'Nhờ Bố/Mẹ thêm 1 Key AI miễn phí (Google Gemini / Groq) trong trang Quản lý để bật chấm bài nhé!'
               : (
                 <div className="row" style={{ justifyContent: 'space-between', alignItems: 'center', gap: 6 }}>
-                  <span>Chưa có Key AI miễn phí (khuyên Google AI Studio <code>AIza...</code> để chấm ảnh &amp; nghe phát âm thật).</span>
+                  <span>Chưa có Key AI miễn phí (khuyên Groq <code>gsk_...</code> hoặc Google Gemini <code>AQ....</code> để chấm ảnh &amp; nghe phát âm thật).</span>
                   {onOpenAiKeySettings && (
                     <button type="button" className="sm amber" onClick={onOpenAiKeySettings}>🔑 Cài Key</button>
                   )}
