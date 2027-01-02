@@ -1,4 +1,4 @@
-const CACHE_NAME = 'tvguard-pwa-v36';
+const CACHE_NAME = 'tvguard-pwa-v37';
 const SHARED_INBOX_CACHE = 'tvguard-shared-inbox';
 const SHELL_ASSETS = ['/', '/index.html', '/manifest.json', '/icon-192.png', '/icon.svg'];
 
